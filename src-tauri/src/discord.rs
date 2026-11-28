@@ -411,6 +411,8 @@ mod pipe {
 
     pub struct Conn {
         pipe: File,
+        /// The first reply on this connection is logged in full (diagnosis: «no status in Discord»).
+        logged_reply: bool,
     }
 
     impl Conn {
@@ -418,7 +420,7 @@ mod pipe {
             for i in 0..10 {
                 let path = format!(r"\\.\pipe\discord-ipc-{i}");
                 let Ok(pipe) = std::fs::OpenOptions::new().read(true).write(true).open(&path) else { continue };
-                let mut c = Conn { pipe };
+                let mut c = Conn { pipe, logged_reply: false };
                 if c.pipe.write_all(&encode_frame(OP_HANDSHAKE, handshake_json(app_id).as_bytes())).is_err() {
                     continue;
                 }
@@ -498,9 +500,21 @@ mod pipe {
             loop {
                 let left = deadline.saturating_duration_since(Instant::now());
                 match self.read_frame(left).map_err(|e| e.to_string())? {
-                    None => return Ok(true), // no reply in time: assume it went through
+                    None => {
+                        if !std::mem::replace(&mut self.logged_reply, true) {
+                            log::info!("discord: no reply to SET_ACTIVITY within {REPLY_TIMEOUT:?}, assuming it went through");
+                        }
+                        return Ok(true); // no reply in time: assume it went through
+                    }
                     Some((OP_FRAME, v)) if v.get("nonce").and_then(Value::as_str) == Some(nonce) => {
-                        return Ok(v.get("evt").and_then(Value::as_str) != Some("ERROR"));
+                        let error = v.get("evt").and_then(Value::as_str) == Some("ERROR");
+                        if error {
+                            log::warn!("discord: SET_ACTIVITY error reply: {}", v.get("data").map_or_else(String::new, Value::to_string));
+                        } else if !std::mem::replace(&mut self.logged_reply, true) {
+                            // what Discord made of it: the activity as stored (name = the app's name, type, …)
+                            log::info!("discord: SET_ACTIVITY accepted: {}", v.get("data").map_or_else(String::new, Value::to_string));
+                        }
+                        return Ok(!error);
                     }
                     Some((op, v)) => self.handle_control(op, &v).map_err(|e| e.to_string())?,
                 }
