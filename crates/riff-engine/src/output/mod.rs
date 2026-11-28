@@ -1,0 +1,143 @@
+//! Output backends.
+//!
+//! An output stream owns one dedicated thread that repeatedly asks the `Renderer` for samples and
+//! hands them to the device. Opening is a two-step handshake so all COM objects live on that
+//! thread: the thread negotiates the device format and reports it back (`OpenedFormat`), the
+//! caller builds a `Renderer` for that format and sends it over, then the stream starts.
+//!
+//! - [`wasapi`] (Windows): event-driven WASAPI, shared (float mix format) or exclusive (integer,
+//!   source rate when supported), MMCSS "Pro Audio" thread.
+//! - [`null`]: no device — renders as fast as possible or paced at N× real time. Used by tests,
+//!   `riff-play --null` benchmarks and as a fallback-free way to run the controller headless.
+
+pub mod null;
+#[cfg(windows)]
+pub mod wasapi;
+
+use crate::dsp::SampleFormat;
+use crate::render::Renderer;
+use crossbeam_channel::Sender;
+use parking_lot::Mutex;
+use riff_core::{OutputDevice, OutputMode};
+use std::sync::Arc;
+
+/// Rates probed for exclusive-mode support.
+pub const PROBE_RATES: [u32; 8] = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000];
+
+/// Which kind of device the player drives.
+#[derive(Clone, Default)]
+pub enum OutputBackend {
+    /// Real device via WASAPI (Windows). On other platforms this falls back to `Null`.
+    #[default]
+    Wasapi,
+    Null(NullConfig),
+}
+
+/// Null sink configuration.
+#[derive(Clone, Default)]
+pub struct NullConfig {
+    /// Playback speed relative to real time; `0.0` = as fast as possible.
+    pub speed: f64,
+    /// Fixed "device" rate (emulates a shared-mode mix format → resampling). None = source rate.
+    pub rate: Option<u32>,
+    /// Optional capture of everything rendered (post-DSP, interleaved) — tests only.
+    pub capture: Option<Arc<Mutex<Vec<f32>>>>,
+}
+
+pub(crate) struct OpenRequest {
+    pub device_id: Option<String>,
+    pub mode: OutputMode,
+    pub src_rate: u32,
+    pub src_channels: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OpenedFormat {
+    pub device_id: String,
+    pub device_name: String,
+    pub mode: OutputMode,
+    pub rate: u32,
+    pub channels: usize,
+    pub sample: SampleFormat,
+    /// Exclusive rates supported by the device (for gapless compatibility decisions).
+    pub supported_rates: Vec<u32>,
+}
+
+pub(crate) trait OutputStream: Send {
+    fn format(&self) -> &OpenedFormat;
+    /// Stop the thread and release the device.
+    fn close(self: Box<Self>);
+}
+
+/// Open a stream. `make` builds the renderer once the actual format is known.
+/// Fatal runtime errors (device unplugged…) are reported on `faults`.
+pub(crate) fn open(
+    backend: &OutputBackend,
+    req: &OpenRequest,
+    make: &mut dyn FnMut(&OpenedFormat) -> Renderer,
+    faults: Sender<String>,
+) -> anyhow::Result<Box<dyn OutputStream>> {
+    match backend {
+        #[cfg(windows)]
+        OutputBackend::Wasapi => wasapi::open(req, make, faults),
+        #[cfg(not(windows))]
+        OutputBackend::Wasapi => null::open(&NullConfig { speed: 1.0, ..Default::default() }, req, make),
+        OutputBackend::Null(cfg) => {
+            let _ = faults;
+            null::open(cfg, req, make)
+        }
+    }
+}
+
+/// Pick the device rate for a source in exclusive mode: the source rate if supported, else the
+/// smallest supported integer multiple above it, else the nearest higher rate, else the highest.
+pub fn choose_exclusive_rate(src: u32, supported: &[u32]) -> u32 {
+    if supported.is_empty() || supported.contains(&src) {
+        return src;
+    }
+    let mut s: Vec<u32> = supported.to_vec();
+    s.sort_unstable();
+    if let Some(&m) = s.iter().find(|&&r| r > src && r % src == 0) {
+        return m;
+    }
+    if let Some(&h) = s.iter().find(|&&r| r > src) {
+        return h;
+    }
+    *s.last().unwrap()
+}
+
+/// Enumerate active render devices (with probed exclusive rates).
+pub fn list_output_devices() -> Vec<OutputDevice> {
+    #[cfg(windows)]
+    {
+        match wasapi::list_devices() {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("device enumeration failed: {e:#}");
+                Vec::new()
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exclusive_rate_choice() {
+        let s = [44100, 48000, 88200, 96000, 176400, 192000];
+        assert_eq!(choose_exclusive_rate(96000, &s), 96000);
+        assert_eq!(choose_exclusive_rate(352800, &s), 192000);
+        let s2 = [48000, 96000];
+        assert_eq!(choose_exclusive_rate(44100, &s2), 48000);
+        assert_eq!(choose_exclusive_rate(24000, &s2), 48000);
+        let s3 = [44100, 88200, 96000];
+        assert_eq!(choose_exclusive_rate(22050, &s3), 44100);
+        assert_eq!(choose_exclusive_rate(48000, &s3), 96000);
+    }
+}

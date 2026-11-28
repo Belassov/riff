@@ -1,0 +1,248 @@
+//! Source → device format adaptation: channel mapping + sample-rate conversion.
+//!
+//! `StreamProcessor` runs in the decoder thread (never in the audio thread). It maps channels first
+//! (mono → L/R, 5.1 → stereo downmix, extra device channels silent), then resamples with rubato's
+//! high-quality asynchronous sinc resampler (256 taps, Blackman-Harris², cubic interpolation) when
+//! source and device rates differ. The resampler's startup delay is trimmed and its tail flushed at
+//! end of stream, so output length = input length × ratio and gapless splicing stays aligned.
+//! For gapless transitions between tracks of the same rate the *same* processor keeps running, so
+//! the filter state carries across the boundary with no discontinuity.
+
+use rubato::audioadapter_buffers::direct::InterleavedSlice;
+use rubato::{Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, WindowFunction};
+
+const CHUNK: usize = 1024;
+
+pub struct StreamProcessor {
+    pub src_rate: u32,
+    pub src_ch: usize,
+    pub dst_rate: u32,
+    pub dst_ch: usize,
+    rs: Option<Box<Async<f32>>>,
+    inbuf: Vec<f32>,
+    outbuf: Vec<f32>,
+    mapped: Vec<f32>,
+    pad: Vec<f32>,
+    trim: usize,
+    total_in: u64,
+    total_out: u64,
+}
+
+impl StreamProcessor {
+    pub fn new(src_rate: u32, src_ch: usize, dst_rate: u32, dst_ch: usize) -> anyhow::Result<Self> {
+        let rs = if src_rate != dst_rate {
+            let params = SincInterpolationParameters::new(256, WindowFunction::BlackmanHarris2);
+            let r = Async::<f32>::new_sinc(
+                dst_rate as f64 / src_rate as f64,
+                1.1,
+                &params,
+                CHUNK,
+                dst_ch,
+                FixedAsync::Input,
+            )
+            .map_err(|e| anyhow::anyhow!("resampler: {e}"))?;
+            Some(Box::new(r))
+        } else {
+            None
+        };
+        let mut p = StreamProcessor {
+            src_rate,
+            src_ch: src_ch.max(1),
+            dst_rate,
+            dst_ch: dst_ch.max(1),
+            outbuf: vec![0.0; rs.as_ref().map_or(0, |r| r.output_frames_max() * dst_ch.max(1))],
+            rs,
+            inbuf: Vec::new(),
+            mapped: Vec::new(),
+            pad: Vec::new(),
+            trim: 0,
+            total_in: 0,
+            total_out: 0,
+        };
+        p.reset();
+        Ok(p)
+    }
+
+    pub fn resampling(&self) -> bool {
+        self.rs.is_some()
+    }
+
+    /// Can this processor continue seamlessly with a source of this format?
+    pub fn compatible(&self, src_rate: u32, src_ch: usize) -> bool {
+        self.src_rate == src_rate && self.src_ch == src_ch.max(1)
+    }
+
+    pub fn reset(&mut self) {
+        self.inbuf.clear();
+        self.total_in = 0;
+        self.total_out = 0;
+        if let Some(r) = self.rs.as_mut() {
+            r.reset();
+            self.trim = r.output_delay();
+        }
+    }
+
+    /// Feed interleaved source frames; appends device-format frames to `out`.
+    pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        if self.rs.is_none() {
+            map_channels(input, self.src_ch, self.dst_ch, out);
+            return;
+        }
+        self.mapped.clear();
+        map_channels(input, self.src_ch, self.dst_ch, &mut self.mapped);
+        self.total_in += (self.mapped.len() / self.dst_ch) as u64;
+        self.inbuf.extend_from_slice(&self.mapped);
+        self.run(out, false);
+    }
+
+    /// End of stream: push out everything still inside the resampler.
+    pub fn flush(&mut self, out: &mut Vec<f32>) {
+        if self.rs.is_none() {
+            return;
+        }
+        self.run(out, true);
+        self.reset();
+    }
+
+    fn run(&mut self, out: &mut Vec<f32>, flush: bool) {
+        let ch = self.dst_ch;
+        let Some(rs) = self.rs.as_mut() else { return };
+        let ratio = self.dst_rate as f64 / self.src_rate as f64;
+        let expected = (self.total_in as f64 * ratio).round() as u64;
+        let mut consumed = 0usize;
+        loop {
+            let need = rs.input_frames_next();
+            let have = self.inbuf.len() / ch - consumed;
+            let partial = if have >= need {
+                None
+            } else if flush {
+                if self.total_out >= expected {
+                    break;
+                }
+                Some(have)
+            } else {
+                break;
+            };
+            let out_cap = self.outbuf.len() / ch;
+            let start = consumed * ch;
+            let in_frames = partial.unwrap_or(need);
+            // A partial (final) chunk is padded with silence to the full input size.
+            let in_slice: &[f32] = if partial.is_some() {
+                self.pad.clear();
+                self.pad.extend_from_slice(&self.inbuf[start..start + in_frames * ch]);
+                self.pad.resize(need * ch, 0.0);
+                &self.pad
+            } else {
+                &self.inbuf[start..start + need * ch]
+            };
+            let (written, read) = {
+                let Ok(input) = InterleavedSlice::new(in_slice, ch, need) else { break };
+                let Ok(mut output) = InterleavedSlice::new_mut(&mut self.outbuf[..], ch, out_cap) else { break };
+                let idx = partial.map(|p| Indexing::new().partial_len(p));
+                match rs.process_into_buffer(&input, &mut output, idx.as_ref()) {
+                    Ok((r, w)) => (w, r),
+                    Err(e) => {
+                        log::warn!("resampler error: {e}");
+                        break;
+                    }
+                }
+            };
+            consumed += read.min(in_frames);
+            let mut produced = &self.outbuf[..written * ch];
+            if self.trim > 0 {
+                let t = self.trim.min(written);
+                self.trim -= t;
+                produced = &produced[t * ch..];
+            }
+            let mut frames = produced.len() / ch;
+            if flush {
+                let left = expected.saturating_sub(self.total_out) as usize;
+                frames = frames.min(left);
+            }
+            out.extend_from_slice(&produced[..frames * ch]);
+            self.total_out += frames as u64;
+            if partial.is_some() && flush && self.total_out >= expected {
+                break;
+            }
+        }
+        if consumed > 0 {
+            let n = (consumed * ch).min(self.inbuf.len());
+            self.inbuf.drain(..n);
+        }
+    }
+}
+
+/// Map interleaved frames from `src_ch` to `dst_ch` channels, appending to `out`.
+pub fn map_channels(input: &[f32], src_ch: usize, dst_ch: usize, out: &mut Vec<f32>) {
+    if src_ch == dst_ch {
+        out.extend_from_slice(input);
+        return;
+    }
+    let frames = input.len() / src_ch;
+    out.reserve(frames * dst_ch);
+    for f in input.chunks_exact(src_ch) {
+        match (src_ch, dst_ch) {
+            (1, _) => {
+                out.push(f[0]);
+                out.push(f[0]);
+                out.extend(std::iter::repeat_n(0.0, dst_ch.saturating_sub(2)));
+                if dst_ch == 1 {
+                    out.pop();
+                }
+            }
+            (2, 1) => out.push(0.5 * (f[0] + f[1])),
+            (6, 2) | (8, 2) => {
+                // FL FR FC LFE BL BR [SL SR]: ITU-style downmix, normalized to avoid clipping.
+                const K: f32 = std::f32::consts::FRAC_1_SQRT_2;
+                let norm = 1.0 / (1.0 + 2.0 * K);
+                let (sl, sr) = if src_ch == 8 { (f[4] + f[6], f[5] + f[7]) } else { (f[4], f[5]) };
+                out.push((f[0] + K * f[2] + K * sl) * norm);
+                out.push((f[1] + K * f[2] + K * sr) * norm);
+            }
+            _ => {
+                out.extend(f.iter().copied().chain(std::iter::repeat(0.0)).take(dst_ch));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resample_length_and_sine() {
+        let mut p = StreamProcessor::new(44100, 2, 48000, 2).unwrap();
+        let n = 44100;
+        let input: Vec<f32> = (0..n)
+            .flat_map(|i| {
+                let v = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44100.0).sin() * 0.5;
+                [v, v]
+            })
+            .collect();
+        let mut out = Vec::new();
+        for c in input.chunks(2 * 777) {
+            p.process(c, &mut out);
+        }
+        p.flush(&mut out);
+        assert_eq!(out.len() / 2, 48000);
+        // Mid-stream amplitude preserved and frequency right (zero crossings ≈ 2000/s).
+        let mid = &out[2 * 10000..2 * 34000];
+        let peak = mid.iter().fold(0f32, |a, b| a.max(b.abs()));
+        assert!((peak - 0.5).abs() < 0.01, "{peak}");
+        let zc = mid.as_chunks::<2>().0.windows(2).filter(|w| (w[0][0] < 0.0) != (w[1][0] < 0.0)).count();
+        assert!((zc as i32 - 1000).abs() <= 2, "{zc}");
+        // Alignment: delay trimmed → phase matches the ideal sine at 48k.
+        let i = 20000;
+        let ideal = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 48000.0).sin() * 0.5;
+        // Within one output sample of the ideal phase (max slope 0.065/sample).
+        assert!((out[2 * i] - ideal).abs() < 0.05, "{} vs {ideal}", out[2 * i]);
+    }
+
+    #[test]
+    fn mono_to_stereo() {
+        let mut o = Vec::new();
+        map_channels(&[0.1, 0.2], 1, 2, &mut o);
+        assert_eq!(o, vec![0.1, 0.1, 0.2, 0.2]);
+    }
+}

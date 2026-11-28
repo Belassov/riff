@@ -1,0 +1,202 @@
+//! 10-band graphic EQ: RBJ "Audio EQ Cookbook" peaking biquads.
+//!
+//! Frequencies and presets MIRROR `src/lib/eq.ts` in the UI — keep them identical.
+//! Coefficients are computed in f64 for the device sample rate; filtering runs in f64 too
+//! (31 Hz at 192 kHz puts poles very close to the unit circle, f32 state would get noisy).
+
+use riff_core::EqState;
+
+pub const EQ_FREQS: [f64; 10] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+pub const EQ_Q: f64 = 1.41;
+pub const EQ_MIN: f32 = -12.0;
+pub const EQ_MAX: f32 = 12.0;
+
+/// Same table as `EQ_PRESETS` in `src/lib/eq.ts`.
+pub const EQ_PRESETS: &[(&str, [f32; 10])] = &[
+    ("Flat", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("Rock", [4.0, 3.0, 1.0, -1.0, -2.0, -1.0, 1.0, 3.0, 4.0, 4.0]),
+    ("Heavy Scoop", [5.0, 4.0, 2.0, -1.0, -3.0, -3.0, -1.0, 2.0, 4.0, 5.0]),
+    ("Bass Boost", [7.0, 6.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("Vocal", [-2.0, -1.0, 0.0, 2.0, 4.0, 4.0, 3.0, 1.0, 0.0, -1.0]),
+    ("Electronic", [5.0, 4.0, 1.0, 0.0, -2.0, 1.0, 0.0, 2.0, 4.0, 5.0]),
+    ("Late Night", [2.0, 2.0, 1.0, 0.0, -1.0, -1.0, -2.0, -3.0, -4.0, -5.0]),
+];
+
+/// Look up a preset by name (case-insensitive).
+pub fn preset(name: &str) -> Option<[f32; 10]> {
+    EQ_PRESETS.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, b)| *b)
+}
+
+/// Normalized biquad coefficients (a0 = 1), transposed direct form II.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Biquad {
+    pub b0: f64,
+    pub b1: f64,
+    pub b2: f64,
+    pub a1: f64,
+    pub a2: f64,
+}
+
+impl Biquad {
+    pub const IDENTITY: Biquad = Biquad { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+
+    /// RBJ peaking EQ.
+    pub fn peaking(f0: f64, gain_db: f64, q: f64, fs: f64) -> Biquad {
+        if gain_db.abs() < 1e-6 {
+            return Self::IDENTITY;
+        }
+        let f0 = f0.min(fs * 0.45);
+        let a = 10f64.powf(gain_db / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * f0 / fs;
+        let (sn, cs) = w0.sin_cos();
+        let alpha = sn / (2.0 * q);
+        let a0 = 1.0 + alpha / a;
+        Biquad {
+            b0: (1.0 + alpha * a) / a0,
+            b1: (-2.0 * cs) / a0,
+            b2: (1.0 - alpha * a) / a0,
+            a1: (-2.0 * cs) / a0,
+            a2: (1.0 - alpha / a) / a0,
+        }
+    }
+
+    pub fn is_identity(&self) -> bool {
+        *self == Self::IDENTITY
+    }
+
+    /// |H(e^jw)| in dB at frequency `f`.
+    pub fn magnitude_db(&self, f: f64, fs: f64) -> f64 {
+        let w = 2.0 * std::f64::consts::PI * f / fs;
+        let (c1, s1) = (w.cos(), w.sin());
+        let (c2, s2) = ((2.0 * w).cos(), (2.0 * w).sin());
+        let nr = self.b0 + self.b1 * c1 + self.b2 * c2;
+        let ni = -(self.b1 * s1 + self.b2 * s2);
+        let dr = 1.0 + self.a1 * c1 + self.a2 * c2;
+        let di = -(self.a1 * s1 + self.a2 * s2);
+        10.0 * ((nr * nr + ni * ni) / (dr * dr + di * di)).log10()
+    }
+}
+
+/// EQ parameters for the renderer (plain `Copy` data — travels through a lock-free queue).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EqParams {
+    pub enabled: bool,
+    pub preamp_db: f32,
+    /// Max band gain in dB (for limiter decisions).
+    pub max_band_db: f32,
+    pub coeffs: [Biquad; 10],
+}
+
+impl EqParams {
+    pub const OFF: EqParams =
+        EqParams { enabled: false, preamp_db: 0.0, max_band_db: 0.0, coeffs: [Biquad::IDENTITY; 10] };
+
+    pub fn from_state(eq: &EqState, rate: u32) -> EqParams {
+        let mut coeffs = [Biquad::IDENTITY; 10];
+        let mut max_band = f32::MIN;
+        for (i, c) in coeffs.iter_mut().enumerate() {
+            let g = eq.bands.get(i).copied().unwrap_or(0.0).clamp(EQ_MIN, EQ_MAX);
+            max_band = max_band.max(g);
+            *c = Biquad::peaking(EQ_FREQS[i], g as f64, EQ_Q, rate as f64);
+        }
+        EqParams {
+            enabled: eq.enabled,
+            preamp_db: eq.preamp.clamp(EQ_MIN, EQ_MAX),
+            max_band_db: max_band,
+            coeffs,
+        }
+    }
+
+    /// True when enabling this EQ changes nothing (all bands and preamp at 0 dB).
+    pub fn is_flat(&self) -> bool {
+        self.preamp_db == 0.0 && self.coeffs.iter().all(Biquad::is_identity)
+    }
+}
+
+pub const MAX_CH: usize = 8;
+
+/// A bank of 10 biquads with per-channel state.
+#[derive(Clone, Copy)]
+pub struct EqBank {
+    pub coeffs: [Biquad; 10],
+    state: [[[f64; 2]; 10]; MAX_CH],
+}
+
+impl Default for EqBank {
+    fn default() -> Self {
+        EqBank { coeffs: [Biquad::IDENTITY; 10], state: [[[0.0; 2]; 10]; MAX_CH] }
+    }
+}
+
+impl EqBank {
+    pub fn reset(&mut self) {
+        self.state = [[[0.0; 2]; 10]; MAX_CH];
+    }
+
+    #[inline]
+    pub fn process(&mut self, ch: usize, x: f64) -> f64 {
+        let st = &mut self.state[ch];
+        let mut y = x;
+        for (c, s) in self.coeffs.iter().zip(st.iter_mut()) {
+            if c.is_identity() {
+                continue;
+            }
+            let out = c.b0 * y + s[0];
+            s[0] = c.b1 * y - c.a1 * out + s[1];
+            s[1] = c.b2 * y - c.a2 * out;
+            y = out;
+        }
+        y
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peaking_gain_at_center() {
+        for &fs in &[44100.0, 48000.0, 96000.0, 192000.0] {
+            for (i, &f) in EQ_FREQS.iter().enumerate() {
+                for &g in &[-12.0, -6.0, 3.0, 6.0, 12.0] {
+                    let b = Biquad::peaking(f, g, EQ_Q, fs);
+                    let m = b.magnitude_db(f, fs);
+                    // 16 kHz at 44.1k is close to Nyquist (bilinear warping) — still within tolerance.
+                    assert!((m - g).abs() < 0.5, "fs={fs} band={i} f={f} g={g} got {m}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn far_from_center_is_flat() {
+        let b = Biquad::peaking(1000.0, 6.0, EQ_Q, 48000.0);
+        assert!(b.magnitude_db(20.0, 48000.0).abs() < 0.2);
+        assert!(b.magnitude_db(20000.0, 48000.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn filter_matches_response() {
+        // Run a 1 kHz sine through a +6 dB band, compare steady-state amplitude.
+        let fs = 48000.0;
+        let mut bank = EqBank::default();
+        bank.coeffs[5] = Biquad::peaking(1000.0, 6.0, EQ_Q, fs);
+        let mut peak: f64 = 0.0;
+        for n in 0..48000 {
+            let x = (2.0 * std::f64::consts::PI * 1000.0 * n as f64 / fs).sin() * 0.25;
+            let y = bank.process(0, x);
+            if n > 24000 {
+                peak = peak.max(y.abs());
+            }
+        }
+        let db = 20.0 * (peak / 0.25).log10();
+        assert!((db - 6.0).abs() < 0.5, "{db}");
+    }
+
+    #[test]
+    fn presets_mirror_ui() {
+        assert_eq!(EQ_PRESETS.len(), 7);
+        assert_eq!(preset("rock").unwrap(), [4.0, 3.0, 1.0, -1.0, -2.0, -1.0, 1.0, 3.0, 4.0, 4.0]);
+        assert!(preset("nope").is_none());
+    }
+}

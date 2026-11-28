@@ -8,3 +8,34 @@ description = "Audio engine: decoding, DSP (EQ, ReplayGain), WASAPI output, gapl
 riff-core.workspace = true
 anyhow.workspace = true
 log.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+serde_json.workspace = true
+symphonia = { version = "0.6.1", default-features = false, features = [
+  "flac", "mp3", "aac", "alac", "isomp4", "wav", "aiff", "vorbis", "ogg",
+  "pcm", "caf", "mkv", "adpcm", "all-meta", "opt-simd",
+] }
+rubato = "5.1"
+realfft = "3.5"
+rtrb = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_Media_KernelStreaming",
+  "Win32_Media_Multimedia",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+  "Win32_Security",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Devices_FunctionDiscovery",
+  "Win32_Devices_Properties",
+] }
+windows-core = "0.62.2"
+
+[[bin]]
+name = "riff-play"
+path = "src/bin/riff-play.rs"

@@ -27,3 +27,7 @@ strip = true
 # Fast audio/dsp code even in debug builds (deps optimized, our crates incremental).
 [profile.dev.package."*"]
 opt-level = 2
+
+# The engine resamples in real time (K11 shared mix = 192 kHz); keep it fast in dev builds too.
+[profile.dev.package.riff-engine]
+opt-level = 2
