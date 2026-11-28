@@ -59,15 +59,25 @@ impl Converter {
 
     /// Convert `src` (interleaved f32) into `dst` bytes. `dst.len()` must be `src.len() * bytes()`.
     pub fn write(&mut self, src: &[f32], dst: &mut [u8], dither: bool) {
+        // NaN / Inf never reach a device: `clamp` keeps a NaN (shared-mode float would hand it to
+        // the Windows audio engine) and turns Inf into a full-scale click. Both become silence.
+        #[inline]
+        fn fin(s: f32) -> f32 {
+            if s.is_finite() {
+                s
+            } else {
+                0.0
+            }
+        }
         match self.fmt {
             SampleFormat::F32 => {
                 for (s, d) in src.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
-                    d.copy_from_slice(&s.clamp(-1.0, 1.0).to_le_bytes());
+                    d.copy_from_slice(&fin(*s).clamp(-1.0, 1.0).to_le_bytes());
                 }
             }
             SampleFormat::I16 => {
                 for (s, d) in src.iter().zip(dst.as_chunks_mut::<2>().0.iter_mut()) {
-                    let mut v = *s * 32768.0;
+                    let mut v = fin(*s) * 32768.0;
                     if dither {
                         v += self.rand() - self.rand();
                     }
@@ -77,7 +87,7 @@ impl Converter {
             }
             SampleFormat::I24 => {
                 for (s, d) in src.iter().zip(dst.as_chunks_mut::<3>().0.iter_mut()) {
-                    let q = (*s as f64 * 8_388_608.0).round().clamp(-8_388_608.0, 8_388_607.0) as i32;
+                    let q = (fin(*s) as f64 * 8_388_608.0).round().clamp(-8_388_608.0, 8_388_607.0) as i32;
                     let b = q.to_le_bytes();
                     d.copy_from_slice(&b[..3]);
                 }
@@ -88,7 +98,7 @@ impl Converter {
                 let max = scale - 1.0;
                 let shift = 32 - valid;
                 for (s, d) in src.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
-                    let q = (*s as f64 * scale).round().clamp(-scale, max) as i64;
+                    let q = (fin(*s) as f64 * scale).round().clamp(-scale, max) as i64;
                     let v = (q << shift) as i32;
                     d.copy_from_slice(&v.to_le_bytes());
                 }
@@ -111,6 +121,28 @@ mod tests {
         for (i, ch) in out.as_chunks::<4>().0.iter().enumerate() {
             let v = i32::from_le_bytes(*ch) >> 8;
             assert_eq!(v, samples[i]);
+        }
+    }
+
+    #[test]
+    fn non_finite_samples_become_silence_in_every_format() {
+        let src = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5, 2.0, -2.0];
+        let mut c = Converter::new(SampleFormat::F32);
+        let mut out = vec![0u8; src.len() * 4];
+        c.write(&src, &mut out, false);
+        let back: Vec<f32> = out.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        assert_eq!(back, vec![0.0, 0.0, 0.0, 0.5, 1.0, -1.0]);
+        let mut c = Converter::new(SampleFormat::I16);
+        let mut out = vec![0u8; src.len() * 2];
+        c.write(&src, &mut out, true);
+        let back: Vec<i16> = out.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+        assert!(back[..3].iter().all(|v| v.abs() <= 1), "{back:?}"); // ± dither LSB
+        assert_eq!(&back[4..], &[32767, -32768]);
+        for fmt in [SampleFormat::I24, SampleFormat::I32 { valid: 24 }, SampleFormat::I32 { valid: 32 }] {
+            let mut c = Converter::new(fmt);
+            let mut out = vec![0xFFu8; src.len() * fmt.bytes()];
+            c.write(&src, &mut out, false);
+            assert!(out[..3 * fmt.bytes()].iter().all(|b| *b == 0), "{fmt:?}");
         }
     }
 

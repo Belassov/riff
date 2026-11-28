@@ -14,12 +14,12 @@
 //! `DeviceWatcher` registers an `IMMNotificationClient` so the controller can follow default-device
 //! changes in shared mode.
 
-use super::{OpenRequest, OpenedFormat, OutputStream, PROBE_RATES};
+use super::{OpenRequest, OpenedFormat, OutputError, OutputStream, PROBE_RATES};
 use crate::dsp::{Converter, SampleFormat};
 use crate::render::Renderer;
 use anyhow::{anyhow, bail, Context};
 use crossbeam_channel::{bounded, Sender};
-use riff_core::{OutputDevice, OutputMode};
+use riff_core::{OutputDevice, OutputMode, PlayerErrorKind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -215,23 +215,32 @@ struct Setup {
     fmt: OpenedFormat,
 }
 
-fn friendly_hr(e: &windows::core::Error) -> String {
-    match e.code() {
-        AUDCLNT_E_DEVICE_INVALIDATED => "output device disconnected".into(),
-        E_IN_USE => "output device is busy (used exclusively by another application)".into(),
-        E_EXCL_NOT_ALLOWED => "exclusive mode is not allowed for this device (Windows sound settings)".into(),
-        _ => format!("{e}"),
-    }
+/// A WASAPI error as a classified `OutputError` (kind + English detail for the log).
+fn dev_err(e: windows::core::Error) -> anyhow::Error {
+    use PlayerErrorKind as K;
+    let (kind, hint, detail): (K, Option<&'static str>, String) = match e.code() {
+        AUDCLNT_E_DEVICE_INVALIDATED => (K::DeviceLost, None, "output device disconnected".into()),
+        E_IN_USE => (K::DeviceBusy, None, "output device is busy (used exclusively by another application)".into()),
+        E_EXCL_NOT_ALLOWED => (
+            K::DeviceFormat,
+            Some("Монопольный режим запрещён для этого устройства (настройки звука Windows)"),
+            "exclusive mode is not allowed for this device (Windows sound settings)".into(),
+        ),
+        _ => (K::Other, None, format!("{e}")),
+    };
+    anyhow::Error::new(OutputError { kind, hint, detail })
+}
+
+fn typed(kind: PlayerErrorKind, detail: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(OutputError::new(kind, detail))
 }
 
 fn setup(req: &OpenRequest) -> anyhow::Result<Setup> {
     let en = enumerator()?;
-    let dev = get_device(&en, req.device_id.as_deref())?;
+    let dev = get_device(&en, req.device_id.as_deref()).map_err(|e| typed(PlayerErrorKind::DeviceLost, format!("{e:#}")))?;
     let id = device_id(&dev)?;
     let name = device_name(&dev);
-    let activate = || -> anyhow::Result<IAudioClient> {
-        unsafe { dev.Activate::<IAudioClient>(CLSCTX_ALL, None) }.map_err(|e| anyhow!(friendly_hr(&e)))
-    };
+    let activate = || -> anyhow::Result<IAudioClient> { unsafe { dev.Activate::<IAudioClient>(CLSCTX_ALL, None) }.map_err(dev_err) };
     let mut client = activate()?;
     let (rate, ch, sample, supported) = match req.mode {
         OutputMode::Shared => {
@@ -241,7 +250,7 @@ fn setup(req: &OpenRequest) -> anyhow::Result<Setup> {
                 client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, BUFFER_SHARED_HNS, 0, mix, None)
             };
             unsafe { CoTaskMemFree(Some(mix as *const _)) };
-            res.map_err(|e| anyhow!(friendly_hr(&e)))?;
+            res.map_err(dev_err)?;
             let (rate, ch, sample) = parsed?;
             (rate, ch, sample, Vec::new())
         }
@@ -254,10 +263,11 @@ fn setup(req: &OpenRequest) -> anyhow::Result<Setup> {
                 supported = probe_rates(&client, ch);
             }
             if supported.is_empty() {
-                bail!("device supports no exclusive-mode PCM format");
+                return Err(typed(PlayerErrorKind::DeviceFormat, "device supports no exclusive-mode PCM format"));
             }
             let rate = super::choose_exclusive_rate(req.src_rate, &supported);
-            let (f, sample) = exclusive_format(&client, rate, ch).ok_or_else(|| anyhow!("no exclusive format at {rate} Hz"))?;
+            let (f, sample) = exclusive_format(&client, rate, ch)
+                .ok_or_else(|| typed(PlayerErrorKind::DeviceFormat, format!("no exclusive format at {rate} Hz")))?;
             let mut min_p = 0i64;
             let mut def_p = 0i64;
             unsafe { client.GetDevicePeriod(Some(&mut def_p), Some(&mut min_p))? };
@@ -285,14 +295,27 @@ fn setup(req: &OpenRequest) -> anyhow::Result<Setup> {
                     r = unsafe { client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, flags, period, period, fp, None) };
                 }
             }
-            r.map_err(|e| anyhow!(friendly_hr(&e)))?;
+            r.map_err(dev_err)?;
             (rate, ch, sample, supported)
         }
     };
     let event = unsafe { CreateEventW(None, false, false, PCWSTR::null())? };
-    unsafe { client.SetEventHandle(event)? };
-    let buffer_frames = unsafe { client.GetBufferSize()? };
-    let render: IAudioRenderClient = unsafe { client.GetService()? };
+    // From here on a failure must give the event handle back.
+    let rest = (|| -> anyhow::Result<(u32, IAudioRenderClient)> {
+        unsafe {
+            client.SetEventHandle(event).map_err(dev_err)?;
+            Ok((client.GetBufferSize().map_err(dev_err)?, client.GetService().map_err(dev_err)?))
+        }
+    })();
+    let (buffer_frames, render) = match rest {
+        Ok(v) => v,
+        Err(e) => {
+            unsafe {
+                let _ = CloseHandle(event);
+            }
+            return Err(e);
+        }
+    };
     Ok(Setup {
         client,
         render,
@@ -321,7 +344,15 @@ impl OutputStream for WasapiStream {
         &self.fmt
     }
 
-    fn close(mut self: Box<Self>) {
+    fn close(self: Box<Self>) {
+        // `Drop` stops the thread and releases the device
+    }
+}
+
+impl Drop for WasapiStream {
+    /// However the stream goes away (also when the controller is unwinding from a panic), the
+    /// device is released — an exclusive stream left behind would block every other application.
+    fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -332,7 +363,7 @@ impl OutputStream for WasapiStream {
 pub(crate) fn open(
     req: &OpenRequest,
     make: &mut dyn FnMut(&OpenedFormat) -> Renderer,
-    faults: Sender<String>,
+    faults: Sender<OutputError>,
 ) -> anyhow::Result<Box<dyn OutputStream>> {
     let (fmt_tx, fmt_rx) = bounded::<anyhow::Result<OpenedFormat>>(1);
     let (r_tx, r_rx) = bounded::<Renderer>(1);
@@ -364,9 +395,19 @@ pub(crate) fn open(
         };
         let mut task = 0u32;
         let mmcss = unsafe { AvSetMmThreadCharacteristicsW(windows::core::w!("Pro Audio"), &mut task) }.ok();
-        if let Err(e) = render_loop(&s, &mut r, &stop2) {
+        // No denormal slow path on the real-time thread (silence decaying through the biquads).
+        crate::dsp::flush_denormals_on_this_thread();
+        // A panic in the loop is reported as a fault (the controller pauses and retries) and the
+        // device is still released below — never a dead thread holding the DAC.
+        let mut failed: Option<anyhow::Error> = None;
+        super::guard_render_loop(Some(&faults), || {
+            if let Err(e) = render_loop(&s, &mut r, &stop2) {
+                failed = Some(e);
+            }
+        });
+        if let Some(e) = failed {
             log::error!("WASAPI: {e:#}");
-            let _ = faults.send(format!("{e:#}"));
+            let _ = faults.send(OutputError::of(&e));
         }
         unsafe {
             let _ = s.client.Stop();
@@ -401,7 +442,7 @@ fn render_loop(s: &Setup, r: &mut Renderer, stop: &AtomicBool) -> anyhow::Result
     let mut fbuf = vec![0f32; total as usize * ch];
     let mut conv = Converter::new(s.fmt.sample);
     let dither_ok = s.fmt.sample.valid_bits() <= 16;
-    let err = |e: windows::core::Error| anyhow!(friendly_hr(&e));
+    let err = dev_err;
 
     let mut fill = |frames: u32, queued: u32, r: &mut Renderer| -> anyhow::Result<()> {
         if frames == 0 {
@@ -430,7 +471,7 @@ fn render_loop(s: &Setup, r: &mut Renderer, stop: &AtomicBool) -> anyhow::Result
         if w != WAIT_OBJECT_0 {
             stalls += 1;
             if stalls >= 20 {
-                bail!("output device stopped responding");
+                return Err(typed(PlayerErrorKind::DeviceLost, "output device stopped responding"));
             }
             // Probe for device loss even without events.
             unsafe { s.client.GetCurrentPadding().map_err(err)? };

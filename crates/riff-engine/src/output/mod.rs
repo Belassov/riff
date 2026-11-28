@@ -18,7 +18,7 @@ use crate::dsp::SampleFormat;
 use crate::render::Renderer;
 use crossbeam_channel::Sender;
 use parking_lot::Mutex;
-use riff_core::{OutputDevice, OutputMode};
+use riff_core::{OutputDevice, OutputMode, PlayerErrorKind};
 use std::sync::Arc;
 
 /// Rates probed for exclusive-mode support.
@@ -45,6 +45,55 @@ pub struct NullConfig {
     /// Test hook: store `true` to make the running stream fail like an unplugged device
     /// (reported on the fault channel; the flag resets so a reopened stream works).
     pub fault: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Test hook: store `true` to make the output thread panic inside its render loop (the flag
+    /// resets). The thread must report it as a fault instead of dying silently.
+    #[doc(hidden)]
+    pub panic: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
+/// A device problem, classified for the user-facing message (`detail` is for the log).
+#[derive(Debug, Clone)]
+pub(crate) struct OutputError {
+    pub kind: PlayerErrorKind,
+    /// A more specific Russian message than the kind's default one.
+    pub hint: Option<&'static str>,
+    pub detail: String,
+}
+
+impl OutputError {
+    pub fn new(kind: PlayerErrorKind, detail: impl Into<String>) -> OutputError {
+        OutputError { kind, hint: None, detail: detail.into() }
+    }
+
+    /// The typed error inside an `anyhow` chain, or `Other` with the chain as detail.
+    pub fn of(e: &anyhow::Error) -> OutputError {
+        e.downcast_ref::<OutputError>().cloned().unwrap_or_else(|| OutputError::new(PlayerErrorKind::Other, format!("{e:#}")))
+    }
+}
+
+impl std::fmt::Display for OutputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for OutputError {}
+
+/// Run an output thread's render loop; a panic inside it (a bug — the render path never panics
+/// by design) is reported on `faults` like a device failure instead of leaving a dead, silent
+/// stream behind. Returns false when it panicked.
+pub(crate) fn guard_render_loop(faults: Option<&Sender<OutputError>>, f: impl FnOnce()) -> bool {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(()) => true,
+        Err(p) => {
+            let msg = crate::opener::panic_text(p.as_ref());
+            log::error!("output thread panicked: {msg}");
+            if let Some(tx) = faults {
+                let _ = tx.send(OutputError::new(PlayerErrorKind::Other, format!("audio thread panicked: {msg}")));
+            }
+            false
+        }
+    }
 }
 
 pub(crate) struct OpenRequest {
@@ -78,7 +127,7 @@ pub(crate) fn open(
     backend: &OutputBackend,
     req: &OpenRequest,
     make: &mut dyn FnMut(&OpenedFormat) -> Renderer,
-    faults: Sender<String>,
+    faults: Sender<OutputError>,
 ) -> anyhow::Result<Box<dyn OutputStream>> {
     match backend {
         #[cfg(windows)]

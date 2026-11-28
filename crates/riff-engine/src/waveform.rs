@@ -17,6 +17,43 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+/// Slice workers running at once, over *all* `compute_peaks` calls in the process. Each request
+/// splits itself into up to `workers()` slices; without a shared limit, skipping quickly through
+/// a few tracks stacked that many threads — or ffmpeg processes — per request on top of each
+/// other. The extra requests now queue for a slot instead (results are unchanged).
+struct Slots {
+    free: parking_lot::Mutex<usize>,
+    cv: parking_lot::Condvar,
+}
+
+fn slots() -> &'static Slots {
+    static S: std::sync::OnceLock<Slots> = std::sync::OnceLock::new();
+    S.get_or_init(|| Slots { free: parking_lot::Mutex::new(workers()), cv: parking_lot::Condvar::new() })
+}
+
+/// One slice worker's slot (returned on drop — also when the worker fails or panics).
+struct Slot;
+
+impl Slot {
+    fn take() -> Slot {
+        let s = slots();
+        let mut free = s.free.lock();
+        while *free == 0 {
+            s.cv.wait(&mut free);
+        }
+        *free -= 1;
+        Slot
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let s = slots();
+        *s.free.lock() += 1;
+        s.cv.notify_one();
+    }
+}
+
 /// Add a block of interleaved frames, whose first frame is `first` (relative to the range start),
 /// into the buckets.
 fn accumulate(peaks: &mut [f32], total: u64, first: u64, data: &[f32], ch: usize) {
@@ -95,6 +132,7 @@ fn peaks_symphonia(path: &Path, first: SymphoniaDecoder, start: f64, end: Option
                 let seg_end = if i + 1 == k { end } else { Some(start + dur * (i + 1) as f64 / k as f64) };
                 let first_frame = (total as f64 * i as f64 / k as f64).round() as u64;
                 s.spawn(move || -> anyhow::Result<Vec<f32>> {
+                    let _slot = Slot::take();
                     let mut d = match d0 {
                         Some(mut d) => {
                             d.set_end(seg_end);
@@ -254,6 +292,7 @@ fn peaks_dsf(path: &Path, h: &DsfHeader, start: f64, end: Option<f64>, n: usize)
                 let ga = g0 + (g1 - g0) * i as u64 / k as u64;
                 let gb = g0 + (g1 - g0) * (i as u64 + 1) / k as u64;
                 s.spawn(move || -> anyhow::Result<Vec<f32>> {
+                    let _slot = Slot::take();
                     let mut peaks = vec![0f32; n];
                     let mut f = File::open(path)?;
                     f.seek(SeekFrom::Start(h.data_off + ga * group as u64))?;
@@ -355,7 +394,7 @@ fn peaks_ffmpeg(path: &Path, start: f64, end: Option<f64>, n: usize) -> anyhow::
     let Some(dur) = dur else {
         let samples = ffmpeg_mono(ff, path, start, None)?;
         if samples.is_empty() {
-            return Err(anyhow!("ffmpeg produced no audio for {}", path.display()));
+            return Err(anyhow!("ffmpeg produced no audio"));
         }
         let mut peaks = vec![0f32; n];
         accumulate(&mut peaks, samples.len() as u64, 0, &samples, 1);
@@ -370,6 +409,7 @@ fn peaks_ffmpeg(path: &Path, start: f64, end: Option<f64>, n: usize) -> anyhow::
                 let a = dur * i as f64 / k as f64;
                 let len = if i + 1 == k { end.map(|_| dur - a) } else { Some(dur / k as f64) };
                 s.spawn(move || {
+                    let _slot = Slot::take(); // also caps the ffmpeg processes alive at once
                     let first = (a * FF_RATE as f64).round() as u64;
                     ffmpeg_mono(ff, path, start + a, len).map(|v| (first, v))
                 })

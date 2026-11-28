@@ -4,6 +4,7 @@
 //! Coefficients are computed in f64 for the device sample rate; filtering runs in f64 too
 //! (31 Hz at 192 kHz puts poles very close to the unit circle, f32 state would get noisy).
 
+use super::response::Resp;
 use riff_core::EqState;
 
 pub const EQ_FREQS: [f64; 10] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
@@ -124,34 +125,35 @@ impl Biquad {
 pub struct EqParams {
     pub enabled: bool,
     pub preamp_db: f32,
-    /// Max band gain in dB (for limiter decisions).
-    pub max_band_db: f32,
     pub coeffs: [Biquad; 10],
+    /// Response of the ten bands in series (dB on the `response` grid) — the true curve, with the
+    /// overlap of neighbouring bands. The limiter decision adds it to the other stages' responses.
+    pub resp: Resp,
 }
 
 impl EqParams {
-    pub const OFF: EqParams =
-        EqParams { enabled: false, preamp_db: 0.0, max_band_db: 0.0, coeffs: [Biquad::IDENTITY; 10] };
+    pub const OFF: EqParams = EqParams { enabled: false, preamp_db: 0.0, coeffs: [Biquad::IDENTITY; 10], resp: Resp::FLAT };
 
+    /// Not for the audio thread (evaluates the response on the dense grid, ≈ 0.1 ms).
     pub fn from_state(eq: &EqState, rate: u32) -> EqParams {
+        // A non-finite value (hand-edited / damaged settings) must never reach a coefficient.
+        let sane = |v: f32| if v.is_finite() { v.clamp(EQ_MIN, EQ_MAX) } else { 0.0 };
         let mut coeffs = [Biquad::IDENTITY; 10];
-        let mut max_band = f32::MIN;
         for (i, c) in coeffs.iter_mut().enumerate() {
-            let g = eq.bands.get(i).copied().unwrap_or(0.0).clamp(EQ_MIN, EQ_MAX);
-            max_band = max_band.max(g);
+            let g = sane(eq.bands.get(i).copied().unwrap_or(0.0));
             *c = Biquad::peaking(EQ_FREQS[i], g as f64, EQ_Q, rate as f64);
         }
-        EqParams {
-            enabled: eq.enabled,
-            preamp_db: eq.preamp.clamp(EQ_MIN, EQ_MAX),
-            max_band_db: max_band,
-            coeffs,
-        }
+        EqParams { enabled: eq.enabled, preamp_db: sane(eq.preamp), coeffs, resp: Resp::of(&coeffs, rate as f64) }
     }
 
     /// True when enabling this EQ changes nothing (all bands and preamp at 0 dB).
     pub fn is_flat(&self) -> bool {
         self.preamp_db == 0.0 && self.coeffs.iter().all(Biquad::is_identity)
+    }
+
+    /// Largest gain of the EQ curve in dB (≥ the largest band: neighbours overlap).
+    pub fn max_db(&self) -> f32 {
+        self.resp.max_db()
     }
 }
 
@@ -176,6 +178,20 @@ impl<const N: usize> Default for FilterBank<N> {
 impl<const N: usize> FilterBank<N> {
     pub fn reset(&mut self) {
         self.state = [[[0.0; 2]; N]; MAX_CH];
+    }
+
+    /// False when a NaN / Inf got into the delay lines of the first `ch` channels. A biquad never
+    /// recovers from that on its own (every later output is NaN), so the chain checks once per
+    /// block and resets the bank. One addition per state value — no branches in the sample loop.
+    #[inline]
+    pub fn state_is_finite(&self, ch: usize) -> bool {
+        let mut acc = 0.0f64;
+        for st in self.state.iter().take(ch) {
+            for s in st.iter() {
+                acc += s[0] + s[1];
+            }
+        }
+        acc.is_finite()
     }
 
     #[inline]

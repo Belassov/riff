@@ -10,6 +10,7 @@
 //! - `pipeline`     — lock-free ring buffer + marker protocol between decoder thread and output thread.
 //! - `render`       — output-thread side: ring → DSP → device buffer, "heard" position + boundary events.
 //! - `decoder_thread` — producer thread: decoding, gapless splicing, crossfade, CUE continuation.
+//! - `opener`       — decoder opens on short-lived helper threads (never on the engine / producer / output threads).
 //! - [`output`]     — device backends: WASAPI shared/exclusive (Windows) and a null sink (tests / benchmarks).
 //! - [`viz`]        — 60 Hz spectrum/level analysis of the post-DSP signal.
 //! - [`waveform`]   — fast seekbar peaks (`compute_peaks`).
@@ -26,16 +27,26 @@ pub mod loudness;
 pub mod output;
 pub mod player;
 pub mod resample;
+pub mod shuffle;
 pub mod viz;
 pub mod waveform;
 
 mod decoder_thread;
+mod opener;
 mod pipeline;
 mod render;
 
-pub use decode::{open_decoder, register_decoder_scheme, Decoder, SchemeFactory, SourceInfo};
+/// Unit tests run under a counting allocator: the render path must not touch the heap.
+#[cfg(test)]
+mod alloc_guard;
+#[cfg(test)]
+#[global_allocator]
+static TEST_ALLOC: alloc_guard::CountingAlloc = alloc_guard::CountingAlloc;
+
+pub use decode::{open_decoder, register_decoder_scheme, source_error_kind, Decoder, SchemeFactory, SourceError, SourceErrorKind, SourceInfo};
 pub use output::{list_output_devices, NullConfig, OutputBackend};
-pub use player::{EventSink, Player, PlayerEvent, PlayerOptions, TrackResolver, TrackSource};
+pub use player::{EventSink, Player, PlayerError, PlayerEvent, PlayerOptions, TrackResolver, TrackSource};
+pub use shuffle::ShuffleHint;
 pub use dsp::{AutoEq, ParametricEq, PeqFilter, PeqKind};
 pub use loudness::{
     analyze_album, analyze_album_with, analyze_loudness, analyze_loudness_with, AlbumLoudness, AnalyzeOpts, Loudness, LoudnessItem,

@@ -100,6 +100,18 @@ impl StreamProcessor {
         self.src_rate == src_rate && self.src_ch == src_ch.max(1)
     }
 
+    /// Device frames still owed for the input fed so far: what the resampler holds back (a
+    /// partial block and its filter delay). When the next track is spliced into the same
+    /// processor, its first frame does not come out "now" but this many output frames later —
+    /// the segment boundary (track change, ReplayGain / auto-EQ switch) belongs there.
+    pub fn backlog_frames(&self) -> u64 {
+        if self.rs.is_none() {
+            return 0;
+        }
+        let expected = (self.total_in as f64 * self.dst_rate as f64 / self.src_rate as f64).round() as u64;
+        expected.saturating_sub(self.total_out)
+    }
+
     pub fn reset(&mut self) {
         self.inbuf.clear();
         self.total_in = 0;
@@ -296,6 +308,36 @@ mod tests {
         check_pair(176400, 192000, 5000.0, 2e-3); // DSD→PCM at a 192k mix
         // Sinc fallback (gcd 1): within one output frame of the ideal phase.
         check_pair(44100, 44101, 1000.0, 0.08);
+    }
+
+    /// A track spliced into a running resampler starts `backlog_frames()` after what has been
+    /// emitted so far (the resampler still holds the previous track's tail).
+    #[test]
+    fn backlog_locates_a_splice_in_the_output() {
+        for (src, dst) in [(44100u32, 192000u32), (44100, 48000), (48000, 44100), (44100, 44100)] {
+            let mut p = StreamProcessor::new(src, 2, dst, 2).unwrap();
+            let mut out = Vec::new();
+            let a = vec![0.1f32; 2 * 30_011]; // odd length: the splice is in the middle of a block
+            for c in a.chunks(2 * 1000) {
+                p.process(c, &mut out);
+            }
+            let backlog = p.backlog_frames() as usize;
+            let boundary = out.len() / 2 + backlog; // where the next track's first frame will be
+            if src == dst {
+                assert_eq!(backlog, 0);
+            } else {
+                assert!(backlog > 0, "{src}→{dst}: a resampler always holds something back");
+            }
+            let b = vec![0.4f32; 2 * 20_000];
+            for c in b.chunks(2 * 1000) {
+                p.process(c, &mut out);
+            }
+            p.flush(&mut out);
+            // the step 0.1 → 0.4 crosses the half-way level at the splice (linear-phase filter)
+            let found = out.iter().step_by(2).position(|v| *v > 0.25).unwrap();
+            assert!((found as i64 - boundary as i64).abs() <= 2, "{src}→{dst}: splice at {found}, predicted {boundary} (backlog {backlog})");
+            assert_eq!(boundary, (30_011f64 * dst as f64 / src as f64).round() as usize);
+        }
     }
 
     #[test]

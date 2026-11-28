@@ -14,39 +14,73 @@
 //! - Gapless: the engine always tells the decoder what comes next (`SetNext`), so the decoder can
 //!   splice it seamlessly. Track change, play counting (`TrackStarted`) and queue/context advance
 //!   happen when the boundary is *heard* (renderer `Heard` event), not when it is decoded.
-//! - Errors: an undecodable track is skipped and reported via `Error` + `last_error`.
+//! - Starting a track never blocks this thread: the decoder is opened on a helper thread
+//!   (`opener.rs`). Meanwhile the state already shows the new track (`status = Playing`,
+//!   `loading = true`, position standing still), what was playing has faded out, and every
+//!   transport command is answered at once: a newer start supersedes the pending open (its result
+//!   is dropped), pause keeps the track selected, seek moves the start position, stop cancels.
+//!   An open that takes longer than 15 s is an error (`Network` for remote sources).
+//! - Errors: an undecodable track is skipped and reported via `Error` + `last_error` (+ kind,
+//!   track id, path). A *remote* source that fails twice in a row, or two timeouts in a row, stop
+//!   the skipping: the track stays selected, paused — the queue position is not lost to a dead
+//!   network. A stream that stalls mid-track pauses at the heard position and is retried.
 //! - Device loss: output closed, status paused at the heard position; if it was playing, resume is
 //!   retried (3× with back-off, sooner on a default-device change); any play reopens.
 //! - `TrackStarted` once per play: resuming mid-track (restore, device fault, output reopen) does
 //!   not count again. `last_error` clears on the next user action that starts playback.
 //! - `restore(state)`: loads the session paused at its position without opening the device
 //!   (exclusive mode would grab the DAC); the device opens on `play`.
+//! - Paused for 3 minutes → the output device is released (exclusive mode blocks every other
+//!   application, and an open stream keeps Windows from sleeping); `play` reopens at the position.
+//! - Shuffle flavours (`AudioSettings::shuffle_mode`): random, smart (artists/albums spread apart,
+//!   see `shuffle.rs`) and whole albums; the non-random ones use `TrackResolver::shuffle_hints`.
+//! - Auto-continue (`AudioSettings::auto_continue`): when nothing follows the last context track
+//!   the engine fires `PlayerEvent::ContextEnding`; the app may answer `extend_context` (appends
+//!   tracks to the context → playback continues gaplessly). Never fired for stop-after-current.
+//! - `refresh_current_source()`: re-runs the resolver for the playing / pre-queued tracks and
+//!   applies changed ReplayGain / auto-EQ at once (ramped by the DSP chain).
+//! - Panics: a panic while handling a command / event (also inside the app's event sink or
+//!   resolver) is caught. The engine closes the output, keeps queue / context / settings, pauses
+//!   at the heard position and reports an error; `is_alive()` stays true. Panics on the decoder
+//!   and output threads arrive here as messages and are handled the same way.
 //!
 //! Entries: `cur` = what is heard; `spliced` = items the decoder already appended but not yet
 //! heard; `upcoming` = item announced to the decoder (not yet spliced). "Next" is always computed
 //! relative to the decoder's position (`spliced.back()` or `cur`).
 
-use crate::decode::{open_decoder, SourceInfo};
-use crate::decoder_thread::{self, DecCmd, DecMsg, Item, TargetFormat};
+use crate::decode::{is_scheme_path, source_error_kind, SourceErrorKind, SourceInfo};
+use crate::decoder_thread::{self, DecCmd, DecErr, DecMsg, Item, TargetFormat};
 use crate::dsp::headphone::{correction, scaled_filters};
-use crate::dsp::{replaygain_gain, volume_gain, AutoEq, EqParams, HpParams, ParametricEq, PeqFilter, RgInfo, TrackCorr};
-use crate::output::{self, choose_exclusive_rate, OpenRequest, OpenedFormat, OutputBackend, OutputStream};
-use crate::pipeline::{AudioEvent, Marker, OutCmd, Shared, CTL_CAP, MARKER_CAP, RING_SECONDS};
+use crate::dsp::{replaygain_gain, volume_gain, AutoEq, CrossfeedParams, EqParams, HpParams, ParametricEq, PeqFilter, RgInfo, TrackCorr};
+use crate::opener::{self, panic_text, OpenResult};
+use crate::output::{self, choose_exclusive_rate, OpenRequest, OpenedFormat, OutputBackend, OutputError, OutputStream};
+use crate::pipeline::{ring_seconds, AudioEvent, Marker, OutCmd, Shared, CTL_CAP, MARKER_CAP};
 use crate::render::{Renderer, RendererInit};
+use crate::shuffle::{self, ShuffleHint};
 use crate::viz::{self, VizCmd};
 use crossbeam_channel::{bounded, select, unbounded, Receiver, Sender};
 use parking_lot::Mutex;
 use riff_core::{
-    now_ms, AudioSettings, EqState, OutputDevice, OutputInfo, OutputMode, PlayContext, PlaybackStatus, PlayerState,
-    RepeatMode, TrackId, VizFrame,
+    now_ms, AudioSettings, CrossfeedLevel, EqState, OutputDevice, OutputInfo, OutputMode, PlayContext, PlaybackStatus, PlayerErrorKind,
+    PlayerState, RepeatMode, ShuffleMode, TrackId, VizFrame,
 };
 use rtrb::{Producer, RingBuffer};
 use std::collections::VecDeque;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+/// A user-initiated open that has not finished after this long is an error.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+/// Paused this long → the output device is released (reopened by `play`).
+const PAUSE_RELEASE: Duration = Duration::from_secs(180);
+/// Volume changes emit `StateChanged` at most this often (the renderer follows every one).
+const VOLUME_EVENT_GAP: Duration = Duration::from_millis(50);
+/// Fade-out time given to the device at shutdown (5 ms fade + what is still queued).
+const SHUTDOWN_FADE: Duration = Duration::from_millis(70);
 
 /// What the engine needs to play a track. Implemented by the app (library lookup).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -70,11 +104,48 @@ pub struct TrackSource {
 
 pub trait TrackResolver: Send + Sync {
     fn resolve(&self, id: TrackId) -> Option<TrackSource>;
+
+    /// Hints for the non-random shuffle modes: one per id, in the same order. `None` (or a
+    /// wrong length) → plain random shuffle. Called on the engine thread whenever a shuffled
+    /// context is (re)ordered, so it should be an in-memory lookup.
+    fn shuffle_hints(&self, _ids: &[TrackId]) -> Option<Vec<ShuffleHint>> {
+        None
+    }
 }
 
 impl<F: Fn(TrackId) -> Option<TrackSource> + Send + Sync> TrackResolver for F {
     fn resolve(&self, id: TrackId) -> Option<TrackSource> {
         self(id)
+    }
+}
+
+/// A non-fatal player error, structured for the UI.
+///
+/// `message` is short, Russian and never contains a path — it is what
+/// `PlayerState::last_error` holds (with `last_error_kind` / `_track_id` / `_path` next to it).
+/// `detail` is the English cause chain and belongs in the log only. `Display` prints everything
+/// (so `log::warn!("{e}")` in the app keeps working).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerError {
+    pub kind: PlayerErrorKind,
+    /// The track the error is about, if it is about one.
+    pub track_id: Option<TrackId>,
+    /// File path / URI the error is about.
+    pub path: Option<String>,
+    pub message: String,
+    pub detail: String,
+}
+
+impl std::fmt::Display for PlayerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} [{:?}", self.message, self.kind)?;
+        if let Some(t) = self.track_id {
+            write!(f, ", track {t}")?;
+        }
+        if let Some(p) = &self.path {
+            write!(f, ", {p}")?;
+        }
+        write!(f, "]: {}", self.detail)
     }
 }
 
@@ -87,8 +158,12 @@ pub enum PlayerEvent {
     Viz(VizFrame),
     /// A track became audible (count a play).
     TrackStarted(TrackId),
-    /// Non-fatal error (also stored in `PlayerState::last_error`).
-    Error(String),
+    /// Non-fatal error (its message / kind / track / path are also stored in `PlayerState`).
+    Error(PlayerError),
+    /// `AudioSettings::auto_continue` is on and nothing follows the last track handed to the
+    /// decoder: the context ran out (repeat off, queue empty, no stop-after-current). The app may
+    /// answer with `Player::extend_context(token, …)`; fired once per such track.
+    ContextEnding { token: u64 },
 }
 
 pub type EventSink = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
@@ -100,6 +175,7 @@ pub struct PlayerOptions {
     pub audio: AudioSettings,
 }
 
+#[allow(clippy::large_enum_variant)] // `Restore` carries a whole state, once per session
 enum Cmd {
     PlayContext(PlayContext),
     Toggle,
@@ -122,10 +198,24 @@ enum Cmd {
     HeadphoneStrength(f32, f32),
     AutoEqEnabled(bool),
     AutoEqStrength(f32),
+    Crossfeed(CrossfeedLevel),
+    ExtendContext { token: u64, ids: Vec<TrackId>, name: Option<String> },
+    RefreshSources,
     Audio(AudioSettings),
     Viz(bool),
     Restore(PlayerState),
+    /// Result of the open started by `Ctl::start` (from an opener thread).
+    Opened { token: u64, result: OpenResult },
+    /// Answered when all earlier commands were processed *and* no open is pending.
     Sync(Sender<()>),
+    /// Answered as soon as it is read (liveness probe).
+    Ping(Sender<()>),
+    /// Tests: shorten timeouts.
+    #[cfg(test)]
+    Tune { open_timeout: Option<Duration>, pause_release: Option<Duration>, next_open_timeout: Option<Duration> },
+    /// Tests: panic on the engine thread while handling a command.
+    #[cfg(test)]
+    Panic,
     Shutdown,
 }
 
@@ -137,17 +227,29 @@ struct View {
     shared: Arc<Shared>,
     epoch: AtomicU32,
     seq: AtomicU64,
+    /// The engine thread is running (false after shutdown or if it ever died).
+    alive: AtomicBool,
 }
 
 struct Guard {
     tx: Sender<Cmd>,
+    dec_tx: Sender<DecCmd>,
+    viz_tx: Sender<VizCmd>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
         let _ = self.tx.send(Cmd::Shutdown);
-        for t in self.threads.lock().drain(..) {
+        let mut threads = self.threads.lock();
+        // The engine thread first (it closes the device and tells the others) …
+        if !threads.is_empty() {
+            let _ = threads.remove(0).join();
+        }
+        // … and should it have died without doing so, the helpers are told directly.
+        let _ = self.dec_tx.send(DecCmd::Shutdown);
+        let _ = self.viz_tx.send(VizCmd::Shutdown);
+        for t in threads.drain(..) {
             let _ = t.join();
         }
     }
@@ -171,20 +273,30 @@ impl Player {
             shared: shared.clone(),
             epoch: AtomicU32::new(0),
             seq: AtomicU64::new(u64::MAX),
+            alive: AtomicBool::new(true),
         });
         let (tx, rx) = unbounded::<Cmd>();
         let (dec_tx, dec_rx_cmd) = unbounded::<DecCmd>();
         let (dmsg_tx, dmsg_rx) = unbounded::<DecMsg>();
         let (viz_tx, viz_rx) = unbounded::<VizCmd>();
-        let dec_thread = decoder_thread::spawn(dec_rx_cmd, dmsg_tx);
+        let dec_thread = decoder_thread::spawn(dec_rx_cmd, dec_tx.clone(), dmsg_tx);
         let vsink = sink.clone();
         let viz_thread = viz::spawn(shared.clone(), viz_rx, Arc::new(move |f| vsink(PlayerEvent::Viz(f))));
         let view2 = view.clone();
+        let (self_tx, dec_tx2, viz_tx2) = (tx.clone(), dec_tx.clone(), viz_tx.clone());
         let engine = std::thread::Builder::new()
             .name("riff-engine".into())
             .spawn(move || {
+                // `is_alive()` turns false however this thread ends.
+                struct Alive(Arc<View>);
+                impl Drop for Alive {
+                    fn drop(&mut self) {
+                        self.0.alive.store(false, Ordering::Release);
+                    }
+                }
+                let _alive = Alive(view2.clone());
                 let (audio_tx, audio_rx) = bounded::<AudioEvent>(256);
-                let (fault_tx, fault_rx) = unbounded::<String>();
+                let (fault_tx, fault_rx) = unbounded::<OutputError>();
                 let (dev_tx, dev_rx) = bounded::<()>(16);
                 #[cfg(windows)]
                 let _watcher = match opts.backend {
@@ -193,10 +305,11 @@ impl Player {
                 };
                 #[cfg(not(windows))]
                 drop(dev_tx);
-                let _ = dec_tx.send(DecCmd::Settings {
+                let _ = dec_tx2.send(DecCmd::Settings {
                     gapless: opts.audio.gapless,
                     crossfade_ms: opts.audio.crossfade_ms,
                 });
+                let now = Instant::now();
                 let mut ctl = Ctl {
                     view: view2,
                     resolver,
@@ -207,8 +320,13 @@ impl Player {
                     hp: None,
                     hp_strength: 1.0,
                     hp_bass: 1.0,
+                    hp_cache: None,
                     auto_on: true,
                     auto_strength: 1.0,
+                    crossfeed: CrossfeedLevel::Off,
+                    ctx_token: 0,
+                    ending_notified: None,
+                    resume_on_extend: None,
                     audio: opts.audio,
                     order: Vec::new(),
                     order_pos: 0,
@@ -216,9 +334,17 @@ impl Player {
                     spliced: VecDeque::new(),
                     upcoming: None,
                     pending_start: None,
+                    pending_open: None,
+                    open_token: 0,
+                    open_timeout: OPEN_TIMEOUT,
+                    timeout_streak: 0,
+                    stall_seq: None,
+                    sync_waiters: Vec::new(),
+                    missing_reported: std::collections::HashSet::new(),
                     out: None,
-                    dec_tx,
-                    viz_tx,
+                    self_tx,
+                    dec_tx: dec_tx2,
+                    viz_tx: viz_tx2,
                     audio_tx,
                     fault_tx,
                     epoch: 0,
@@ -226,14 +352,47 @@ impl Player {
                     rng: (now_ms() as u64) | 1,
                     reopen_at: None,
                     resume_at: None,
+                    pause_release_at: None,
+                    pause_release: PAUSE_RELEASE,
+                    deferred_emit: None,
+                    last_emit: now,
+                    ctl_drops: 0,
                     fault_retries: 0,
                     fail_streak: 0,
                 };
                 ctl.publish();
-                ctl.run(rx, dmsg_rx, audio_rx, fault_rx, dev_rx);
+                // A panic while handling a command / event must not kill the transport: recover
+                // (output closed, paused at the heard position, error reported) and go on. Ten
+                // panics within ten seconds mean it cannot recover: give up (`is_alive()` → false).
+                let mut recent: VecDeque<Instant> = VecDeque::new();
+                loop {
+                    match catch_unwind(AssertUnwindSafe(|| ctl.run(&rx, &dmsg_rx, &audio_rx, &fault_rx, &dev_rx))) {
+                        Ok(()) => break, // shutdown
+                        Err(p) => {
+                            let msg = panic_text(p.as_ref());
+                            log::error!("engine thread panicked: {msg}; recovering");
+                            if catch_unwind(AssertUnwindSafe(|| ctl.recover_from_panic(&msg))).is_err() {
+                                log::error!("engine thread: recovery panicked as well");
+                                ctl.out = None; // dropping the stream stops its thread and frees the device
+                            }
+                            let t = Instant::now();
+                            recent.push_back(t);
+                            while recent.front().is_some_and(|f| t.duration_since(*f) > Duration::from_secs(10)) {
+                                recent.pop_front();
+                            }
+                            if recent.len() >= 10 {
+                                log::error!("engine thread: {} panics in 10 s — giving up", recent.len());
+                                break;
+                            }
+                        }
+                    }
+                }
+                if catch_unwind(AssertUnwindSafe(|| ctl.shutdown())).is_err() {
+                    log::error!("engine thread: shutdown panicked");
+                }
             })
             .expect("spawn engine thread");
-        let guard = Arc::new(Guard { tx: tx.clone(), threads: Mutex::new(vec![engine, dec_thread, viz_thread]) });
+        let guard = Arc::new(Guard { tx: tx.clone(), dec_tx, viz_tx, threads: Mutex::new(vec![engine, dec_thread, viz_thread]) });
         Player { tx, view, _guard: guard }
     }
 
@@ -346,6 +505,23 @@ impl Player {
     pub fn set_auto_eq_strength(&self, strength: f32) {
         self.send(Cmd::AutoEqStrength(strength))
     }
+    /// Headphone crossfeed (stereo devices only; click-free, level-neutral). Default off.
+    pub fn set_crossfeed(&self, level: CrossfeedLevel) {
+        self.send(Cmd::Crossfeed(level))
+    }
+    /// Answer to `PlayerEvent::ContextEnding { token }`: append `ids` (those not in the context
+    /// yet) to the playing context and continue with them; `name` replaces the context's
+    /// `source_name`. Ignored when the context changed meanwhile (stale token). If playback already
+    /// ran off the end of the context it restarts with the first appended track.
+    pub fn extend_context(&self, token: u64, ids: Vec<TrackId>, name: Option<String>) {
+        self.send(Cmd::ExtendContext { token, ids, name })
+    }
+    /// The resolver's answer changed for tracks that are playing or already queued in the decoder
+    /// (ReplayGain measured, auto-EQ override edited …): resolve them again and apply the new
+    /// gain / auto-EQ now (ramped ~10 ms) instead of from the next track on.
+    pub fn refresh_current_source(&self) {
+        self.send(Cmd::RefreshSources)
+    }
     /// Re-opens the output if device or mode changed.
     pub fn set_audio_settings(&self, s: AudioSettings) {
         self.send(Cmd::Audio(s))
@@ -361,11 +537,57 @@ impl Player {
     pub fn list_output_devices(&self) -> Vec<OutputDevice> {
         output::list_output_devices()
     }
-    /// Block until all previously sent commands were processed (tests / CLI).
+    /// Underruns since the player was created: `(events, device frames of silence)`. An event is
+    /// the ring running dry in the middle of a stream — the producer (decoder thread) fell behind.
+    /// The end of a stream, pause and seek do not count.
+    pub fn underruns(&self) -> (u64, u64) {
+        (self.view.shared.underruns.load(Ordering::Relaxed), self.view.shared.underrun_frames.load(Ordering::Relaxed))
+    }
+    /// True while the engine thread is running. It survives panics in command / event handling
+    /// (it recovers: paused at the heard position, `PlayerEvent::Error`), so this only turns false
+    /// after `shutdown()` / drop, or if the thread could not recover (ten panics within ten
+    /// seconds). A dead engine ignores every command: build a new `Player` and `restore` the last
+    /// state (plus EQ / audio settings / headphone settings, which the app owns anyway).
+    pub fn is_alive(&self) -> bool {
+        self.view.alive.load(Ordering::Acquire)
+    }
+    /// Liveness probe: does the engine thread answer within `timeout`? Unlike `sync()` it does
+    /// not wait for a source that is still being opened. False when the thread is dead or stuck
+    /// (the resolver or the event sink blocking it for longer than `timeout`).
+    pub fn is_responsive(&self, timeout: Duration) -> bool {
+        if !self.is_alive() {
+            return false;
+        }
+        let (tx, rx) = bounded(1);
+        self.send(Cmd::Ping(tx));
+        rx.recv_timeout(timeout).is_ok()
+    }
+    /// Block until all previously sent commands were processed and the track they started (if
+    /// any) has been opened or has failed (tests / CLI). Gives up after 30 s.
     pub fn sync(&self) {
         let (tx, rx) = bounded(1);
         self.send(Cmd::Sync(tx));
-        let _ = rx.recv_timeout(Duration::from_secs(10));
+        let _ = rx.recv_timeout(Duration::from_secs(30));
+    }
+    /// Stop the engine for good: fade out what is playing (no cut waveform → no pop in exclusive
+    /// mode), release the device, end the threads. Blocks ≤ ~0.1 s (2 s at worst). Dropping the
+    /// last handle does the same; call this at app exit, where handles may never be dropped.
+    pub fn shutdown(&self) {
+        self.send(Cmd::Shutdown);
+        let t0 = Instant::now();
+        while self.is_alive() && t0.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[cfg(test)]
+    fn tune(&self, open_timeout: Option<Duration>, pause_release: Option<Duration>, next_open_timeout: Option<Duration>) {
+        self.send(Cmd::Tune { open_timeout, pause_release, next_open_timeout })
+    }
+
+    #[cfg(test)]
+    fn inject_panic(&self) {
+        self.send(Cmd::Panic)
     }
 }
 
@@ -399,6 +621,27 @@ struct OutSlot {
     fmt: OpenedFormat,
 }
 
+/// The current track's decoder is being opened on a helper thread (`Ctl::start`).
+struct PendingOpen {
+    token: u64,
+    /// Where to start (a seek while loading moves it).
+    pos: f64,
+    attempts: u32,
+    /// An automatic resume (after a device fault / stalled stream): if it fails, stay on this
+    /// track instead of skipping on.
+    stay: bool,
+    deadline: Instant,
+}
+
+/// Which step of playing a source failed (wording + kind of the error).
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Open,
+    Timeout,
+    Stream,
+    Stall,
+}
+
 struct Ctl {
     view: Arc<View>,
     resolver: Arc<dyn TrackResolver>,
@@ -410,8 +653,18 @@ struct Ctl {
     hp: Option<ParametricEq>,
     hp_strength: f32,
     hp_bass: f32,
+    /// `HpParams` for the current profile at a device rate (building one samples its response).
+    hp_cache: Option<(f64, HpParams)>,
     auto_on: bool,
     auto_strength: f32,
+    crossfeed: CrossfeedLevel,
+    /// Identity of the playing context (bumped by play_context / restore) for `extend_context`.
+    ctx_token: u64,
+    /// `ContextEnding` was already fired for this decoder-side last item (its seq).
+    ending_notified: Option<u64>,
+    /// Playback ran off the end of the context while auto-continue was on: an `extend_context`
+    /// arriving shortly after resumes with the first appended track.
+    resume_on_extend: Option<Instant>,
     audio: AudioSettings,
     order: Vec<usize>,
     order_pos: usize,
@@ -420,39 +673,72 @@ struct Ctl {
     upcoming: Option<Entry>,
     /// Current track is selected but not loaded (restore / device lost): start here on play.
     pending_start: Option<f64>,
+    /// Current track is being opened (`PlayerState::loading`).
+    pending_open: Option<PendingOpen>,
+    open_token: u64,
+    open_timeout: Duration,
+    /// User-initiated opens that timed out in a row (two → stop skipping).
+    timeout_streak: u32,
+    /// This item's stream stalled (network): when its buffered audio has played out (`Ended`),
+    /// pause there instead of moving on.
+    stall_seq: Option<u64>,
+    /// `sync()` callers waiting for the pending open.
+    sync_waiters: Vec<Sender<()>>,
+    /// Context / queue tracks the resolver did not know (reported once per context).
+    missing_reported: std::collections::HashSet<TrackId>,
     out: Option<OutSlot>,
+    /// This thread's own command channel (opener results come back through it).
+    self_tx: Sender<Cmd>,
     dec_tx: Sender<DecCmd>,
     viz_tx: Sender<VizCmd>,
     audio_tx: Sender<AudioEvent>,
-    fault_tx: Sender<String>,
+    fault_tx: Sender<OutputError>,
     epoch: u32,
     next_seq: u64,
     rng: u64,
     reopen_at: Option<Instant>,
-    /// Playback was interrupted by a device fault: try to resume at this time (bounded retries).
+    /// Playback was interrupted by a device fault / stalled stream: try to resume at this time
+    /// (bounded retries).
     resume_at: Option<Instant>,
+    /// Paused with the device open: release it at this time.
+    pause_release_at: Option<Instant>,
+    pause_release: Duration,
+    /// A throttled `StateChanged` (volume drag) is due at this time.
+    deferred_emit: Option<Instant>,
+    last_emit: Instant,
+    /// Renderer commands dropped because its queue was full (logged, rate-limited).
+    ctl_drops: u32,
     fault_retries: u32,
     fail_streak: u32,
 }
 
 impl Ctl {
+    /// The event loop. Returns on shutdown; a panic propagates to the caller, which recovers and
+    /// calls it again.
     fn run(
         &mut self,
-        rx: Receiver<Cmd>,
-        dmsg: Receiver<DecMsg>,
-        audio: Receiver<AudioEvent>,
-        faults: Receiver<String>,
-        dev: Receiver<()>,
+        rx: &Receiver<Cmd>,
+        dmsg: &Receiver<DecMsg>,
+        audio: &Receiver<AudioEvent>,
+        faults: &Receiver<OutputError>,
+        dev: &Receiver<()>,
     ) {
         loop {
-            let next_timer = match (self.reopen_at, self.resume_at) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            self.flush_sync();
+            let next_timer = [
+                self.reopen_at,
+                self.resume_at,
+                self.pause_release_at,
+                self.deferred_emit,
+                self.pending_open.as_ref().map(|p| p.deadline),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
             let timeout = next_timer.map_or(Duration::from_secs(3600), |t| t.saturating_duration_since(Instant::now()));
             select! {
                 recv(rx) -> m => match m {
-                    Ok(Cmd::Shutdown) | Err(_) => break,
+                    Ok(Cmd::Shutdown) | Err(_) => return,
                     Ok(c) => self.command(c),
                 },
                 recv(audio) -> m => if let Ok(e) = m { self.audio_event(e) },
@@ -469,13 +755,36 @@ impl Ctl {
                 default(timeout) => self.timers(),
             }
         }
-        self.close_output();
-        let _ = self.dec_tx.send(DecCmd::Shutdown);
-        let _ = self.viz_tx.send(VizCmd::Shutdown);
+    }
+
+    /// `sync()` returns once nothing is pending any more.
+    fn flush_sync(&mut self) {
+        if self.pending_open.is_none() {
+            for w in self.sync_waiters.drain(..) {
+                let _ = w.send(());
+            }
+        }
     }
 
     fn timers(&mut self) {
         let now = Instant::now();
+        if self.deferred_emit.is_some_and(|t| t <= now) {
+            self.emit_state();
+        }
+        if self.pending_open.as_ref().is_some_and(|p| p.deadline <= now) {
+            // The late result is dropped when it arrives (its token is no longer pending).
+            let po = self.pending_open.take().expect("checked above");
+            if let Some(cur) = self.cur.clone() {
+                self.timeout_streak += 1;
+                let cause = anyhow::Error::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("the source did not open within {} s", self.open_timeout.as_secs_f32()),
+                ));
+                let err = self.source_error(cur.track_id, &cur.src.path, &cause, Phase::Timeout);
+                self.report(err);
+                self.open_failed(&cur, po, true);
+            }
+        }
         if self.reopen_at.is_some_and(|t| t <= now) {
             self.reopen_at = None;
             if self.follows_default() {
@@ -486,33 +795,97 @@ impl Ctl {
             self.resume_at = None;
             let resumable = self.st.status == PlaybackStatus::Paused && self.pending_start.is_some() && self.out.is_none();
             if let (true, Some(c)) = (resumable, self.cur.clone()) {
-                log::info!("player: resuming after device fault (attempt {})", self.fault_retries);
-                self.st.last_error = None; // a failed attempt reports a fresh one
+                log::info!("player: resuming after a device fault / stalled stream (attempt {})", self.fault_retries);
+                self.clear_error(); // a failed attempt reports a fresh one
                 let pos = self.pending_start.unwrap_or(0.0);
-                self.start(c.track_id, c.origin, pos, true, false, 0);
+                self.start_with(c.track_id, c.origin, pos, true, false, 0, true);
+            }
+        }
+        if self.pause_release_at.is_some_and(|t| t <= now) {
+            self.pause_release_at = None;
+            if self.st.status == PlaybackStatus::Paused && self.out.is_some() && self.pending_open.is_none() {
+                // Exclusive mode keeps every other application silent, and any open stream keeps
+                // Windows from sleeping: let go of the device; `play` reopens at this position.
+                let pos = self.pending_start.unwrap_or_else(|| self.heard_position());
+                log::info!("player: paused for {:?} — releasing the output device", self.pause_release);
+                self.close_output();
+                self.epoch += 1;
+                let _ = self.dec_tx.send(DecCmd::Stop { epoch: self.epoch });
+                self.spliced.clear();
+                self.upcoming = None;
+                if let Some(c) = self.cur.as_mut() {
+                    c.info = None;
+                }
+                self.pending_start = Some(pos);
+                self.st.position = pos;
+                self.emit_state();
             }
         }
     }
 
     // ---- helpers -------------------------------------------------------------------------
 
+    /// The app's sink runs foreign code on this thread: a panic inside it is the app's bug, not
+    /// a reason to stop playback — log it and go on.
     fn emit(&self, e: PlayerEvent) {
-        (self.sink)(e)
+        if let Err(p) = catch_unwind(AssertUnwindSafe(|| (self.sink)(e))) {
+            log::error!("player: the event sink panicked: {}", panic_text(p.as_ref()));
+        }
     }
 
-    fn error(&mut self, msg: String) {
-        log::warn!("player: {msg}");
-        self.st.last_error = Some(msg.clone());
-        self.emit(PlayerEvent::Error(msg));
+    /// Resolver call (foreign code as well): a panic counts as "not found".
+    fn resolve(&self, id: TrackId) -> Option<TrackSource> {
+        safe_resolve(self.resolver.as_ref(), id)
     }
 
-    fn rand(&mut self) -> u64 {
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.rng = x;
-        x
+    fn report(&mut self, e: PlayerError) {
+        log::warn!("player: {e}");
+        self.st.last_error = Some(e.message.clone());
+        self.st.last_error_kind = Some(e.kind);
+        self.st.last_error_track_id = e.track_id;
+        self.st.last_error_path = e.path.clone();
+        self.emit(PlayerEvent::Error(e));
+    }
+
+    fn clear_error(&mut self) {
+        self.st.last_error = None;
+        self.st.last_error_kind = None;
+        self.st.last_error_track_id = None;
+        self.st.last_error_path = None;
+    }
+
+    /// A source failed to open / play: kind + short Russian message; the cause chain is `detail`.
+    fn source_error(&self, track: TrackId, path: &Path, cause: &anyhow::Error, phase: Phase) -> PlayerError {
+        use PlayerErrorKind as K;
+        let remote = is_scheme_path(path);
+        let (kind, message) = match phase {
+            Phase::Open => match source_error_kind(cause) {
+                Some(SourceErrorKind::NotFound) => (K::FileNotFound, "Не удалось открыть: файл не найден"),
+                Some(SourceErrorKind::NoDecoder) => (K::Unsupported, "Не удалось открыть: для этого формата нужен ffmpeg"),
+                Some(SourceErrorKind::Unsupported) => (K::Unsupported, "Не удалось открыть: формат не поддерживается"),
+                Some(SourceErrorKind::Network) if remote => (K::Network, "Не удалось открыть: нет связи с источником"),
+                Some(SourceErrorKind::Network) => (K::Other, "Не удалось открыть: файл не отвечает"),
+                None if remote => (K::Other, "Не удалось открыть источник"),
+                None => (K::Other, "Не удалось открыть файл"),
+            },
+            Phase::Timeout if remote => (K::Network, "Не удалось открыть: источник не отвечает"),
+            Phase::Timeout => (K::Other, "Не удалось открыть: файл не отвечает"),
+            Phase::Stream => (K::Decode, "Ошибка декодирования: файл повреждён"),
+            Phase::Stall => (K::Network, "Поток прервался: нет связи с источником"),
+        };
+        PlayerError { kind, track_id: Some(track), path: Some(path.display().to_string()), message: message.into(), detail: format!("{cause:#}") }
+    }
+
+    fn device_error(&self, e: OutputError, opening: bool) -> PlayerError {
+        use PlayerErrorKind as K;
+        let message = e.hint.unwrap_or(match e.kind {
+            K::DeviceBusy => "Устройство вывода занято другим приложением",
+            K::DeviceLost => "Устройство вывода отключено",
+            K::DeviceFormat => "Устройство вывода не поддерживает нужный формат",
+            _ if opening => "Не удалось открыть устройство вывода",
+            _ => "Ошибка устройства вывода",
+        });
+        PlayerError { kind: e.kind, track_id: None, path: None, message: message.into(), detail: e.detail }
     }
 
     fn heard_position(&self) -> f64 {
@@ -545,8 +918,16 @@ impl Ctl {
         self.out.as_ref().map_or(48000.0, |o| o.fmt.rate as f64)
     }
 
-    fn hp_params(&self, fs: f64) -> HpParams {
-        HpParams::from_filters(&self.hp_filters(), fs)
+    /// Headphone bank at `fs` (cached until the profile / strength changes).
+    fn hp_params(&mut self, fs: f64) -> HpParams {
+        match self.hp_cache {
+            Some((rate, p)) if rate == fs => p,
+            _ => {
+                let p = HpParams::from_filters(&self.hp_filters(), fs);
+                self.hp_cache = Some((fs, p));
+                p
+            }
+        }
     }
 
     fn auto_of<'a>(&self, src: &'a TrackSource) -> Option<(&'a AutoEq, f32)> {
@@ -554,7 +935,7 @@ impl Ctl {
     }
 
     /// Auto-EQ bank + combined headroom for `src` at the current device rate.
-    fn corr(&self, src: &TrackSource) -> TrackCorr {
+    fn corr(&mut self, src: &TrackSource) -> TrackCorr {
         let fs = self.out_rate();
         let hp = self.hp_params(fs);
         let auto = self.auto_of(src);
@@ -583,11 +964,12 @@ impl Ctl {
             self.audio.rg_preamp_no_tags,
             self.audio.rg_prevent_clip,
             &rg,
-            self.st.shuffle,
+            // album shuffle plays albums in order → "auto" keeps the album gain
+            self.st.shuffle && self.audio.shuffle_mode != ShuffleMode::Albums,
         )
     }
 
-    fn item(&self, e: &Entry) -> Item {
+    fn item(&mut self, e: &Entry) -> Item {
         Item {
             seq: e.seq,
             path: e.src.path.clone(),
@@ -612,6 +994,7 @@ impl Ctl {
                     && info.bits.is_none_or(|b| b <= o.fmt.sample.valid_bits().min(24))
                     && !self.eq_effective()
                     && !self.corr_effective(&c.src)
+                    && !(self.crossfeed != CrossfeedLevel::Off && o.fmt.channels == 2)
                     && self.rg_gain(&c.src) == 1.0
                     && volume_gain(self.st.volume, self.st.muted) == 1.0
             }
@@ -632,6 +1015,7 @@ impl Ctl {
         self.st.position = self.heard_position();
         self.st.position_at = now_ms();
         self.st.output = self.output_info();
+        self.st.loading = self.pending_open.is_some();
         if let Some(ctx) = self.st.context.as_mut() {
             if let Some(&i) = self.order.get(self.order_pos) {
                 ctx.index = i;
@@ -643,13 +1027,36 @@ impl Ctl {
     }
 
     fn emit_state(&mut self) {
+        self.deferred_emit = None;
+        self.last_emit = Instant::now();
         self.publish();
         self.emit(PlayerEvent::StateChanged(self.st.clone()));
     }
 
+    /// For changes that arrive in bursts (a volume drag: dozens per second, and every event
+    /// carries the whole context through JSON to the webview): the snapshot follows every one,
+    /// the event goes out at most every `VOLUME_EVENT_GAP` (the last value is never lost).
+    fn emit_state_throttled(&mut self) {
+        let due = self.last_emit + VOLUME_EVENT_GAP;
+        if Instant::now() >= due {
+            self.emit_state();
+        } else {
+            self.publish();
+            self.deferred_emit = Some(due);
+        }
+    }
+
     fn out_cmd(&mut self, c: OutCmd) {
         if let Some(o) = self.out.as_mut() {
-            let _ = o.ctl.push(c);
+            if o.ctl.push(c).is_err() {
+                // The renderer drains this queue every period (≈ 10 ms); full means it is not
+                // running. Nothing to retry here, but never silently: a lost `Flush` would leave
+                // the old audio playing.
+                self.ctl_drops += 1;
+                if self.ctl_drops.is_power_of_two() {
+                    log::warn!("player: renderer command queue full — {} command(s) dropped so far (last: {})", self.ctl_drops, out_cmd_name(&c));
+                }
+            }
         }
     }
 
@@ -684,13 +1091,34 @@ impl Ctl {
         let n = ctx.track_ids.len();
         let cur = ctx.index.min(n.saturating_sub(1));
         if self.st.shuffle && n > 0 {
-            let mut rest: Vec<usize> = (0..n).filter(|&i| i != cur).collect();
-            for i in (1..rest.len()).rev() {
-                let j = (self.rand() % (i as u64 + 1)) as usize;
-                rest.swap(i, j);
-            }
-            self.order = std::iter::once(cur).chain(rest).collect();
-            self.order_pos = 0;
+            let mode = self.audio.shuffle_mode;
+            let hints = match mode {
+                ShuffleMode::Random => None,
+                // foreign code: a panic in it means "no hints" (plain random shuffle)
+                _ => catch_unwind(AssertUnwindSafe(|| self.resolver.shuffle_hints(&ctx.track_ids))).ok().flatten().filter(|h| h.len() == n),
+            };
+            let mut state = self.rng;
+            let mut rand = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state
+            };
+            let (order, pos) = match (mode, hints) {
+                (ShuffleMode::Smart, Some(h)) => (shuffle::smart_order(&h, Some(cur), &mut rand), 0),
+                (ShuffleMode::Albums, Some(h)) => shuffle::album_order(&h, Some(cur), &mut rand),
+                _ => {
+                    let mut rest: Vec<usize> = (0..n).filter(|&i| i != cur).collect();
+                    for i in (1..rest.len()).rev() {
+                        let j = (rand() % (i as u64 + 1)) as usize;
+                        rest.swap(i, j);
+                    }
+                    (std::iter::once(cur).chain(rest).collect(), 0)
+                }
+            };
+            self.rng = state;
+            self.order = order;
+            self.order_pos = pos;
         } else {
             self.order = (0..n).collect();
             self.order_pos = cur;
@@ -743,6 +1171,15 @@ impl Ctl {
         self.ctx_track(np).map(|t| (t, Origin::Context(np)))
     }
 
+    /// Auto-continue applies: running off the end of the context would stop playback for no
+    /// other reason than "no more tracks".
+    fn can_auto_continue(&self) -> bool {
+        self.audio.auto_continue
+            && !self.st.stop_after_current
+            && self.st.repeat == RepeatMode::Off
+            && self.st.context.as_ref().is_some_and(|c| !c.track_ids.is_empty())
+    }
+
     fn apply_origin(&mut self, origin: Origin, track: TrackId) {
         match origin {
             Origin::Queue => {
@@ -761,30 +1198,71 @@ impl Ctl {
             Some(b) => (b.seq, b.origin, b.track_id),
             None => return,
         };
-        if self.pending_start.is_some() {
+        // Nothing is with the decoder yet (selected paused / still being opened): `start` /
+        // `opened` announce once it is.
+        if self.pending_start.is_some() || self.pending_open.is_some() {
             return;
         }
-        let qskip = self.spliced.iter().filter(|e| e.origin == Origin::Queue).count();
-        let next = self.compute_next(base.1, Some(base.2), qskip, true);
-        let entry = next.and_then(|(tid, origin)| {
-            let src = self.resolver.resolve(tid)?;
-            let seq = match &self.upcoming {
-                Some(u) if u.track_id == tid && u.origin == origin => u.seq,
-                _ => {
-                    self.next_seq += 1;
-                    self.next_seq
-                }
-            };
-            Some(Entry { seq, track_id: tid, origin, src, info: None, started: false })
-        });
+        if self.compute_next(base.1, Some(base.2), qskip_of(&self.spliced), true).is_none()
+            && self.can_auto_continue()
+            && self.ending_notified != Some(base.0)
+        {
+            // The context ran out: let the app append more (answered via `extend_context`).
+            self.ending_notified = Some(base.0);
+            // The app reads `Player::state()` to answer: make sure it sees this context, not the
+            // one before (we may be in the middle of starting a new context).
+            self.publish();
+            self.emit(PlayerEvent::ContextEnding { token: self.ctx_token });
+        }
+        let entry = self.pick_next(base.1, base.2);
         let item = entry.as_ref().map(|e| self.item(e));
         self.upcoming = entry;
         let _ = self.dec_tx.send(DecCmd::SetNext { after_seq: base.0, item });
     }
 
+    /// The entry that follows (`origin`, `track`) at a natural track end. A track the library no
+    /// longer knows (removed meanwhile; or the resolver failed) is skipped — reported once —
+    /// instead of silently ending playback there.
+    fn pick_next(&mut self, origin: Origin, track: TrackId) -> Option<Entry> {
+        let (mut origin, mut track) = (origin, track);
+        for _ in 0..50 {
+            let (tid, o) = self.compute_next(origin, Some(track), qskip_of(&self.spliced), true)?;
+            if let Some(src) = self.resolve(tid) {
+                let seq = match &self.upcoming {
+                    Some(u) if u.track_id == tid && u.origin == o => u.seq,
+                    _ => {
+                        self.next_seq += 1;
+                        self.next_seq
+                    }
+                };
+                return Some(Entry { seq, track_id: tid, origin: o, src, info: None, started: false });
+            }
+            if self.missing_reported.insert(tid) {
+                self.report(PlayerError {
+                    kind: PlayerErrorKind::Other,
+                    track_id: Some(tid),
+                    path: None,
+                    message: "Трек не найден в библиотеке".into(),
+                    detail: format!("track {tid} is not in the library (skipped as the next track)"),
+                });
+            }
+            match o {
+                // a queue entry that cannot be played is dropped from the queue
+                Origin::Queue => {
+                    let i = self.st.queue.iter().position(|&t| t == tid)?;
+                    self.st.queue.remove(i);
+                }
+                Origin::Same => return None, // repeat-one of a track that is gone
+                _ => (origin, track) = (o, tid),
+            }
+        }
+        None
+    }
+
     // ---- output lifecycle ------------------------------------------------------------------
 
     fn close_output(&mut self) {
+        self.pause_release_at = None;
         if let Some(o) = self.out.take() {
             o.stream.close();
             let _ = self.dec_tx.send(DecCmd::Detach);
@@ -831,10 +1309,11 @@ impl Ctl {
         let volume = volume_gain(self.st.volume, self.st.muted);
         let eq = self.eq.clone();
         let hp_filters = self.hp_filters();
+        let crossfeed = self.crossfeed;
         let shared = self.view.shared.clone();
         let events = self.audio_tx.clone();
         let mut make = |fmt: &OpenedFormat| -> Renderer {
-            let cap = ((fmt.rate as f64 * RING_SECONDS) as usize * fmt.channels).max(8192);
+            let cap = ((fmt.rate as f64 * ring_seconds(fmt.rate)) as usize * fmt.channels).max(8192);
             let (rp, rc) = RingBuffer::<f32>::new(cap);
             let (mp, mc) = RingBuffer::<Marker>::new(MARKER_CAP);
             let (vp, vc) = RingBuffer::<f32>::new(32768);
@@ -852,6 +1331,7 @@ impl Ctl {
                 volume,
                 eq: EqParams::from_state(&eq, fmt.rate),
                 hp: HpParams::from_filters(&hp_filters, fmt.rate as f64),
+                crossfeed: CrossfeedParams::from_level(crossfeed, fmt.rate as f64),
             })
         };
         let stream = output::open(&self.backend, &req, &mut make, self.fault_tx.clone())?;
@@ -869,6 +1349,7 @@ impl Ctl {
         });
         let _ = self.viz_tx.send(VizCmd::Attach { ring: vc, rate: fmt.rate });
         log::info!("output open: {} {:?} {} Hz {:?}", fmt.device_name, fmt.mode, fmt.rate, fmt.sample);
+        self.ctl_drops = 0;
         self.out = Some(OutSlot { stream, ctl: ctl_p, fmt });
         Ok(())
     }
@@ -876,7 +1357,7 @@ impl Ctl {
     /// Close and reopen the output at the current position (device/mode change, default device
     /// changed). Paused → stays paused without a device.
     fn reopen_output(&mut self) {
-        let pos = self.heard_position();
+        let pos = self.pending_open.as_ref().map_or_else(|| self.heard_position(), |p| p.pos);
         let status = self.st.status;
         self.close_output();
         let Some(c) = self.cur.clone() else { return };
@@ -893,11 +1374,31 @@ impl Ctl {
 
     // ---- starting tracks -------------------------------------------------------------------
 
+    /// Forget the open in flight (its result is dropped when it arrives).
+    fn cancel_open(&mut self) -> Option<PendingOpen> {
+        self.pending_open.take()
+    }
+
     /// Start `track` at `pos`. `play=false` → select it paused without opening the device.
     /// `advance` = apply its origin (queue pop / context index).
     fn start(&mut self, track: TrackId, origin: Origin, pos: f64, play: bool, advance: bool, attempts: u32) {
-        let Some(src) = self.resolver.resolve(track) else {
-            self.error(format!("Трек {track} не найден в библиотеке"));
+        self.start_with(track, origin, pos, play, advance, attempts, false)
+    }
+
+    /// `stay` = an automatic resume: if the open fails, stay on this track (no skipping).
+    #[allow(clippy::too_many_arguments)]
+    fn start_with(&mut self, track: TrackId, origin: Origin, pos: f64, play: bool, advance: bool, attempts: u32, stay: bool) {
+        self.cancel_open();
+        self.stall_seq = None;
+        self.pause_release_at = None;
+        let Some(src) = self.resolve(track) else {
+            self.report(PlayerError {
+                kind: PlayerErrorKind::Other,
+                track_id: Some(track),
+                path: None,
+                message: "Трек не найден в библиотеке".into(),
+                detail: format!("track {track} is not in the library"),
+            });
             return self.skip_failed(track, origin, play, attempts);
         };
         let pos = if src.duration > 0.0 { pos.clamp(0.0, (src.duration - 0.05).max(0.0)) } else { pos.max(0.0) };
@@ -909,57 +1410,112 @@ impl Ctl {
         if advance {
             self.apply_origin(origin, track);
         }
-        if !play {
-            self.close_output();
-            self.epoch += 1;
-            let _ = self.dec_tx.send(DecCmd::Stop { epoch: self.epoch });
-            self.next_seq += 1;
-            self.st.duration = src.duration;
-            self.cur = Some(Entry { seq: self.next_seq, track_id: track, origin, src, info: None, started: resumed });
-            self.pending_start = Some(pos);
-            self.st.track_id = Some(track);
-            self.st.position = pos;
-            self.st.status = PlaybackStatus::Paused;
-            self.emit_state();
-            return;
-        }
-        let dec = match open_decoder(&src.path, src.cue_start.unwrap_or(0.0), src.cue_end) {
-            Ok(d) => d,
-            Err(e) => {
-                self.error(format!("Не удалось открыть {}: {e:#}", src.path.display()));
-                return self.skip_failed(track, origin, play, attempts);
-            }
-        };
-        let info = dec.info().clone();
-        if let Err(e) = self.ensure_output(&info) {
-            self.error(format!("Вывод звука недоступен: {e:#}"));
-            self.next_seq += 1;
-            self.cur = Some(Entry { seq: self.next_seq, track_id: track, origin, src, info: None, started: resumed });
-            self.pending_start = Some(pos);
-            self.st.track_id = Some(track);
-            self.st.position = pos;
-            self.st.status = PlaybackStatus::Paused;
-            self.emit_state();
-            return;
-        }
         self.epoch += 1;
         self.next_seq += 1;
-        let duration = if src.duration > 0.0 { src.duration } else { info.duration.unwrap_or(0.0) };
-        let entry = Entry { seq: self.next_seq, track_id: track, origin, src, info: Some(info), started: resumed };
-        let item = self.item(&entry);
+        self.st.duration = src.duration; // refined from the decoder once it is open
+        self.st.track_id = Some(track);
+        self.st.position = pos;
+        if !play {
+            self.close_output();
+            let _ = self.dec_tx.send(DecCmd::Stop { epoch: self.epoch });
+            self.cur = Some(Entry { seq: self.next_seq, track_id: track, origin, src, info: None, started: resumed });
+            self.pending_start = Some(pos);
+            self.st.status = PlaybackStatus::Paused;
+            self.emit_state();
+            return;
+        }
+        // Open the decoder on a helper thread (a cold disk / network source / ffmpeg spawn can
+        // take seconds). Until `Cmd::Opened` arrives the state shows the new track as loading;
+        // what was playing fades out now (5 ms) and the decoder lets go of it.
         let epoch = self.epoch;
         self.out_cmd(OutCmd::Flush(epoch));
+        let _ = self.dec_tx.send(DecCmd::Stop { epoch });
+        self.open_token += 1;
+        let token = self.open_token;
+        let (path, start, end) = (src.path.clone(), src.cue_start.unwrap_or(0.0), src.cue_end);
+        self.cur = Some(Entry { seq: self.next_seq, track_id: track, origin, src, info: None, started: resumed });
+        self.pending_start = None;
+        self.pending_open = Some(PendingOpen { token, pos, attempts, stay, deadline: Instant::now() + self.open_timeout });
+        self.st.status = PlaybackStatus::Playing;
+        let tx = self.self_tx.clone();
+        opener::open_async(path, start, end, move |result| {
+            let _ = tx.send(Cmd::Opened { token, result });
+        });
+        self.emit_state();
+    }
+
+    /// The decoder requested by `start` is here (or failed).
+    fn opened(&mut self, token: u64, result: OpenResult) {
+        if self.pending_open.as_ref().is_none_or(|p| p.token != token) {
+            return; // superseded by a newer command: the decoder (if any) is dropped here
+        }
+        let po = self.pending_open.take().expect("checked above");
+        let Some(cur) = self.cur.clone() else { return };
+        let dec = match result {
+            Ok(d) => d,
+            Err(e) => {
+                let err = self.source_error(cur.track_id, &cur.src.path, &e, Phase::Open);
+                self.report(err);
+                return self.open_failed(&cur, po, false);
+            }
+        };
+        self.timeout_streak = 0;
+        let info = dec.info().clone();
+        if let Err(e) = self.ensure_output(&info) {
+            let err = self.device_error(OutputError::of(&e), true);
+            self.report(err);
+            return self.park(po.pos, false);
+        }
+        self.epoch += 1;
+        let epoch = self.epoch;
+        if cur.src.duration <= 0.0 {
+            self.st.duration = info.duration.unwrap_or(0.0);
+        }
+        let mut entry = cur;
+        entry.info = Some(info);
+        let item = self.item(&entry);
+        self.out_cmd(OutCmd::Flush(epoch));
         self.out_cmd(OutCmd::Play);
-        let _ = self.dec_tx.send(DecCmd::Play { epoch, item, start_sec: pos, decoder: Some(dec) });
+        let _ = self.dec_tx.send(DecCmd::Play { epoch, item, start_sec: po.pos, decoder: Some(dec) });
         self.cur = Some(entry);
         self.pending_start = None;
         self.fail_streak = 0;
-        self.st.track_id = Some(track);
-        self.st.duration = duration;
-        self.st.position = pos;
+        self.st.position = po.pos;
         self.st.status = PlaybackStatus::Playing;
         self.announce_next();
         self.emit_state();
+    }
+
+    /// The current track is selected but not playing: paused at `pos`, `play` starts it.
+    fn park(&mut self, pos: f64, close: bool) {
+        if close {
+            self.close_output();
+        }
+        self.pending_start = Some(pos);
+        self.st.position = pos;
+        self.st.status = PlaybackStatus::Paused;
+        self.emit_state();
+    }
+
+    /// The open of the current track failed (already reported): skip on — or stay put when
+    /// skipping would only run through the queue (automatic resume, dead network).
+    fn open_failed(&mut self, cur: &Entry, po: PendingOpen, timed_out: bool) {
+        if po.stay {
+            self.park(po.pos, true);
+            if self.fault_retries < 3 {
+                self.fault_retries += 1;
+                self.resume_at = Some(Instant::now() + Duration::from_secs(2 * self.fault_retries as u64));
+            }
+            return;
+        }
+        let remote = is_scheme_path(&cur.src.path);
+        if (timed_out && self.timeout_streak >= 2) || (remote && po.attempts >= 1) {
+            // Two timeouts in a row, or a remote source failing twice: the next one would fail
+            // the same way. Keep the place in the queue: this track stays selected, paused.
+            log::warn!("player: not skipping any further (source unreachable) — paused on track {}", cur.track_id);
+            return self.park(po.pos, true);
+        }
+        self.skip_failed(cur.track_id, cur.origin, true, po.attempts);
     }
 
     /// After `track` failed to start: move past it and try the following one.
@@ -979,6 +1535,8 @@ impl Ctl {
     }
 
     fn stop_playback(&mut self) {
+        self.cancel_open();
+        self.stall_seq = None;
         self.close_output();
         self.epoch += 1;
         let _ = self.dec_tx.send(DecCmd::Stop { epoch: self.epoch });
@@ -1041,12 +1599,32 @@ impl Ctl {
                 if epoch != self.epoch || !self.cur.as_ref().is_some_and(|c| c.seq == seq) {
                     return;
                 }
+                if self.stall_seq == Some(seq) {
+                    // The stream stalled (network) and what was buffered has played out: pause
+                    // right here instead of moving on, and try again shortly.
+                    self.stall_seq = None;
+                    let pos = self.heard_position();
+                    self.epoch += 1;
+                    let _ = self.dec_tx.send(DecCmd::Stop { epoch: self.epoch });
+                    self.spliced.clear();
+                    self.upcoming = None;
+                    if self.fault_retries < 3 {
+                        self.fault_retries += 1;
+                        self.resume_at = Some(Instant::now() + Duration::from_secs(3 * self.fault_retries as u64));
+                    }
+                    return self.park(pos, true);
+                }
                 if let Some(up) = self.upcoming.take() {
                     // Not spliced (exclusive rate change / gapless off): start it fresh.
                     self.start(up.track_id, up.origin, 0.0, true, true, 0);
                 } else {
+                    let ran_out = self.can_auto_continue() && self.st.queue.is_empty();
                     self.st.stop_after_current = false;
                     self.stop_playback();
+                    if ran_out {
+                        // An `extend_context` still on its way picks playback up again.
+                        self.resume_on_extend = Some(Instant::now());
+                    }
                 }
             }
         }
@@ -1065,11 +1643,12 @@ impl Ctl {
                     }
                 }
             }
-            DecMsg::Error { seq, msg, fatal } => {
-                self.error(format!("Ошибка декодирования: {msg}"));
+            DecMsg::Error { seq, err, kind: DecErr::Open } => {
                 if self.upcoming.as_ref().is_some_and(|u| u.seq == seq) {
                     // The announced next track can't be opened: announce the one after it.
                     let u = self.upcoming.take().unwrap();
+                    let e = self.source_error(u.track_id, &u.src.path, &err, Phase::Open);
+                    self.report(e);
                     self.fail_streak += 1;
                     if u.origin == Origin::Queue {
                         if let Some(i) = self.st.queue.iter().position(|&t| t == u.track_id) {
@@ -1078,30 +1657,75 @@ impl Ctl {
                     }
                     let base_seq = self.spliced.back().or(self.cur.as_ref()).map(|b| b.seq);
                     let Some(base_seq) = base_seq else { return };
-                    let qskip = self.spliced.iter().filter(|e| e.origin == Origin::Queue).count();
-                    let next = if self.fail_streak > 20 || u.origin == Origin::Same {
+                    // A remote source failing twice in a row: the network is gone — let the
+                    // current track finish instead of burning through the queue.
+                    let dead_remote = is_scheme_path(&u.src.path) && self.fail_streak >= 2;
+                    let entry = if self.fail_streak > 20 || dead_remote || u.origin == Origin::Same {
                         None
                     } else {
-                        self.compute_next(u.origin, Some(u.track_id), qskip, true)
+                        self.pick_next(u.origin, u.track_id)
                     };
-                    let entry = next.and_then(|(tid, origin)| {
-                        let src = self.resolver.resolve(tid)?;
-                        self.next_seq += 1;
-                        Some(Entry { seq: self.next_seq, track_id: tid, origin, src, info: None, started: false })
-                    });
                     let item = entry.as_ref().map(|e| self.item(e));
                     self.upcoming = entry;
                     let _ = self.dec_tx.send(DecCmd::SetNext { after_seq: base_seq, item });
                     self.emit_state();
-                } else if fatal && self.cur.as_ref().is_some_and(|c| c.seq == seq) && self.spliced.is_empty() {
-                    // The current track could not be (re)opened by the decoder (e.g. file vanished
-                    // before a seek): nothing is playing — move on. Mid-stream errors (not fatal)
-                    // need nothing: the decoder already continued as if the track had ended.
+                } else if self.cur.as_ref().is_some_and(|c| c.seq == seq) && self.spliced.is_empty() {
+                    // The current track could not be (re)opened by the decoder (e.g. the file
+                    // vanished before a seek): nothing is playing — move on (a remote source:
+                    // stay on it, paused).
                     let c = self.cur.clone().unwrap();
+                    let e = self.source_error(c.track_id, &c.src.path, &err, Phase::Open);
+                    self.report(e);
+                    if is_scheme_path(&c.src.path) {
+                        let pos = self.st.position;
+                        return self.park(pos, true);
+                    }
                     match self.compute_next(c.origin, Some(c.track_id), 0, false) {
                         Some((t, o)) if t != c.track_id => self.start(t, o, 0.0, true, true, 1),
                         _ => self.stop_playback(),
                     }
+                } else {
+                    log::debug!("player: open error for an item that is no longer wanted (seq {seq}): {err:#}");
+                }
+            }
+            DecMsg::Error { seq, err, kind } => {
+                // Mid-stream. `Stream`: the decoder already went on as if the track had ended.
+                // `Stalled`: it ended the stream there; we pause when that point is heard.
+                let entry = self.cur.iter().chain(self.spliced.iter()).find(|e| e.seq == seq).cloned();
+                let Some(e) = entry else {
+                    log::debug!("player: stream error for an item that is no longer wanted (seq {seq}): {err:#}");
+                    return;
+                };
+                let stalled = kind == DecErr::Stalled;
+                let pe = self.source_error(e.track_id, &e.src.path, &err, if stalled { Phase::Stall } else { Phase::Stream });
+                self.report(pe);
+                if stalled {
+                    self.stall_seq = Some(seq);
+                    self.upcoming = None; // the decoder dropped it with the stream
+                }
+                self.emit_state();
+            }
+            DecMsg::Panicked { msg } => {
+                // The decoder thread restarted with a clean state: nothing is being decoded.
+                // Usually one file's fault → pause where we are; `play` / `next` go on.
+                let pos = self.pending_open.as_ref().map_or_else(|| self.heard_position(), |p| p.pos);
+                let active = self.cur.is_some() && self.st.status != PlaybackStatus::Stopped;
+                let (track_id, path) = self.cur.as_ref().map_or((None, None), |c| (Some(c.track_id), Some(c.src.path.display().to_string())));
+                self.cancel_open();
+                self.stall_seq = None;
+                self.resume_at = None;
+                self.close_output();
+                self.spliced.clear();
+                self.upcoming = None;
+                self.report(PlayerError {
+                    kind: PlayerErrorKind::Other,
+                    track_id,
+                    path,
+                    message: "Внутренняя ошибка декодера — воспроизведение приостановлено".into(),
+                    detail: format!("decoder thread panicked: {msg}"),
+                });
+                if active {
+                    self.park(pos, false);
                 } else {
                     self.emit_state();
                 }
@@ -1109,11 +1733,13 @@ impl Ctl {
         }
     }
 
-    fn fault(&mut self, msg: String) {
-        let pos = self.heard_position();
+    fn fault(&mut self, f: OutputError) {
+        let pos = self.pending_open.as_ref().map_or_else(|| self.heard_position(), |p| p.pos);
         let was_playing = self.st.status == PlaybackStatus::Playing;
+        self.cancel_open();
         self.close_output();
-        self.error(format!("Ошибка устройства вывода: {msg}"));
+        let err = self.device_error(f, false);
+        self.report(err);
         // Device invalidated (unplugged, format changed in Windows settings, exclusive grab by
         // another app…): retry a few times with back-off; a default-device change retries sooner.
         if was_playing && self.cur.is_some() && self.fault_retries < 3 {
@@ -1128,6 +1754,68 @@ impl Ctl {
         self.emit_state();
     }
 
+    /// A handler panicked (the caller caught it). Whatever it was doing is half done: close the
+    /// output, drop everything in flight, keep what the user cares about (queue, context,
+    /// settings, the current track) and pause at the last heard position.
+    fn recover_from_panic(&mut self, msg: &str) {
+        let pos = match &self.pending_open {
+            Some(p) => p.pos,
+            None => self.heard_position(),
+        };
+        self.pending_open = None;
+        self.stall_seq = None;
+        self.reopen_at = None;
+        self.resume_at = None;
+        self.pause_release_at = None;
+        self.deferred_emit = None;
+        self.resume_on_extend = None;
+        self.close_output();
+        self.epoch = self.epoch.wrapping_add(1);
+        let _ = self.dec_tx.send(DecCmd::Stop { epoch: self.epoch });
+        self.spliced.clear();
+        self.upcoming = None;
+        if self.order_pos >= self.order.len() {
+            self.order_pos = self.order.len().saturating_sub(1);
+        }
+        let (track_id, path) = self.cur.as_ref().map_or((None, None), |c| (Some(c.track_id), Some(c.src.path.display().to_string())));
+        if let Some(c) = self.cur.as_mut() {
+            c.info = None;
+        }
+        if self.cur.is_some() && self.st.status != PlaybackStatus::Stopped {
+            self.pending_start = Some(pos);
+            self.st.position = pos;
+            self.st.status = PlaybackStatus::Paused;
+        } else {
+            self.pending_start = None;
+            self.st.status = PlaybackStatus::Stopped;
+            self.st.position = 0.0;
+        }
+        self.report(PlayerError {
+            kind: PlayerErrorKind::Other,
+            track_id,
+            path,
+            message: "Внутренняя ошибка плеера — воспроизведение приостановлено".into(),
+            detail: format!("engine thread panicked: {msg}"),
+        });
+        self.emit_state();
+    }
+
+    /// End of the engine: fade out, release the device, stop the helper threads.
+    fn shutdown(&mut self) {
+        if self.st.status == PlaybackStatus::Playing && self.out.is_some() && self.pending_open.is_none() {
+            // Cutting the stream mid-waveform can pop (exclusive mode): the renderer fades over
+            // 5 ms; give the faded audio time to leave the device buffer before closing.
+            self.out_cmd(OutCmd::Pause);
+            std::thread::sleep(SHUTDOWN_FADE);
+        }
+        self.close_output();
+        let _ = self.dec_tx.send(DecCmd::Shutdown);
+        let _ = self.viz_tx.send(VizCmd::Shutdown);
+        for w in self.sync_waiters.drain(..) {
+            let _ = w.send(());
+        }
+    }
+
     // ---- commands ------------------------------------------------------------------------------
 
     fn command(&mut self, c: Cmd) {
@@ -1135,16 +1823,36 @@ impl Ctl {
         if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Next | Cmd::Prev)
             || matches!(&c, Cmd::Toggle if self.st.status != PlaybackStatus::Playing)
         {
-            self.st.last_error = None;
+            self.clear_error();
+            self.timeout_streak = 0;
         }
         if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Pause | Cmd::Stop | Cmd::Toggle | Cmd::Next | Cmd::Prev | Cmd::Restore(_)) {
             self.resume_at = None;
         }
+        if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Pause | Cmd::Stop | Cmd::Toggle | Cmd::Next | Cmd::Prev | Cmd::Seek(_) | Cmd::Restore(_)) {
+            self.resume_on_extend = None; // the user took over
+        }
         match c {
             Cmd::Shutdown => {}
-            Cmd::Sync(tx) => {
+            Cmd::Sync(tx) => self.sync_waiters.push(tx), // answered by `flush_sync`
+            Cmd::Ping(tx) => {
                 let _ = tx.send(());
             }
+            #[cfg(test)]
+            Cmd::Tune { open_timeout, pause_release, next_open_timeout } => {
+                if let Some(t) = open_timeout {
+                    self.open_timeout = t;
+                }
+                if let Some(t) = pause_release {
+                    self.pause_release = t;
+                }
+                if let Some(t) = next_open_timeout {
+                    let _ = self.dec_tx.send(DecCmd::Tune { open_timeout: t });
+                }
+            }
+            #[cfg(test)]
+            Cmd::Panic => panic!("simulated panic on the engine thread"),
+            Cmd::Opened { token, result } => self.opened(token, result),
             Cmd::PlayContext(ctx) => {
                 if ctx.track_ids.is_empty() {
                     return;
@@ -1153,8 +1861,12 @@ impl Ctl {
                 ctx.index = ctx.index.min(ctx.track_ids.len() - 1);
                 let track = ctx.track_ids[ctx.index];
                 self.st.context = Some(ctx);
-                self.st.last_error = None;
+                self.clear_error();
+                self.missing_reported.clear();
+                self.cancel_open();
                 self.cur = None;
+                self.ctx_token += 1;
+                self.ending_notified = None;
                 self.rebuild_order();
                 let pos = self.order_pos;
                 self.start(track, Origin::Context(pos), 0.0, true, true, 0);
@@ -1169,6 +1881,7 @@ impl Ctl {
             Cmd::Play => match self.st.status {
                 PlaybackStatus::Playing => {}
                 PlaybackStatus::Paused if self.out.is_some() && self.pending_start.is_none() => {
+                    self.pause_release_at = None;
                     self.out_cmd(OutCmd::Play);
                     self.st.status = PlaybackStatus::Playing;
                     self.emit_state();
@@ -1186,11 +1899,21 @@ impl Ctl {
                 }
             },
             Cmd::Pause => {
-                if self.st.status == PlaybackStatus::Playing {
+                if let Some(po) = self.cancel_open() {
+                    // Still loading: keep the track selected, paused where it would have started
+                    // (`play` opens it again).
+                    if self.out.is_some() {
+                        self.pause_release_at = Some(Instant::now() + self.pause_release);
+                    }
+                    self.park(po.pos, false);
+                } else if self.st.status == PlaybackStatus::Playing {
                     let pos = self.heard_position();
                     self.out_cmd(OutCmd::Pause);
                     self.st.status = PlaybackStatus::Paused;
                     self.st.position = pos;
+                    if self.out.is_some() {
+                        self.pause_release_at = Some(Instant::now() + self.pause_release);
+                    }
                     self.emit_state();
                 }
             }
@@ -1203,7 +1926,14 @@ impl Ctl {
                 let Some(c) = self.cur.clone() else { return self.command(Cmd::Play) };
                 match self.compute_next(c.origin, Some(c.track_id), 0, false) {
                     Some((t, o)) => self.start(t, o, 0.0, true, true, 0),
-                    None => self.stop_playback(),
+                    None => {
+                        // Skipped past the last track while the app is still fetching more.
+                        let ran_out = self.can_auto_continue() && self.ending_notified.is_some();
+                        self.stop_playback();
+                        if ran_out {
+                            self.resume_on_extend = Some(Instant::now());
+                        }
+                    }
                 }
             }
             Cmd::Prev => {
@@ -1226,10 +1956,10 @@ impl Ctl {
             }
             Cmd::Seek(s) => self.seek(s),
             Cmd::Volume(v) => {
-                self.st.volume = v.clamp(0.0, 1.0);
+                self.st.volume = if v.is_finite() { v.clamp(0.0, 1.0) } else { self.st.volume };
                 let g = volume_gain(self.st.volume, self.st.muted);
                 self.out_cmd(OutCmd::Volume(g));
-                self.emit_state();
+                self.emit_state_throttled();
             }
             Cmd::Muted(m) => {
                 self.st.muted = m;
@@ -1284,11 +2014,13 @@ impl Ctl {
             }
             Cmd::Headphone(eq) => {
                 self.hp = eq.filter(|e| !e.filters.is_empty());
+                self.hp_cache = None;
                 self.refresh_corr();
             }
             Cmd::HeadphoneStrength(s, b) => {
                 self.hp_strength = if s.is_finite() { s.clamp(0.0, 1.0) } else { 1.0 };
                 self.hp_bass = if b.is_finite() { b.clamp(0.0, 1.0) } else { 1.0 };
+                self.hp_cache = None;
                 self.refresh_corr();
             }
             Cmd::AutoEqEnabled(on) => {
@@ -1299,10 +2031,80 @@ impl Ctl {
                 self.auto_strength = if s.is_finite() { s.clamp(0.0, 1.0) } else { 1.0 };
                 self.refresh_corr();
             }
+            Cmd::Crossfeed(level) => {
+                if self.crossfeed != level {
+                    self.crossfeed = level;
+                    let p = CrossfeedParams::from_level(level, self.out_rate());
+                    self.out_cmd(OutCmd::Crossfeed(p));
+                }
+                self.emit_state(); // bit-perfect flag
+            }
+            Cmd::ExtendContext { token, ids, name } => {
+                if token != self.ctx_token {
+                    return; // another context is playing by now
+                }
+                let Some(ctx) = self.st.context.as_mut() else { return };
+                let mut seen: std::collections::HashSet<TrackId> = ctx.track_ids.iter().copied().collect();
+                let add: Vec<TrackId> = ids.into_iter().filter(|t| seen.insert(*t)).collect();
+                if add.is_empty() {
+                    return;
+                }
+                let n0 = ctx.track_ids.len();
+                ctx.track_ids.extend(&add);
+                if let Some(name) = name {
+                    ctx.source_name = name;
+                }
+                // Appended in the given order, also when shuffling (it is a similarity ranking).
+                let first_pos = self.order.len();
+                self.order.extend(n0..n0 + add.len());
+                self.ending_notified = None;
+                let resume = self.resume_on_extend.take().is_some_and(|t| t.elapsed() < Duration::from_secs(20));
+                if resume && self.st.status == PlaybackStatus::Stopped {
+                    self.start(add[0], Origin::Context(first_pos), 0.0, true, true, 0);
+                } else {
+                    self.announce_next();
+                    self.emit_state();
+                }
+            }
+            Cmd::RefreshSources => {
+                let mut changed = false;
+                let ids: Vec<TrackId> = self.cur.iter().chain(self.spliced.iter()).map(|e| e.track_id).collect();
+                let fresh: Vec<Option<TrackSource>> = ids.iter().map(|id| self.resolve(*id)).collect();
+                for (e, new) in self.cur.iter_mut().chain(self.spliced.iter_mut()).zip(fresh) {
+                    let Some(new) = new else { continue };
+                    let s = &mut e.src;
+                    let gains = |t: &TrackSource| (t.rg_track_gain, t.rg_album_gain, t.rg_track_peak, t.rg_album_peak);
+                    if gains(s) != gains(&new) || s.auto_eq != new.auto_eq {
+                        s.rg_track_gain = new.rg_track_gain;
+                        s.rg_album_gain = new.rg_album_gain;
+                        s.rg_track_peak = new.rg_track_peak;
+                        s.rg_album_peak = new.rg_album_peak;
+                        s.auto_eq = new.auto_eq;
+                        changed = true;
+                    }
+                }
+                // Playing track: new gain + correction now (ramped). Spliced-but-unheard tracks pick
+                // theirs up when heard; the announced next one is resolved again right here.
+                if changed {
+                    self.refresh_rg();
+                }
+                self.announce_next();
+                if changed {
+                    self.emit_state();
+                }
+            }
             Cmd::Audio(s) => {
                 let old = std::mem::replace(&mut self.audio, s.clone());
                 *self.view.audio.lock() = s.clone();
                 let _ = self.dec_tx.send(DecCmd::Settings { gapless: s.gapless, crossfade_ms: s.crossfade_ms });
+                if old.shuffle_mode != s.shuffle_mode && self.st.shuffle {
+                    // New shuffle flavour: re-order what is left (the current track stays first).
+                    self.rebuild_order();
+                    self.refresh_rg();
+                    self.announce_next();
+                } else if old.auto_continue != s.auto_continue {
+                    self.announce_next(); // may fire `ContextEnding` for the track playing now
+                }
                 if old.device_id != s.device_id || old.mode != s.mode {
                     if self.out.is_some() {
                         self.reopen_output();
@@ -1325,14 +2127,18 @@ impl Ctl {
                 let _ = self.viz_tx.send(VizCmd::Enable(on));
             }
             Cmd::Restore(s) => {
-                self.st.volume = s.volume.clamp(0.0, 1.0);
+                self.st.volume = if s.volume.is_finite() { s.volume.clamp(0.0, 1.0) } else { self.st.volume };
                 self.st.muted = s.muted;
                 self.st.shuffle = s.shuffle;
                 self.st.repeat = s.repeat;
                 self.st.stop_after_current = s.stop_after_current;
                 self.st.queue = s.queue.clone();
                 self.st.context = s.context.clone();
+                self.missing_reported.clear();
+                self.cancel_open();
                 self.cur = None;
+                self.ctx_token += 1;
+                self.ending_notified = None;
                 self.rebuild_order();
                 let g = volume_gain(self.st.volume, self.st.muted);
                 self.out_cmd(OutCmd::Volume(g));
@@ -1357,7 +2163,7 @@ impl Ctl {
     }
 
     fn refresh_rg(&mut self) {
-        if let Some(c) = self.cur.as_ref() {
+        if let Some(c) = self.cur.clone() {
             let g = self.rg_gain(&c.src);
             let corr = self.corr(&c.src);
             self.out_cmd(OutCmd::Rg(g));
@@ -1380,7 +2186,20 @@ impl Ctl {
     fn seek(&mut self, s: f64) {
         let Some(c) = self.cur.clone() else { return };
         let dur = self.st.duration;
-        let s = if dur > 0.0 { s.clamp(0.0, (dur - 0.05).max(0.0)) } else { s.max(0.0) };
+        let s = if !s.is_finite() {
+            0.0
+        } else if dur > 0.0 {
+            s.clamp(0.0, (dur - 0.05).max(0.0))
+        } else {
+            s.max(0.0)
+        };
+        if let Some(po) = self.pending_open.as_mut() {
+            // Still being opened: it will start there.
+            po.pos = s;
+            self.st.position = s;
+            self.emit_state();
+            return;
+        }
         if self.pending_start.is_some() || self.out.is_none() || self.st.status == PlaybackStatus::Stopped {
             if self.st.status == PlaybackStatus::Stopped {
                 // Seeking a stopped track: load it paused there.
@@ -1392,6 +2211,7 @@ impl Ctl {
             self.emit_state();
             return;
         }
+        self.stall_seq = None;
         self.epoch += 1;
         let epoch = self.epoch;
         self.out_cmd(OutCmd::Flush(epoch));
@@ -1402,6 +2222,37 @@ impl Ctl {
         self.st.position = s;
         self.announce_next();
         self.emit_state();
+    }
+}
+
+/// Queue items the decoder already spliced but that were not popped yet (popped when heard).
+fn qskip_of(spliced: &VecDeque<Entry>) -> usize {
+    spliced.iter().filter(|e| e.origin == Origin::Queue).count()
+}
+
+/// The app's resolver is foreign code running on the engine thread: a panic in it counts as
+/// "track not found" (the track is skipped) instead of taking the engine down.
+fn safe_resolve(r: &dyn TrackResolver, id: TrackId) -> Option<TrackSource> {
+    match catch_unwind(AssertUnwindSafe(|| r.resolve(id))) {
+        Ok(s) => s,
+        Err(p) => {
+            log::error!("player: the track resolver panicked for track {id}: {}", panic_text(p.as_ref()));
+            None
+        }
+    }
+}
+
+fn out_cmd_name(c: &OutCmd) -> &'static str {
+    match c {
+        OutCmd::Play => "Play",
+        OutCmd::Pause => "Pause",
+        OutCmd::Flush(_) => "Flush",
+        OutCmd::Volume(_) => "Volume",
+        OutCmd::Rg(_) => "Rg",
+        OutCmd::Eq(_) => "Eq",
+        OutCmd::Hp(_) => "Hp",
+        OutCmd::Corr(_) => "Corr",
+        OutCmd::Crossfeed(_) => "Crossfeed",
     }
 }
 

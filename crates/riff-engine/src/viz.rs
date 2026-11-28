@@ -381,24 +381,35 @@ pub(crate) fn spawn(
                     next = Instant::now() + tick;
                 }
                 let (Some(r), Some(a)) = (ring.as_mut(), an.as_mut()) else { continue };
-                let pairs = r.slots() / 2;
-                if pairs > 0 {
-                    if let Ok(c) = r.read_chunk(pairs * 2) {
-                        let (x, y) = c.as_slices();
-                        let mut it = x.iter().chain(y.iter());
-                        while let (Some(&l), Some(&rr)) = (it.next(), it.next()) {
-                            a.push(l, rr);
+                // A panic in the analysis or in the app's sink must not end the visualisation
+                // for the rest of the session: drop this frame, start with a fresh analyzer.
+                let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let pairs = r.slots() / 2;
+                    if pairs > 0 {
+                        if let Ok(c) = r.read_chunk(pairs * 2) {
+                            let (x, y) = c.as_slices();
+                            let mut it = x.iter().chain(y.iter());
+                            // (the adaptive state must never see a NaN: it would stick)
+                            let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
+                            while let (Some(&l), Some(&rr)) = (it.next(), it.next()) {
+                                a.push(fin(l), fin(rr));
+                            }
+                            c.commit_all();
                         }
-                        c.commit_all();
+                        idle_ticks = 0;
+                    } else {
+                        idle_ticks += 1;
                     }
-                    idle_ticks = 0;
-                } else {
-                    idle_ticks += 1;
-                }
-                // Keep emitting briefly after the signal stops so the UI decays to zero, then go quiet.
-                if idle_ticks < 30 {
-                    let lat = shared.latency_frames.load(Ordering::Relaxed) as usize;
-                    sink(a.frame(lat));
+                    // Keep emitting briefly after the signal stops so the UI decays to zero, then go quiet.
+                    if idle_ticks < 30 {
+                        let lat = shared.latency_frames.load(Ordering::Relaxed) as usize;
+                        sink(a.frame(lat));
+                    }
+                }));
+                if let Err(p) = frame {
+                    log::error!("viz thread: recovered from a panic: {}", crate::opener::panic_text(p.as_ref()));
+                    let rate = a.rate();
+                    an = Some(Analyzer::new(rate));
                 }
             }
         })

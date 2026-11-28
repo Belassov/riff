@@ -1,21 +1,31 @@
 //! DSP: everything between decoded samples and the device sample format.
 //!
 //! Order (applied per frame in the output thread, see `render.rs`):
-//!   ReplayGain gain → headphone correction (parametric) → per-track auto-EQ (10-band) → user
-//!   10-band EQ (+ preamp) → volume → soft limiter (only when boost is possible) → transport fade
-//!   (pause/seek) → convert/dither to the device format.
+//!   ReplayGain gain → headphone correction (parametric) → crossfeed (stereo only, off by
+//!   default) → per-track auto-EQ (10-band) → user
+//!   10-band EQ (+ preamp) → volume → peak limiter (hard threshold at full scale — transparent
+//!   within ±1.0; soft knee from −1 dBFS when the true combined gain of the chain is above 0 dB)
+//!   → transport fade (pause/seek) → convert/dither to the device format.
 //! All scalar gains (RG × correction headroom × EQ preamp × volume) are merged into one value
 //! ramped over ~10 ms; every filter stage crossfades coefficient changes over ~10 ms and turns
 //! on/off with a 10 ms wet/dry ramp, so no parameter change can click. When every stage is unity
 //! the chain is skipped entirely — that is what keeps exclusive mode bit-perfect.
+//!
+//! Non-finite samples never get past this module: decoded audio is sanitized before it enters the
+//! ring (`sanitize`), the filter stages reset themselves when their state goes NaN / Inf, the
+//! chain's last step clamps to ±1.0 with NaN → 0, and the converter maps non-finite to silence.
 
 pub mod chain;
 pub mod convert;
+pub mod crossfeed;
 pub mod eq;
 pub mod headphone;
+pub mod limiter;
+pub mod response;
 
 pub use chain::DspChain;
 pub use convert::{Converter, SampleFormat};
+pub use crossfeed::CrossfeedParams;
 pub use eq::{EqParams, EQ_FREQS, EQ_PRESETS};
 pub use headphone::{parse_apo, parse_autoeq_csv, AutoEq, HpParams, TrackCorr};
 pub use riff_core::{ParametricEq, PeqFilter, PeqKind};
@@ -36,6 +46,60 @@ pub fn volume_gain(v: f32, muted: bool) -> f32 {
 
 pub fn db_to_lin(db: f32) -> f32 {
     10f32.powf(db / 20.0)
+}
+
+/// Largest magnitude a decoded sample may have (+36 dBFS). Float sources can legitimately exceed
+/// full scale; anything beyond this is garbage that would overflow to Inf further down.
+pub const SANE_MAX: f32 = 64.0;
+
+/// Decoder boundary: NaN / Inf → 0, absurd magnitudes → ±[`SANE_MAX`]. Returns how many samples
+/// were replaced. Runs on the producer thread (not real-time), so one bad sample from a damaged
+/// float WAV / a broken lossy frame can never poison a filter or reach the device.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub fn sanitize(buf: &mut [f32]) -> usize {
+    let mut bad = 0usize;
+    for s in buf.iter_mut() {
+        // `!(a <= max)` is also true for NaN
+        if !(s.abs() <= SANE_MAX) {
+            *s = if s.is_finite() { SANE_MAX.copysign(*s) } else { 0.0 };
+            bad += 1;
+        }
+    }
+    bad
+}
+
+/// Flush-to-zero + denormals-are-zero for the calling thread (the output threads call it once).
+///
+/// Without it the f64 biquad cascade decays into the denormal range ~10 s into digital silence
+/// (pause / mute / a quiet intro) and every multiply takes the slow microcode path for about half
+/// a second — a CPU spike on the real-time thread while nothing is audible. Affects only values
+/// below ~1e-308 (f64) / ~1e-38 (f32): inaudible, and nothing in the bit-exact path produces them.
+pub fn flush_denormals_on_this_thread() {
+    #[cfg(target_arch = "x86_64")]
+    {
+        // MXCSR: bit 15 = FTZ (flush results to zero), bit 6 = DAZ (treat denormal inputs as 0).
+        // Same as `_MM_SET_FLUSH_ZERO_MODE` / `_MM_SET_DENORMALS_ZERO_MODE` (the Rust intrinsics
+        // for MXCSR are deprecated, hence the two instructions).
+        let mut csr: u32 = 0;
+        // SAFETY: stmxcsr / ldmxcsr read / write the 32-bit MXCSR through a valid pointer; only the
+        // FTZ and DAZ bits change (rounding mode and exception masks stay as they are).
+        unsafe {
+            std::arch::asm!("stmxcsr dword ptr [{p}]", p = in(reg) &mut csr as *mut u32, options(nostack, preserves_flags));
+            csr |= 0x8040;
+            std::arch::asm!("ldmxcsr dword ptr [{p}]", p = in(reg) &csr as *const u32, options(nostack, readonly, preserves_flags));
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        // FPCR bit 24 = FZ (flush-to-zero).
+        // SAFETY: reads and writes the FPCR system register of the current thread.
+        unsafe {
+            let mut fpcr: u64;
+            std::arch::asm!("mrs {r}, fpcr", r = out(reg) fpcr, options(nomem, nostack, preserves_flags));
+            fpcr |= 1 << 24;
+            std::arch::asm!("msr fpcr, {r}", r = in(reg) fpcr, options(nomem, nostack, preserves_flags));
+        }
+    }
 }
 
 /// ReplayGain values of one track (dB gains, linear peaks).
@@ -94,6 +158,35 @@ pub fn replaygain_gain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_replaces_only_garbage() {
+        let mut b = [0.5, -1.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30, 64.0, 0.0];
+        assert_eq!(sanitize(&mut b), 5);
+        assert_eq!(b, [0.5, -1.5, 0.0, 0.0, 0.0, 64.0, -64.0, 64.0, 0.0]);
+        let mut clean: Vec<f32> = (0..1000).map(|i| (i as f32 * 0.37).sin() * 2.0).collect();
+        let orig = clean.clone();
+        assert_eq!(sanitize(&mut clean), 0);
+        assert_eq!(clean, orig);
+    }
+
+    #[test]
+    fn denormals_flush_to_zero_on_the_audio_thread() {
+        // On its own thread: MXCSR is per thread and must not leak into the test harness.
+        let (plain, flushed) = std::thread::spawn(|| {
+            let tiny = std::hint::black_box(f64::MIN_POSITIVE);
+            let before = std::hint::black_box(tiny) * std::hint::black_box(0.25);
+            flush_denormals_on_this_thread();
+            let after = std::hint::black_box(tiny) * std::hint::black_box(0.25);
+            (before, after)
+        })
+        .join()
+        .unwrap();
+        assert!(plain > 0.0 && plain < f64::MIN_POSITIVE, "denormal expected without FTZ: {plain:e}");
+        if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
+            assert_eq!(flushed, 0.0, "FTZ not active");
+        }
+    }
 
     #[test]
     fn volume_curve() {

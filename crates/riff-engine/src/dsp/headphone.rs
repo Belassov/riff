@@ -12,6 +12,8 @@
 //! blocks (`HpParams`, `TrackCorr`).
 
 use super::eq::{Biquad, EQ_FREQS, EQ_Q};
+pub use super::response::max_gain_db;
+use super::response::{peak_db, Resp};
 use riff_core::{FreqCurve, HeadphoneProfile, ParametricEq, PeqFilter, PeqKind};
 
 /// Max headphone filters (AutoEQ profiles use ≤ 10; APO configs beyond this are truncated).
@@ -32,16 +34,20 @@ pub struct AutoEq {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HpParams {
     pub coeffs: [Biquad; HP_MAX],
+    /// Response of the bank (dB on the `response` grid) for the limiter decision.
+    pub resp: Resp,
 }
 
 impl HpParams {
-    pub const OFF: HpParams = HpParams { coeffs: [Biquad::IDENTITY; HP_MAX] };
+    pub const OFF: HpParams = HpParams { coeffs: [Biquad::IDENTITY; HP_MAX], resp: Resp::FLAT };
 
+    /// Not for the audio thread (evaluates the response on the dense grid).
     pub fn from_filters(filters: &[PeqFilter], fs: f64) -> HpParams {
         let mut p = HpParams::OFF;
         for (c, f) in p.coeffs.iter_mut().zip(filters) {
             *c = biquad(f, fs);
         }
+        p.resp = Resp::of(&p.coeffs, fs);
         p
     }
 
@@ -58,12 +64,14 @@ pub struct TrackCorr {
     pub coeffs: [Biquad; 10],
     /// ≤ 0 dB: pre-attenuation merged into the scalar gain ramp.
     pub headroom_db: f32,
-    /// Max of the combined correction response (dB, before headroom) — for the limiter decision.
+    /// Max of the combined correction response (headphone + auto-EQ, dB, before headroom).
     pub peak_db: f32,
+    /// Response of the auto-EQ bank alone (dB on the `response` grid) for the limiter decision.
+    pub resp: Resp,
 }
 
 impl TrackCorr {
-    pub const OFF: TrackCorr = TrackCorr { coeffs: [Biquad::IDENTITY; 10], headroom_db: 0.0, peak_db: 0.0 };
+    pub const OFF: TrackCorr = TrackCorr { coeffs: [Biquad::IDENTITY; 10], headroom_db: 0.0, peak_db: 0.0, resp: Resp::FLAT };
 
     pub fn auto_flat(&self) -> bool {
         self.coeffs.iter().all(Biquad::is_identity)
@@ -109,29 +117,13 @@ pub fn auto_coeffs(auto: &AutoEq, strength: f32, fs: f64) -> [Biquad; 10] {
     c
 }
 
-/// Max of the summed response (dB) of `sections` over 20 Hz – 20 kHz (dense log grid).
-pub fn max_gain_db(sections: &[Biquad], fs: f64) -> f64 {
-    let active: Vec<&Biquad> = sections.iter().filter(|b| !b.is_identity()).collect();
-    if active.is_empty() {
-        return 0.0;
-    }
-    let hi = 20000f64.min(fs * 0.49);
-    const N: usize = 960; // ≈ 96 points/octave: a Q 6 peak is resolved to < 0.01 dB
-    let mut best = f64::MIN;
-    for i in 0..=N {
-        let f = 20.0 * (hi / 20.0).powf(i as f64 / N as f64);
-        let db: f64 = active.iter().map(|b| b.magnitude_db(f, fs)).sum();
-        best = best.max(db);
-    }
-    best
-}
-
 /// Combined per-track correction: auto-EQ bank + headroom over (headphone + auto) response.
+/// `hp` must have been built for the same sample rate `fs`.
 pub fn correction(hp: &HpParams, auto: Option<(&AutoEq, f32)>, fs: f64) -> TrackCorr {
     let coeffs = auto.map_or([Biquad::IDENTITY; 10], |(a, s)| auto_coeffs(a, s, fs));
-    let mut all: Vec<Biquad> = hp.coeffs.to_vec();
-    all.extend_from_slice(&coeffs);
-    let peak = max_gain_db(&all, fs) as f32;
+    let resp = Resp::of(&coeffs, fs);
+    // The same sum the renderer forms for its limiter decision: headroom × peak is exactly unity.
+    let peak = peak_db(&hp.resp, &resp, None);
     // Exactly −peak (not rounded): headroom × peak must stay unity for the limiter decision.
     let mut headroom = if peak > 1e-4 { -peak } else { 0.0 };
     if let Some((a, s)) = auto {
@@ -140,7 +132,7 @@ pub fn correction(hp: &HpParams, auto: Option<(&AutoEq, f32)>, fs: f64) -> Track
             headroom = pre.max(-24.0);
         }
     }
-    TrackCorr { coeffs, headroom_db: headroom, peak_db: peak }
+    TrackCorr { coeffs, headroom_db: headroom, peak_db: peak, resp }
 }
 
 /// Response in dB of `filters` at `freqs` (for CLI dumps / tests).

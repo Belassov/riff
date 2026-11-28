@@ -4,6 +4,7 @@
 //! riff-play <file> [--start s] [--end s] [--exclusive] [--device <substring>] [--volume 0..1]
 //!                  [--seconds N] [--null [--rate R]] [--peaks] [--viz-dump out.csv]
 //!                  [--hp-profile <ParametricEQ.txt | bundled key>] [--hp-strength 0..1] [--hp-bass 0..1]
+//!                  [--crossfeed light|medium|strong]
 //! riff-play --list-devices
 //! riff-play --hp-profile dt770 [--hp-strength s] [--hp-bass b] [--rate R]   (dump only)
 //! ```
@@ -41,6 +42,7 @@ struct Args {
     hp_profile: Option<String>,
     hp_strength: f32,
     hp_bass: f32,
+    crossfeed: riff_core::CrossfeedLevel,
 }
 
 fn parse() -> Result<Args, String> {
@@ -60,6 +62,7 @@ fn parse() -> Result<Args, String> {
         hp_profile: None,
         hp_strength: 1.0,
         hp_bass: 1.0,
+        crossfeed: riff_core::CrossfeedLevel::Off,
     };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
@@ -79,6 +82,15 @@ fn parse() -> Result<Args, String> {
             "--hp-profile" => a.hp_profile = Some(val("--hp-profile")?),
             "--hp-strength" => a.hp_strength = val("--hp-strength")?.parse().map_err(|_| "bad --hp-strength")?,
             "--hp-bass" => a.hp_bass = val("--hp-bass")?.parse().map_err(|_| "bad --hp-bass")?,
+            "--crossfeed" => {
+                a.crossfeed = match val("--crossfeed")?.as_str() {
+                    "off" => riff_core::CrossfeedLevel::Off,
+                    "light" => riff_core::CrossfeedLevel::Light,
+                    "medium" => riff_core::CrossfeedLevel::Medium,
+                    "strong" => riff_core::CrossfeedLevel::Strong,
+                    _ => return Err("bad --crossfeed (off|light|medium|strong)".into()),
+                }
+            }
             "-h" | "--help" => return Err(String::new()),
             f if !f.starts_with("--") => a.file = Some(PathBuf::from(f)),
             f => return Err(format!("unknown option {f}")),
@@ -87,7 +99,7 @@ fn parse() -> Result<Args, String> {
     Ok(a)
 }
 
-const USAGE: &str = "usage: riff-play <file> [--start s] [--end s] [--exclusive] [--device <substring>] [--volume 0..1] [--seconds N] [--null [--rate R]] [--peaks] [--hp-profile <file|dt770> [--hp-strength s] [--hp-bass b]]\n       riff-play --list-devices\n       riff-play --hp-profile <file|dt770> [--hp-strength s] [--hp-bass b] [--rate R]";
+const USAGE: &str = "usage: riff-play <file> [--start s] [--end s] [--exclusive] [--device <substring>] [--volume 0..1] [--seconds N] [--null [--rate R]] [--peaks] [--hp-profile <file|dt770> [--hp-strength s] [--hp-bass b]] [--crossfeed light|medium|strong]\n       riff-play --list-devices\n       riff-play --hp-profile <file|dt770> [--hp-strength s] [--hp-bass b] [--rate R]";
 
 fn main() {
     let a = match parse() {
@@ -269,6 +281,7 @@ fn run(a: &Args, file: PathBuf, hp: Option<riff_engine::ParametricEq>) -> anyhow
         player.set_headphone_strength(a.hp_strength, a.hp_bass);
         player.set_headphone_eq(hp);
     }
+    player.set_crossfeed(a.crossfeed);
     let t0 = Instant::now();
     player.play_context(PlayContext { source_id: "cli".into(), source_name: "cli".into(), track_ids: vec![1], index: 0 });
     player.sync();
@@ -304,7 +317,9 @@ fn run(a: &Args, file: PathBuf, hp: Option<riff_engine::ParametricEq>) -> anyhow
         let audio = info.duration.unwrap_or(pos);
         println!("pipeline (decode+DSP → null): {audio:.2}s audio in {el:.3}s → {:.0}x realtime", audio / el.max(1e-9));
     } else {
-        println!("played {el:.2}s (heard position {pos:.2}s)");
+        // (meaningless for `--null`: the unpaced sink always outruns the decoder)
+        let (events, frames) = player.underruns();
+        println!("played {el:.2}s (heard position {pos:.2}s), underruns: {events} ({frames} frames of silence)");
     }
     Ok(())
 }

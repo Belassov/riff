@@ -9,12 +9,13 @@
 //! Tool lookup order: `$RIFF_FFMPEG_DIR`, `<exe dir>/ffmpeg/`, `<exe dir>/`, `C:\ffmpeg\bin\`, `PATH`.
 //! Probing uses `ffprobe` JSON when available, else parses the `ffmpeg -i` banner on stderr.
 
-use super::{sec_to_frames, Decoder, SourceInfo};
+use super::{sec_to_frames, Decoder, SourceError, SourceErrorKind, SourceInfo};
 use anyhow::{anyhow, bail, Context};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -67,6 +68,48 @@ fn command(p: &Path) -> Command {
     c
 }
 
+/// A probe that has not finished after this long is killed (a file on a stalled network path
+/// would otherwise hang the caller — and an `ffprobe` process — forever).
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Run a tool to completion like `Command::output`, but with a deadline. The pipes the caller
+/// set to `piped()` are drained on helper threads (a full pipe would block the child).
+fn output_with_timeout(c: &mut Command, limit: Duration) -> anyhow::Result<std::process::Output> {
+    fn drain<R: Read + Send + 'static>(r: Option<R>) -> Option<std::thread::JoinHandle<Vec<u8>>> {
+        r.map(|mut r| {
+            std::thread::spawn(move || {
+                let mut v = Vec::new();
+                let _ = r.read_to_end(&mut v);
+                v
+            })
+        })
+    }
+    let mut child = c.spawn()?;
+    let (so, se) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let t0 = Instant::now();
+    let mut nap = Duration::from_micros(500);
+    let status = loop {
+        match child.try_wait()? {
+            Some(s) => break s,
+            None if t0.elapsed() >= limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                // killed → the pipes are closed → the drain threads end on their own
+                return Err(anyhow::Error::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("no answer within {} s", limit.as_secs()),
+                )));
+            }
+            None => {
+                std::thread::sleep(nap);
+                nap = (nap * 2).min(Duration::from_millis(10));
+            }
+        }
+    };
+    let join = |h: Option<std::thread::JoinHandle<Vec<u8>>>| h.and_then(|h| h.join().ok()).unwrap_or_default();
+    Ok(std::process::Output { status, stdout: join(so), stderr: join(se) })
+}
+
 /// Raw facts about the first audio stream.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Probe {
@@ -84,14 +127,14 @@ pub(crate) fn probe_duration(path: &Path) -> Option<f64> {
 
 fn probe(path: &Path) -> anyhow::Result<Probe> {
     if let Some(fp) = ffprobe_path() {
-        let out = command(fp)
-            .args(["-v", "error", "-select_streams", "a:0", "-show_entries"])
+        let mut c = command(fp);
+        c.args(["-v", "error", "-select_streams", "a:0", "-show_entries"])
             .arg("stream=codec_name,sample_rate,channels,bits_per_raw_sample,bits_per_sample,sample_fmt,duration:format=duration")
             .args(["-of", "json"])
             .arg(path)
-            .stderr(Stdio::null())
-            .output()
-            .context("run ffprobe")?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let out = output_with_timeout(&mut c, PROBE_TIMEOUT).context("run ffprobe")?;
         let v: serde_json::Value = serde_json::from_slice(&out.stdout).context("ffprobe json")?;
         let s = v["streams"].get(0).ok_or_else(|| anyhow!("ffprobe: no audio stream"))?;
         let num = |x: &serde_json::Value| -> Option<f64> {
@@ -114,8 +157,10 @@ fn probe(path: &Path) -> anyhow::Result<Probe> {
             duration: num(&v["format"]["duration"]).or_else(|| num(&s["duration"])),
         });
     }
-    let ff = ffmpeg_path().ok_or_else(|| anyhow!("ffmpeg not found"))?;
-    let out = command(ff).args(["-hide_banner", "-i"]).arg(path).stdout(Stdio::null()).output()?;
+    let ff = ffmpeg_path().ok_or_else(|| SourceError::new(SourceErrorKind::NoDecoder, "ffmpeg not found"))?;
+    let mut c = command(ff);
+    c.args(["-hide_banner", "-i"]).arg(path).stdout(Stdio::null()).stderr(Stdio::piped());
+    let out = output_with_timeout(&mut c, PROBE_TIMEOUT).context("run ffmpeg -i")?;
     parse_banner(&String::from_utf8_lossy(&out.stderr)).ok_or_else(|| anyhow!("ffmpeg: can't probe"))
 }
 
@@ -185,10 +230,63 @@ fn display_codec(codec: &str, dsd_rate: Option<u32>) -> (String, bool) {
     (n.to_string(), lossless)
 }
 
+/// An ffmpeg that produces nothing for this long is killed (its blocked reader then fails).
+const READ_STALL: Duration = Duration::from_secs(20);
+
+/// A running ffmpeg whose pipe is being read. A blocking pipe read has no timeout of its own: a
+/// file on a stalled network path would hang the reader (the decoder thread) for good. The
+/// reader marks when it enters a read; the watchdog thread kills the process if it is still in
+/// there `READ_STALL` later — the read then returns and reports a timeout.
+struct Watch {
+    /// Unix ms when the current read started (0 = not inside a read).
+    reading_since: std::sync::atomic::AtomicI64,
+    killed: std::sync::atomic::AtomicBool,
+    child: parking_lot::Mutex<Option<Child>>,
+}
+
+struct Watchdog {
+    list: Vec<std::sync::Weak<Watch>>,
+    running: bool,
+}
+
+static WATCHDOG: parking_lot::Mutex<Watchdog> = parking_lot::Mutex::new(Watchdog { list: Vec::new(), running: false });
+
+fn watch(w: &std::sync::Arc<Watch>) {
+    let mut g = WATCHDOG.lock();
+    g.list.push(std::sync::Arc::downgrade(w));
+    if g.running {
+        return;
+    }
+    g.running = true;
+    let spawned = std::thread::Builder::new().name("riff-ffmpeg-watchdog".into()).spawn(|| loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let mut g = WATCHDOG.lock();
+        let now = riff_core::now_ms();
+        g.list.retain(|w| {
+            let Some(w) = w.upgrade() else { return false };
+            let since = w.reading_since.load(std::sync::atomic::Ordering::Acquire);
+            if since != 0 && now - since > READ_STALL.as_millis() as i64 && !w.killed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                log::warn!("ffmpeg produced no audio for {} s — killing it", READ_STALL.as_secs());
+                if let Some(c) = w.child.lock().as_mut() {
+                    let _ = c.kill();
+                }
+            }
+            true
+        });
+        if g.list.is_empty() {
+            g.running = false; // nothing to watch: the next `watch` starts a new thread
+            return;
+        }
+    });
+    if spawned.is_err() {
+        g.running = false;
+    }
+}
+
 pub struct FfmpegDecoder {
     path: PathBuf,
     ffmpeg: PathBuf,
-    child: Option<Child>,
+    child: Option<std::sync::Arc<Watch>>,
     stdout: Option<ChildStdout>,
     info: SourceInfo,
     /// `-ar` passed to ffmpeg (DSD only).
@@ -206,10 +304,10 @@ pub struct FfmpegDecoder {
 
 impl FfmpegDecoder {
     pub fn open(path: &Path, start: f64, end: Option<f64>) -> anyhow::Result<Self> {
-        let ffmpeg = ffmpeg_path().ok_or_else(|| anyhow!("ffmpeg not found (needed for {})", path.display()))?;
+        let ffmpeg = ffmpeg_path().ok_or_else(|| SourceError::new(SourceErrorKind::NoDecoder, "ffmpeg not found (this format needs it)"))?;
         let p = probe(path)?;
         if p.rate == 0 {
-            bail!("ffmpeg: no audio stream in {}", path.display());
+            bail!("ffmpeg: no audio stream");
         }
         let is_dsd = p.codec.starts_with("dsd_");
         // ffmpeg reports DSD streams at bitrate/8 (DSD64 → 352800); real DSD rate = ×8.
@@ -267,7 +365,13 @@ impl FfmpegDecoder {
         c.stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = c.spawn().context("spawn ffmpeg")?;
         self.stdout = child.stdout.take();
-        self.child = Some(child);
+        let w = std::sync::Arc::new(Watch {
+            reading_since: std::sync::atomic::AtomicI64::new(0),
+            killed: std::sync::atomic::AtomicBool::new(false),
+            child: parking_lot::Mutex::new(Some(child)),
+        });
+        watch(&w);
+        self.child = Some(w);
         self.pos = sec_to_frames(at_abs, self.rate);
         self.eof = false;
         Ok(())
@@ -275,9 +379,11 @@ impl FfmpegDecoder {
 
     fn kill(&mut self) {
         self.stdout = None;
-        if let Some(mut c) = self.child.take() {
-            let _ = c.kill();
-            let _ = c.wait();
+        if let Some(w) = self.child.take() {
+            if let Some(mut c) = w.child.lock().take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
         }
     }
 }
@@ -309,14 +415,36 @@ impl Decoder for FfmpegDecoder {
         let need = want as usize * frame_bytes;
         self.bytes.resize(need, 0);
         let Some(so) = self.stdout.as_mut() else { return Ok(false) };
+        let watch = self.child.clone();
+        let mark = |ms: i64| {
+            if let Some(w) = &watch {
+                w.reading_since.store(ms, std::sync::atomic::Ordering::Release);
+            }
+        };
+        mark(riff_core::now_ms()); // from here the watchdog bounds the (blocking) read
         let mut got = 0;
+        let mut failed = None;
         while got < need {
             match so.read(&mut self.bytes[got..need]) {
                 Ok(0) => break,
                 Ok(n) => got += n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(anyhow!("ffmpeg pipe: {e}")),
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
             }
+        }
+        mark(0);
+        if watch.as_ref().is_some_and(|w| w.killed.load(std::sync::atomic::Ordering::Acquire)) {
+            self.eof = true;
+            return Err(anyhow::Error::new(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("ffmpeg produced no audio for {} s", READ_STALL.as_secs()),
+            )));
+        }
+        if let Some(e) = failed {
+            return Err(anyhow!("ffmpeg pipe: {e}"));
         }
         let frames = got / frame_bytes;
         if frames == 0 {
@@ -358,6 +486,26 @@ impl Decoder for FfmpegDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tool that does not finish in time is killed and reported as a timeout (typed, so the
+    /// player can tell "source not answering" from "bad file"); a normal one returns its output.
+    #[cfg(windows)]
+    #[test]
+    fn tool_runs_are_bounded() {
+        let mut quick = Command::new("cmd");
+        quick.args(["/c", "echo", "riff"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let out = output_with_timeout(&mut quick, Duration::from_secs(20)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "riff");
+        // `ping -n 30` runs for ~29 s: must be cut off at the limit
+        let mut slow = Command::new("ping");
+        slow.args(["-n", "30", "127.0.0.1"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let t0 = Instant::now();
+        let err = output_with_timeout(&mut slow, Duration::from_millis(400)).unwrap_err();
+        assert!(t0.elapsed() < Duration::from_secs(10), "not killed at the limit: {:?}", t0.elapsed());
+        assert_eq!(err.downcast_ref::<std::io::Error>().map(|e| e.kind()), Some(std::io::ErrorKind::TimedOut), "{err:#}");
+        assert_eq!(crate::decode::source_error_kind(&err), Some(SourceErrorKind::Network));
+    }
 
     #[test]
     fn banner_parse() {

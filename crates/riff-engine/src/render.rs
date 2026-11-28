@@ -1,7 +1,11 @@
 //! Output-thread side of the pipeline: pulls device-format samples from the ring, applies the DSP
 //! chain and the transport fade, tracks what is *heard*, and reports segment boundaries.
 //!
-//! Real-time rules: no locks, no allocation, no IO. Everything here is preallocated in `new`.
+//! Real-time rules: no allocation, no IO, no logging, no blocking. Everything here is preallocated
+//! in `new`; commands and markers are plain `Copy` data from lock-free queues. The one exception
+//! to "lock-free" is `events.try_send` (a few times per track): crossbeam takes its internal waker
+//! mutex for a moment to wake the controller — it never waits for the controller itself.
+//! `render_alloc_tests` (below) runs the whole path under an allocation guard.
 //!
 //! Heard-position model: every `render` call records (frames written, audio frames among them).
 //! The device thread passes the current queue length (`queued`, i.e. WASAPI padding), so the frame
@@ -13,7 +17,7 @@
 //! Transport: pause / seek fade the signal over 5 ms (seek = fade out old audio, flush, fade in
 //! new). While paused the renderer writes silence and stops consuming the ring.
 
-use crate::dsp::{DspChain, EqParams, HpParams};
+use crate::dsp::{CrossfeedParams, DspChain, EqParams, HpParams};
 use crate::pipeline::{AudioEvent, Marker, MarkerKind, OutCmd, Shared};
 use crossbeam_channel::Sender;
 use riff_core::now_ms;
@@ -86,6 +90,11 @@ pub(crate) struct Renderer {
     viz: Option<Producer<f32>>,
     /// True when the last block left the samples untouched (no DSP, no fade) — no dither needed.
     pub last_exact: bool,
+    /// Audio of the current stream has been consumed and no `Eos` was seen since: an empty ring
+    /// now is an underrun (the producer fell behind), not the end of the stream.
+    flowing: bool,
+    /// Inside a dry spell (one underrun event is counted per spell).
+    starving: bool,
 }
 
 pub(crate) struct RendererInit {
@@ -101,6 +110,7 @@ pub(crate) struct RendererInit {
     pub volume: f32,
     pub eq: EqParams,
     pub hp: HpParams,
+    pub crossfeed: CrossfeedParams,
 }
 
 impl Renderer {
@@ -129,9 +139,11 @@ impl Renderer {
             segs: [None; SEGS],
             notes: [None; NOTES],
             last_heard_audio: 0,
-            dsp: DspChain::with_hp(i.rate, i.channels, i.rg, i.volume, i.eq, i.hp),
+            dsp: DspChain::with_stages(i.rate, i.channels, i.rg, i.volume, i.eq, i.hp, i.crossfeed),
             viz: i.viz,
             last_exact: true,
+            flowing: false,
+            starving: false,
         }
     }
 
@@ -146,6 +158,7 @@ impl Renderer {
                 OutCmd::Eq(p) => self.dsp.set_eq(p),
                 OutCmd::Hp(p) => self.dsp.set_hp(p),
                 OutCmd::Corr(c) => self.dsp.set_corr(c),
+                OutCmd::Crossfeed(p) => self.dsp.set_crossfeed(p),
             }
         }
     }
@@ -164,8 +177,9 @@ impl Renderer {
     /// Discard stale samples until the `Start` marker of `want_epoch`.
     fn sync_epoch(&mut self) {
         loop {
-            let m = match self.markers.peek() {
-                Ok(m) => *m,
+            // Only (epoch, at) are looked at: a marker is ~4 kB (it carries the track's correction).
+            let (m_epoch, m_at) = match self.markers.peek() {
+                Ok(m) => (m.epoch, m.at),
                 Err(_) => {
                     let n = self.ring.slots() as u64;
                     if self.markers.peek().is_ok() {
@@ -175,18 +189,20 @@ impl Renderer {
                     return;
                 }
             };
-            if m.epoch == self.want_epoch {
-                let need = m.at.saturating_sub(self.read_pos);
+            if m_epoch == self.want_epoch {
+                let need = m_at.saturating_sub(self.read_pos);
                 if self.skip(need) < need {
                     return; // stale samples still arriving
                 }
                 self.epoch = self.want_epoch;
                 self.segs = [None; SEGS];
                 self.notes = [None; NOTES];
+                self.flowing = false;
+                self.starving = false;
                 return;
-            } else if newer(m.epoch, self.want_epoch) {
+            } else if newer(m_epoch, self.want_epoch) {
                 // Belongs to a flush we haven't been told about yet: everything before it is stale.
-                let need = m.at.saturating_sub(self.read_pos);
+                let need = m_at.saturating_sub(self.read_pos);
                 self.skip(need);
                 return;
             } else {
@@ -214,18 +230,18 @@ impl Renderer {
     /// Handle markers positioned exactly at `read_pos` (current epoch).
     fn handle_markers(&mut self) {
         while let Ok(m) = self.markers.peek() {
-            let m = *m;
-            if m.epoch != self.epoch {
-                if newer(m.epoch, self.epoch) {
+            let (m_epoch, m_at) = (m.epoch, m.at);
+            if m_epoch != self.epoch {
+                if newer(m_epoch, self.epoch) {
                     return; // barrier
                 }
                 let _ = self.markers.pop();
                 continue;
             }
-            if m.at > self.read_pos {
+            if m_at > self.read_pos {
                 return;
             }
-            let _ = self.markers.pop();
+            let Ok(m) = self.markers.pop() else { return };
             match m.kind {
                 MarkerKind::Start { seq, start_sec, rg, corr } => {
                     // Per-track gain + auto-EQ switch on the boundary frame itself (gapless-safe).
@@ -235,6 +251,7 @@ impl Renderer {
                     self.add_note(Note { at_audio: self.audio_frames, seq, epoch: m.epoch, kind: NoteKind::Heard });
                 }
                 MarkerKind::Eos { seq } => {
+                    self.flowing = false; // an empty ring after this is the end, not an underrun
                     self.add_note(Note { at_audio: self.audio_frames, seq, epoch: m.epoch, kind: NoteKind::Ended });
                 }
             }
@@ -307,9 +324,20 @@ impl Renderer {
                     self.tgain = 0.0; // nothing left to fade: it's silence anyway
                     continue;
                 }
-                out[i..].fill(0.0); // underrun or end of stream
+                // Underrun or end of stream. A dry ring in the middle of a stream (audio was
+                // flowing, no `Eos`, no flush barrier) is an underrun: count it.
+                if self.flowing && synced && self.ring.slots() < ch {
+                    if !self.starving {
+                        self.starving = true;
+                        self.shared.underruns.fetch_add(1, Ordering::Relaxed);
+                    }
+                    self.shared.underrun_frames.fetch_add(((out.len() - i) / ch) as u64, Ordering::Relaxed);
+                }
+                out[i..].fill(0.0);
                 break;
             }
+            self.flowing = true;
+            self.starving = false;
             if let Ok(c) = self.ring.read_chunk(n) {
                 let (a, b) = c.as_slices();
                 out[i..i + a.len()].copy_from_slice(a);
@@ -380,15 +408,9 @@ impl Renderer {
             .copied();
         let audible = heard > self.last_heard_audio;
         self.last_heard_audio = heard;
-        let sh = &self.shared;
-        if let Some(s) = seg {
-            let pos = s.start_sec + (heard - s.audio_at) as f64 / self.rate as f64;
-            sh.heard_pos.store(pos.to_bits(), Ordering::Release);
-            sh.heard_seq.store(s.seq, Ordering::Release);
-            sh.heard_epoch.store(s.epoch, Ordering::Release);
-            sh.heard_at.store(now_ms(), Ordering::Release);
-        }
-        sh.audible.store(audible, Ordering::Release);
+        // One consistent snapshot (sequence lock): readers never mix two tracks at a boundary.
+        let pos = seg.map(|s| (s.epoch, s.seq, s.start_sec + (heard - s.audio_at) as f64 / self.rate as f64, now_ms()));
+        self.shared.publish_heard(pos, audible);
     }
 
     fn feed_viz(&mut self, out: &[f32]) {
@@ -417,5 +439,127 @@ impl Renderer {
             }
             c.commit_all();
         }
+    }
+}
+
+/// The render path under the allocation guard (`alloc_guard.rs`): every stage engaged, parameter
+/// blocks arriving between periods, a gapless boundary with a different per-track correction,
+/// the end of the stream, an underrun, a pause and a seek — and not one heap operation.
+#[cfg(test)]
+mod render_alloc_tests {
+    use super::*;
+    use crate::dsp::headphone::{correction, AutoEq};
+    use crate::dsp::TrackCorr;
+    use crate::pipeline::{CTL_CAP, MARKER_CAP};
+    use riff_core::{CrossfeedLevel, EqState, PeqFilter, PeqKind};
+    use rtrb::RingBuffer;
+
+    #[test]
+    fn render_does_not_touch_the_heap() {
+        let (rate, ch) = (48000u32, 2usize);
+        let fs = rate as f64;
+        let (mut ring_p, ring_c) = RingBuffer::<f32>::new(rate as usize * ch);
+        let (mut mark_p, mark_c) = RingBuffer::<Marker>::new(MARKER_CAP);
+        let (mut ctl_p, ctl_c) = RingBuffer::<OutCmd>::new(CTL_CAP);
+        let (viz_p, mut viz_c) = RingBuffer::<f32>::new(32768);
+        let (ev_tx, ev_rx) = crossbeam_channel::bounded::<AudioEvent>(256);
+        // A receiver blocked in `recv`, like the engine thread: `try_send` has to wake it.
+        let events = std::thread::spawn(move || ev_rx.iter().collect::<Vec<_>>());
+        let shared = Arc::new(Shared::new());
+        shared.viz_enabled.store(true, Ordering::Release);
+        let eq = |pre: f32| EqParams::from_state(&EqState { enabled: true, preamp: pre, bands: vec![4.0, 3.0, 1.0, -1.0, -2.0, -1.0, 1.0, 3.0, 4.0, 4.0], preset: "Rock".into() }, rate);
+        let hp = |g: f32| {
+            HpParams::from_filters(
+                &[
+                    PeqFilter { kind: PeqKind::LowShelf, freq_hz: 105.0, q: 0.7, gain_db: g },
+                    PeqFilter { kind: PeqKind::Peaking, freq_hz: 3000.0, q: 2.0, gain_db: -4.0 },
+                ],
+                fs,
+            )
+        };
+        let corr = |band: usize, db: f32, hp: &HpParams| {
+            let mut a = AutoEq::default();
+            a.bands_db[band] = db;
+            correction(hp, Some((&a, 1.0)), fs)
+        };
+        let mut r = Renderer::new(RendererInit {
+            ring: ring_c,
+            markers: mark_c,
+            ctl: ctl_c,
+            events: ev_tx,
+            shared: shared.clone(),
+            viz: Some(viz_p),
+            rate,
+            channels: ch,
+            rg: 1.0,
+            volume: 1.0,
+            eq: eq(6.0),
+            hp: hp(5.0),
+            crossfeed: CrossfeedParams::from_level(CrossfeedLevel::Medium, fs),
+        });
+        // Epoch 1: two segments (a gapless boundary: other ReplayGain + auto-EQ), then the end.
+        let frames = 30_000usize;
+        let noise = |i: usize| (((i * 7919) % 2000) as f32 / 1000.0 - 1.0) * 0.95;
+        ctl_p.push(OutCmd::Flush(1)).unwrap();
+        ctl_p.push(OutCmd::Play).unwrap();
+        mark_p.push(Marker { at: 0, epoch: 1, kind: MarkerKind::Start { seq: 1, start_sec: 0.0, rg: 1.6, corr: corr(2, 6.0, &hp(5.0)) } }).unwrap();
+        mark_p.push(Marker { at: (20_000 * ch) as u64, epoch: 1, kind: MarkerKind::Start { seq: 2, start_sec: 0.0, rg: 0.8, corr: corr(7, -5.0, &hp(5.0)) } }).unwrap();
+        mark_p.push(Marker { at: (frames * ch) as u64, epoch: 1, kind: MarkerKind::Eos { seq: 2 } }).unwrap();
+        for i in 0..frames * ch {
+            ring_p.push(noise(i)).unwrap();
+        }
+        let mut out = vec![0f32; 480 * ch];
+        let mut rendered = 0usize;
+        for k in 0..100 {
+            // Parameter blocks are built and queued by the controller (outside the guard) …
+            let cmd = match k % 10 {
+                1 => Some(OutCmd::Volume(0.6 + 0.04 * (k % 7) as f32)),
+                2 => Some(OutCmd::Eq(eq((k % 5) as f32))),
+                3 => Some(OutCmd::Hp(hp(2.0 + (k % 4) as f32))),
+                4 => Some(OutCmd::Corr(corr(k % 10, 3.0, &hp(5.0)))),
+                5 => Some(OutCmd::Crossfeed(CrossfeedParams::from_level(if k % 20 < 10 { CrossfeedLevel::Strong } else { CrossfeedLevel::Off }, fs))),
+                6 => Some(OutCmd::Rg(1.2)),
+                7 if k == 47 => Some(OutCmd::Pause),
+                8 if k == 48 => Some(OutCmd::Play),
+                _ => None,
+            };
+            if let Some(c) = cmd {
+                ctl_p.push(c).unwrap();
+            }
+            // … the audio thread only applies them.
+            let guard = crate::alloc_guard::forbid();
+            rendered += r.render(&mut out, 0);
+            assert_eq!(guard.hits(), 0, "heap use in render period {k}");
+            drop(guard);
+            assert!(out.iter().all(|v| v.is_finite() && v.abs() <= 1.0), "period {k}");
+            while viz_c.pop().is_ok() {}
+        }
+        assert_eq!(rendered, frames, "the whole stream was rendered");
+        // A seek (new epoch) with nothing queued yet, then audio again — still no heap use.
+        ctl_p.push(OutCmd::Flush(2)).unwrap();
+        mark_p.push(Marker { at: (frames * ch) as u64, epoch: 2, kind: MarkerKind::Start { seq: 3, start_sec: 12.0, rg: 1.0, corr: TrackCorr::OFF } }).unwrap();
+        for i in 0..4800 * ch {
+            ring_p.push(noise(i)).unwrap();
+        }
+        for k in 0..20 {
+            let guard = crate::alloc_guard::forbid();
+            r.render(&mut out, 0); // the last ones run dry: an underrun
+            assert_eq!(guard.hits(), 0, "heap use after the seek, period {k}");
+        }
+        assert_eq!(shared.underruns.load(Ordering::Relaxed), 1, "the dry ring after the seek is one underrun; the end of the stream before it is none");
+        drop(r); // closes the event channel
+        let ev = events.join().unwrap();
+        assert_eq!(
+            ev,
+            vec![
+                AudioEvent::Heard { seq: 1, epoch: 1 },
+                AudioEvent::Heard { seq: 2, epoch: 1 },
+                AudioEvent::Ended { seq: 2, epoch: 1 },
+                AudioEvent::Heard { seq: 3, epoch: 2 }
+            ]
+        );
+        let (epoch, seq, pos, _, _) = shared.heard();
+        assert_eq!((epoch, seq), (2, 3));
+        assert!((pos - 12.1).abs() < 0.02, "{pos}");
     }
 }

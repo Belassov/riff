@@ -82,14 +82,90 @@ fn scheme_factory(path: &Path) -> Option<(String, SchemeFactory)> {
     schemes.iter().find(|(p, _)| s.starts_with(p)).map(|(_, f)| (s.to_string(), f.clone()))
 }
 
+/// True when `path` is handled by a registered scheme (a non-file source such as `spotify:`).
+pub fn is_scheme_path(path: &Path) -> bool {
+    scheme_factory(path).is_some()
+}
+
+/// Why a source could not be opened / read. Decoders attach it to the `anyhow` chain
+/// ([`SourceError`]) so the player can tell the user what happened without parsing messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceErrorKind {
+    /// The file does not exist (deleted, moved, drive offline).
+    NotFound,
+    /// No decoder understands it (unknown format, no audio stream).
+    Unsupported,
+    /// The format needs `ffmpeg`, which was not found.
+    NoDecoder,
+    /// A remote source is unreachable / timed out / dropped the stream.
+    Network,
+}
+
+/// A typed cause in an `anyhow` chain (see [`source_error_kind`]). Scheme decoders (other crates)
+/// may attach it too: `Err(SourceError::new(SourceErrorKind::Network, "…"))`.
+#[derive(Debug)]
+pub struct SourceError {
+    pub kind: SourceErrorKind,
+    msg: String,
+}
+
+impl SourceError {
+    #[allow(clippy::new_ret_no_self)] // always used as the error of an `anyhow::Result`
+    pub fn new(kind: SourceErrorKind, msg: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(SourceError { kind, msg: msg.into() })
+    }
+}
+
+impl std::fmt::Display for SourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.msg)
+    }
+}
+
+impl std::error::Error for SourceError {}
+
+/// Classify an open / read error: a [`SourceError`] anywhere in the chain, else an `io::Error`
+/// (not found → `NotFound`; timeouts and connection errors → `Network`).
+pub fn source_error_kind(e: &anyhow::Error) -> Option<SourceErrorKind> {
+    use std::io::ErrorKind as K;
+    if let Some(s) = e.downcast_ref::<SourceError>() {
+        return Some(s.kind);
+    }
+    for c in e.chain() {
+        if let Some(s) = c.downcast_ref::<SourceError>() {
+            return Some(s.kind);
+        }
+        if let Some(io) = c.downcast_ref::<std::io::Error>() {
+            match io.kind() {
+                K::NotFound => return Some(SourceErrorKind::NotFound),
+                K::TimedOut
+                | K::WouldBlock
+                | K::ConnectionReset
+                | K::ConnectionAborted
+                | K::ConnectionRefused
+                | K::NotConnected
+                | K::BrokenPipe
+                | K::NetworkUnreachable
+                | K::HostUnreachable
+                | K::NetworkDown => return Some(SourceErrorKind::Network),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 /// Open `path` for the range `[start, end)` (absolute seconds; `end = None` → file end).
 /// Registered schemes (see [`register_decoder_scheme`]) first, then Symphonia, then ffmpeg.
+///
+/// Blocking: a cold disk, a network source or an `ffmpeg` spawn can take seconds. The player never
+/// calls this on its engine / producer / output threads (see `opener.rs`).
 pub fn open_decoder(path: &Path, start: f64, end: Option<f64>) -> anyhow::Result<Box<dyn Decoder>> {
     if let Some((uri, f)) = scheme_factory(path) {
         return f(&uri, start, end);
     }
     if !path.exists() {
-        anyhow::bail!("file not found: {}", path.display());
+        return Err(SourceError::new(SourceErrorKind::NotFound, format!("file not found: {}", path.display())));
     }
     if !prefers_ffmpeg(path) {
         match symph::SymphoniaDecoder::open(path, start, end) {
@@ -97,8 +173,12 @@ pub fn open_decoder(path: &Path, start: f64, end: Option<f64>) -> anyhow::Result
             Err(e) => log::debug!("symphonia can't open {}: {e:#}; trying ffmpeg", path.display()),
         }
     }
-    let d = ffmpeg::FfmpegDecoder::open(path, start, end)?;
-    Ok(Box::new(d))
+    match ffmpeg::FfmpegDecoder::open(path, start, end) {
+        Ok(d) => Ok(Box::new(d)),
+        // Whatever ffmpeg said in detail: for the user it is "this file cannot be played".
+        Err(e) if source_error_kind(&e).is_none() => Err(e.context(SourceError { kind: SourceErrorKind::Unsupported, msg: "no decoder can open this file".into() })),
+        Err(e) => Err(e),
+    }
 }
 
 /// True for extensions Symphonia can't handle. Never let Symphonia probe these: its MP3 reader may

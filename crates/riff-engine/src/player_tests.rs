@@ -62,12 +62,23 @@ impl Rig {
             .collect()
     }
     fn errors(&self) -> usize {
-        self.ev.lock().iter().filter(|e| matches!(e, PlayerEvent::Error(_))).count()
+        self.error_list().len()
     }
+    fn error_list(&self) -> Vec<PlayerError> {
+        self.ev.lock().iter().filter_map(|e| if let PlayerEvent::Error(e) = e { Some(e.clone()) } else { None }).collect()
+    }
+    /// Generous limit: the suite runs in parallel, often next to other builds on the machine
+    /// (and some paths spawn ffprobe). A healthy run needs a fraction of it.
     fn wait(&self, what: &str, f: impl Fn(&Rig) -> bool) {
         let t0 = Instant::now();
         while !f(self) {
-            assert!(t0.elapsed() < Duration::from_secs(10), "timeout waiting for {what}; started={:?} state={:?}", self.started(), self.p.state());
+            assert!(
+                t0.elapsed() < Duration::from_secs(30),
+                "timeout waiting for {what}; started={:?} errors={:?} state={:?}",
+                self.started(),
+                self.error_list(),
+                self.p.state()
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -99,10 +110,12 @@ fn queue_plays_before_context_and_keeps_index() {
 fn play_next_goes_to_front() {
     let r = rig("playnext", &[(1, 0.4), (2, 0.4), (5, 0.4), (6, 0.4)], fast());
     r.p.play_context(ctx(&[1, 2], 0));
+    r.p.pause(); // (so the queue cannot start being consumed before it is looked at)
     r.p.enqueue(vec![5]);
     r.p.play_next(vec![6]);
     r.p.sync();
     assert_eq!(r.p.state().queue, vec![6, 5]);
+    r.p.play();
     r.wait_stopped();
     assert_eq!(r.started(), vec![1, 6, 5, 2]);
 }
@@ -129,11 +142,13 @@ fn shuffle_keeps_current_and_covers_all() {
     let tracks: Vec<(TrackId, f64)> = ids.iter().map(|&i| (i, 0.25)).collect();
     let r = rig("shuffle", &tracks, fast());
     r.p.play_context(ctx(&ids, 2));
+    r.p.pause(); // (these tracks last 25 ms of real time: look at the state before they move on)
     r.p.set_shuffle(true);
     r.p.sync();
     let s = r.p.state();
     assert_eq!(s.track_id, Some(3), "current track stays when shuffle turns on");
     assert_eq!(s.context.as_ref().unwrap().index, 2);
+    r.p.play();
     r.wait_stopped();
     let mut got = r.started();
     assert_eq!(got[0], 3);
@@ -312,7 +327,7 @@ fn crossfade_into_track_shorter_than_fade() {
     m.insert(2, TrackSource { path: b, duration: 0.05, album_id: Some(2), ..Default::default() });
     m.insert(3, TrackSource { path: c, duration: 0.5, album_id: Some(3), ..Default::default() });
     let cap = Arc::new(Mutex::new(Vec::new()));
-    let cfg = NullConfig { speed: 8.0, capture: Some(cap.clone()), ..Default::default() };
+    let cfg = NullConfig { speed: 2.0, capture: Some(cap.clone()), ..Default::default() };
     let r = player_with(m, cfg, AudioSettings { crossfade_ms: 250, ..Default::default() });
     r.p.set_volume(1.0);
     r.p.play_context(ctx(&[1, 2, 3], 0));
@@ -361,7 +376,7 @@ fn gapless_splice_is_sample_exact() {
     m.insert(1, TrackSource { path: a, duration: n1 as f64 / RATE as f64, ..Default::default() });
     m.insert(2, TrackSource { path: b, duration: n2 as f64 / RATE as f64, ..Default::default() });
     let cap = Arc::new(Mutex::new(Vec::new()));
-    let cfg = NullConfig { speed: 4.0, capture: Some(cap.clone()), ..Default::default() };
+    let cfg = NullConfig { speed: 2.0, capture: Some(cap.clone()), ..Default::default() };
     let ev: Arc<Mutex<Vec<PlayerEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let ev2 = ev.clone();
     let p = Player::new(
@@ -399,7 +414,7 @@ fn cue_continuation_is_seamless() {
     m.insert(1, TrackSource { path: img.clone(), cue_start: Some(0.0), cue_end: Some(0.75), duration: 0.75, ..Default::default() });
     m.insert(2, TrackSource { path: img, cue_start: Some(0.75), cue_end: None, duration: 1.25, ..Default::default() });
     let cap = Arc::new(Mutex::new(Vec::new()));
-    let cfg = NullConfig { speed: 8.0, capture: Some(cap.clone()), ..Default::default() };
+    let cfg = NullConfig { speed: 2.0, capture: Some(cap.clone()), ..Default::default() };
     let ev: Arc<Mutex<Vec<PlayerEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let ev2 = ev.clone();
     let p = Player::new(
@@ -465,29 +480,27 @@ fn player_with(m: HashMap<TrackId, TrackSource>, cfg: NullConfig, audio: AudioSe
 #[test]
 fn exclusive_reopens_on_rate_change() {
     let dir = temp_dir("exclrate");
-    let a = write_test_wav(&dir, "a.wav", 8000, 2, 2400, |_, _| 0.2);
-    let b = write_test_wav(&dir, "b.wav", 16000, 2, 4800, |_, _| 0.3);
+    // 2 s tracks at 4× speed: each is audible for half a second of real time — long enough to
+    // look at the output while it plays, also on a busy machine.
+    let a = write_test_wav(&dir, "a.wav", 8000, 2, 16000, |_, _| 0.2);
+    let b = write_test_wav(&dir, "b.wav", 16000, 2, 32000, |_, _| 0.3);
     let mut m = HashMap::new();
-    m.insert(1, TrackSource { path: a, duration: 0.3, ..Default::default() });
-    m.insert(2, TrackSource { path: b, duration: 0.3, ..Default::default() });
+    m.insert(1, TrackSource { path: a, duration: 2.0, ..Default::default() });
+    m.insert(2, TrackSource { path: b, duration: 2.0, ..Default::default() });
     let audio = AudioSettings { mode: OutputMode::Exclusive, ..Default::default() };
-    let r = player_with(m, fast(), audio);
+    let r = player_with(m, NullConfig { speed: 4.0, ..Default::default() }, audio);
     r.p.set_volume(1.0);
     r.p.play_context(ctx(&[1, 2], 0));
-    r.p.sync();
-    let o = r.p.state().output.unwrap();
-    assert_eq!(o.sample_rate, 8000);
-    assert!(o.bit_perfect, "exclusive + native rate + unity volume + no EQ/RG");
-    r.wait("track 2", |r| r.started().contains(&2));
-    let o = r.p.state().output.unwrap();
-    assert_eq!(o.sample_rate, 16000);
+    r.wait("track 1 on an 8 kHz bit-perfect output", |r| {
+        r.started() == vec![1] && r.p.state().output.is_some_and(|o| o.sample_rate == 8000 && o.bit_perfect)
+    });
+    r.wait("track 2 on a 16 kHz output", |r| r.started() == vec![1, 2] && r.p.state().output.is_some_and(|o| o.sample_rate == 16000));
     r.wait_stopped();
     assert_eq!(r.started(), vec![1, 2]);
     // Volume < 1 → not bit-perfect any more.
     r.p.play_context(ctx(&[1], 0));
     r.p.set_volume(0.5);
-    r.p.sync();
-    assert!(!r.p.state().output.unwrap().bit_perfect);
+    r.wait("not bit-perfect below full volume", |r| r.started() == vec![1, 2, 1] && r.p.state().output.is_some_and(|o| !o.bit_perfect));
 }
 
 /// Shared mode with a fixed device rate: both tracks resampled, gapless, exact total length.
@@ -500,7 +513,7 @@ fn shared_resampling_gapless_length() {
     m.insert(1, TrackSource { path: a, duration: 0.5, ..Default::default() });
     m.insert(2, TrackSource { path: b, duration: 0.5, ..Default::default() });
     let cap = Arc::new(Mutex::new(Vec::new()));
-    let cfg = NullConfig { speed: 8.0, rate: Some(48000), capture: Some(cap.clone()), ..Default::default() };
+    let cfg = NullConfig { speed: 2.0, rate: Some(48000), capture: Some(cap.clone()), ..Default::default() };
     let r = player_with(m, cfg, AudioSettings::default());
     r.p.set_volume(1.0);
     r.p.play_context(ctx(&[1, 2], 0));
@@ -528,7 +541,7 @@ fn crossfade_overlaps_tracks() {
     m.insert(1, TrackSource { path: a, duration: 1.0, album_id: Some(1), ..Default::default() });
     m.insert(2, TrackSource { path: b, duration: 1.0, album_id: Some(2), ..Default::default() });
     let cap = Arc::new(Mutex::new(Vec::new()));
-    let cfg = NullConfig { speed: 8.0, rate: None, capture: Some(cap.clone()), ..Default::default() };
+    let cfg = NullConfig { speed: 2.0, rate: None, capture: Some(cap.clone()), ..Default::default() };
     let audio = AudioSettings { crossfade_ms: 250, ..Default::default() };
     let r = player_with(m, cfg, audio);
     r.p.set_volume(1.0);
@@ -547,27 +560,37 @@ fn crossfade_overlaps_tracks() {
 
 #[test]
 fn viz_frames_flow_when_enabled() {
+    // No fixed sleeps as deadlines (this test used to flake under machine load): a track long
+    // enough that it cannot end meanwhile, and every expectation is waited for.
     let dir = temp_dir("viz");
-    let a = write_test_wav(&dir, "a.wav", 8000, 2, 16000, |i, _| (i as f32 * 0.3).sin() * 0.5);
+    let a = write_test_wav(&dir, "a.wav", 8000, 2, 8000 * 60, |i, _| (i as f32 * 0.3).sin() * 0.5);
     let mut m = HashMap::new();
-    m.insert(1, TrackSource { path: a, duration: 2.0, ..Default::default() });
+    m.insert(1, TrackSource { path: a, duration: 60.0, ..Default::default() });
     let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, AudioSettings::default());
     let count = |r: &Rig| r.ev.lock().iter().filter(|e| matches!(e, PlayerEvent::Viz(_))).count();
+    r.p.set_volume(1.0);
     r.p.play_context(ctx(&[1], 0));
-    std::thread::sleep(Duration::from_millis(200));
+    r.wait("audible", |r| r.p.state().position > 0.2);
     assert_eq!(count(&r), 0, "no viz while disabled");
     r.p.set_viz_enabled(true);
-    std::thread::sleep(Duration::from_millis(400));
-    let n = count(&r);
-    assert!(n >= 10, "expected ~24 frames, got {n}");
-    let last = r.ev.lock().iter().rev().find_map(|e| if let PlayerEvent::Viz(f) = e { Some(f.clone()) } else { None }).unwrap();
-    assert_eq!(last.bands.len(), 36);
-    assert!(last.peak_l > 0.5 && last.rms_r > 0.3, "{last:?}");
+    r.wait("viz frames", |r| count(r) >= 10);
+    // … and they show the signal (the first frames may still be the analyzer warming up)
+    r.wait("a frame with the signal's level", |r| {
+        r.ev.lock().iter().rev().take(5).any(|e| matches!(e, PlayerEvent::Viz(f) if f.bands.len() == 36 && f.peak_l > 0.5 && f.rms_r > 0.3))
+    });
     r.p.set_viz_enabled(false);
-    std::thread::sleep(Duration::from_millis(100));
-    let n1 = count(&r);
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(count(&r), n1, "viz stops when disabled");
+    r.p.sync();
+    // Stops: a frame that was in flight may still arrive, then nothing for a quarter of a second.
+    let t0 = Instant::now();
+    loop {
+        let n1 = count(&r);
+        std::thread::sleep(Duration::from_millis(250));
+        if count(&r) == n1 {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "viz keeps flowing after it was disabled");
+    }
+    r.p.stop();
 }
 
 fn win_peak(v: &[f32], a: usize, b: usize) -> f32 {
@@ -595,7 +618,7 @@ fn auto_eq_switches_at_gapless_boundary() {
     m.insert(2, TrackSource { path: b, duration: dur, album_id: Some(1), auto_eq: band(-6.0), ..Default::default() });
     m.insert(3, TrackSource { path: c, duration: dur, album_id: Some(1), auto_eq: band(6.0), ..Default::default() });
     let cap = Arc::new(Mutex::new(Vec::new()));
-    let cfg = NullConfig { speed: 4.0, capture: Some(cap.clone()), ..Default::default() };
+    let cfg = NullConfig { speed: 2.0, capture: Some(cap.clone()), ..Default::default() };
     let r = player_with(m, cfg, AudioSettings { replay_gain: riff_core::ReplayGainMode::Off, ..Default::default() });
     r.p.set_volume(1.0);
     r.p.play_context(ctx(&[1, 2, 3], 0));
@@ -651,4 +674,1031 @@ fn headphone_eq_applies_live_and_bypasses() {
     // Click-free: no sample step larger than the sine's own slope allows.
     let max_step = v[..(2.9 * SR as f64) as usize].windows(2).map(|w| (w[0] - w[1]).abs()).fold(0f32, f32::max);
     assert!(max_step < 0.2, "step {max_step}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// listening features: shuffle flavours, auto-continue (extend_context), live re-resolve, crossfeed
+
+/// Resolver whose sources can change while playing and that knows artists/albums (shuffle hints).
+struct LiveLib {
+    src: Arc<Mutex<HashMap<TrackId, TrackSource>>>,
+    /// id → (artist, album, album_pos)
+    hints: HashMap<TrackId, (u64, u64, u32)>,
+}
+
+impl TrackResolver for LiveLib {
+    fn resolve(&self, id: TrackId) -> Option<TrackSource> {
+        self.src.lock().get(&id).cloned()
+    }
+    fn shuffle_hints(&self, ids: &[TrackId]) -> Option<Vec<crate::ShuffleHint>> {
+        if self.hints.is_empty() {
+            return None;
+        }
+        Some(
+            ids.iter()
+                .map(|id| {
+                    let (artist, album, album_pos) = self.hints.get(id).copied().unwrap_or_default();
+                    crate::ShuffleHint { artist, album, album_pos, weight: 1.0 }
+                })
+                .collect(),
+        )
+    }
+}
+
+struct LiveRig {
+    r: Rig,
+    src: Arc<Mutex<HashMap<TrackId, TrackSource>>>,
+}
+
+fn live_rig(m: HashMap<TrackId, TrackSource>, hints: HashMap<TrackId, (u64, u64, u32)>, cfg: NullConfig, audio: AudioSettings) -> LiveRig {
+    let src = Arc::new(Mutex::new(m));
+    let ev: Arc<Mutex<Vec<PlayerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let ev2 = ev.clone();
+    let p = Player::new(
+        Arc::new(LiveLib { src: src.clone(), hints }),
+        Arc::new(move |e| {
+            if !matches!(e, PlayerEvent::Viz(_)) {
+                ev2.lock().push(e)
+            }
+        }),
+        PlayerOptions { backend: OutputBackend::Null(cfg), audio, ..Default::default() },
+    );
+    LiveRig { r: Rig { p, ev }, src }
+}
+
+fn short_tracks(tag: &str, ids: &[TrackId], secs: f64) -> HashMap<TrackId, TrackSource> {
+    let dir = temp_dir(tag);
+    ids.iter().map(|&id| track(&dir, id, secs)).collect()
+}
+
+impl Rig {
+    fn ending_tokens(&self) -> Vec<u64> {
+        self.ev.lock().iter().filter_map(|e| if let PlayerEvent::ContextEnding { token } = e { Some(*token) } else { None }).collect()
+    }
+}
+
+/// Smart shuffle: artists come from the resolver's hints; no artist plays twice in a row.
+#[test]
+fn smart_shuffle_spreads_artists() {
+    let ids: Vec<TrackId> = (1..=9).collect();
+    // library order: AAA BBB CCC
+    let hints: HashMap<TrackId, (u64, u64, u32)> = ids.iter().map(|&i| (i, ((i as u64 - 1) / 3 + 1, i as u64, 0))).collect();
+    let audio = AudioSettings { shuffle_mode: ShuffleMode::Smart, ..Default::default() };
+    let l = live_rig(short_tracks("smartshuf", &ids, 0.15), hints.clone(), fast(), audio);
+    l.r.p.set_shuffle(true);
+    l.r.p.play_context(ctx(&ids, 4));
+    l.r.wait_stopped();
+    let got = l.r.started();
+    assert_eq!(got[0], 5, "the chosen track starts");
+    let mut sorted = got.clone();
+    sorted.sort();
+    assert_eq!(sorted, ids, "every track exactly once");
+    let artists: Vec<u64> = got.iter().map(|t| hints[t].0).collect();
+    assert!(artists.windows(2).all(|w| w[0] != w[1]), "artist repeated back-to-back: {artists:?}");
+}
+
+/// Album shuffle: albums stay whole and in album order; switching the mode while playing keeps
+/// the current track and re-orders the rest.
+#[test]
+fn album_shuffle_plays_whole_albums() {
+    let ids: Vec<TrackId> = (1..=8).collect();
+    // 4 albums × 2 tracks, the context lists them interleaved: 1 3 5 7 2 4 6 8 (album = (id+1)/2)
+    let hints: HashMap<TrackId, (u64, u64, u32)> = ids.iter().map(|&i| (i, ((i as u64).div_ceil(2), (i as u64).div_ceil(2), 2 - (i as u32 % 2)))).collect();
+    let l = live_rig(short_tracks("albumshuf", &ids, 0.15), hints, fast(), AudioSettings::default());
+    l.r.p.set_shuffle(true);
+    l.r.p.play_context(ctx(&[1, 3, 5, 7, 2, 4, 6, 8], 2)); // starts at track 5 (album 3, first track)
+    l.r.p.pause(); // (15 ms tracks: look at the state before they move on)
+    l.r.p.set_audio_settings(AudioSettings { shuffle_mode: ShuffleMode::Albums, ..Default::default() });
+    l.r.p.sync();
+    assert_eq!(l.r.p.state().track_id, Some(5));
+    l.r.p.play();
+    l.r.wait_stopped();
+    let got = l.r.started();
+    assert_eq!(&got[..2], &[5, 6], "current album first, in album order");
+    let mut sorted = got.clone();
+    sorted.sort();
+    assert_eq!(sorted, ids);
+    for pair in got.chunks(2) {
+        assert_eq!((pair[0] + 1) / 2, (pair[1] + 1) / 2, "album split: {got:?}");
+        assert!(pair[0] < pair[1], "album order: {got:?}");
+    }
+}
+
+/// Auto-continue: `ContextEnding` fires on the last track; `extend_context` appends and playback
+/// continues without stopping. Off / stop-after-current / stale tokens do nothing.
+#[test]
+fn auto_continue_extends_the_context() {
+    let ids: Vec<TrackId> = (1..=6).collect();
+    let audio = AudioSettings { auto_continue: true, ..Default::default() };
+    // 0.3 s of real time per track: wide windows for the commands sent "while track N plays"
+    let cfg = NullConfig { speed: 2.0, ..Default::default() };
+    let l = live_rig(short_tracks("autocont", &ids, 0.6), HashMap::new(), cfg, audio.clone());
+    let r = &l.r;
+    r.p.play_context(ctx(&[1, 2], 0));
+    r.wait("track 2", |r| r.started().contains(&2));
+    r.wait("ending event", |r| !r.ending_tokens().is_empty());
+    let tokens = r.ending_tokens();
+    assert_eq!(tokens.len(), 1, "once per last track");
+    r.p.extend_context(tokens[0] + 77, vec![6], None); // stale token: ignored
+    r.p.extend_context(tokens[0], vec![2, 3, 4, 3], Some("Test → радио".into()));
+    r.p.sync();
+    let s = r.p.state();
+    let c = s.context.as_ref().unwrap();
+    assert_eq!(c.track_ids, vec![1, 2, 3, 4], "new ids appended once");
+    assert_eq!(c.source_name, "Test → радио");
+    assert_eq!(c.source_id, "pl");
+    // … and again at the new end; this time stop-after-current is set: no event, playback stops.
+    r.wait("track 4", |r| r.started().contains(&4));
+    r.wait("second ending event", |r| r.ending_tokens().len() == 2);
+    r.p.extend_context(tokens[0], vec![5], None);
+    r.p.set_stop_after_current(true);
+    r.wait_stopped();
+    assert_eq!(r.started(), vec![1, 2, 3, 4], "stop-after-current wins over auto-continue");
+    assert_eq!(r.ending_tokens().len(), 2);
+    assert_eq!(r.p.state().context.unwrap().track_ids, vec![1, 2, 3, 4, 5]);
+    // Continue: 5 plays, the context ends for good (no answer) → stopped; a late answer resumes.
+    r.p.next();
+    r.wait("third ending event", |r| r.ending_tokens().len() == 3);
+    r.wait("ran out", |r| r.p.state().status == S::Stopped && r.started().contains(&5));
+    r.p.extend_context(tokens[0], vec![6], None);
+    r.wait("resumed with 6", |r| r.started().contains(&6));
+    r.wait("stopped again", |r| r.p.state().status == S::Stopped);
+    assert_eq!(r.started(), vec![1, 2, 3, 4, 5, 6]);
+    // A new context has a new token; with the setting off nothing fires.
+    let before = r.ending_tokens().len();
+    r.p.set_audio_settings(AudioSettings { auto_continue: false, ..audio.clone() });
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("stopped", |r| r.p.state().status == S::Stopped && r.started().len() == 7);
+    assert_eq!(r.ending_tokens().len(), before);
+    // Turning it on while the last track plays asks right away, with the new context's token.
+    r.p.play_context(ctx(&[2], 0));
+    r.p.set_audio_settings(audio);
+    r.wait("event after enabling", |r| r.ending_tokens().len() == before + 1);
+    assert!(r.ending_tokens()[before] > tokens[0]);
+    // Repeat-all never runs out.
+    r.p.set_repeat(RepeatMode::All);
+    r.p.play_context(ctx(&[1, 2], 0));
+    r.wait("wrapped", |r| r.started().len() >= 11);
+    assert_eq!(r.ending_tokens().len(), before + 1);
+    r.p.stop();
+}
+
+/// `refresh_current_source`: a changed ReplayGain / auto-EQ of the *playing* track applies at
+/// once (ramped), without waiting for the next track.
+#[test]
+fn refresh_current_source_applies_new_gain_live() {
+    let dir = temp_dir("refresh-src");
+    const SR: u32 = 16000;
+    let n = SR as usize * 3;
+    let a = write_test_wav(&dir, "a.wav", SR, 1, n, |i, _| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / SR as f32).sin() * 0.4);
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: a, duration: 3.0, ..Default::default() }); // no RG data yet
+    let cap = Arc::new(Mutex::new(Vec::new()));
+    let cfg = NullConfig { speed: 1.0, capture: Some(cap.clone()), ..Default::default() };
+    let audio = AudioSettings { replay_gain: riff_core::ReplayGainMode::Track, ..Default::default() };
+    let l = live_rig(m, HashMap::new(), cfg, audio);
+    let r = &l.r;
+    r.p.set_volume(1.0);
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("audible", |r| r.p.state().position > 0.5);
+    // Background analysis measured the track: −6.02 dB.
+    l.src.lock().get_mut(&1).unwrap().rg_track_gain = Some(-6.0206);
+    r.p.refresh_current_source();
+    r.wait("gain applied", |r| r.p.state().position > 1.5);
+    // The user sets an album override: −6 dB at 1 kHz on top.
+    let mut bands = [0f32; 10];
+    bands[5] = -6.0206;
+    l.src.lock().get_mut(&1).unwrap().auto_eq = Some(AutoEq { bands_db: bands, preamp_db: 0.0 });
+    r.p.refresh_current_source();
+    r.p.refresh_current_source(); // unchanged → no-op
+    r.wait_stopped();
+    let left: Vec<f32> = cap.lock().iter().step_by(2).copied().collect();
+    let first = left.iter().position(|v| v.abs() > 1e-4).unwrap();
+    let v: Vec<f32> = left[first..].to_vec();
+    let at = |sec: f64| win_peak(&v, (sec * SR as f64) as usize, (sec * SR as f64) as usize + 400);
+    assert!((at(0.2) - 0.4).abs() < 0.005, "before {}", at(0.2));
+    assert!((at(1.2) - 0.2).abs() < 0.005, "ReplayGain applied to the playing track {}", at(1.2));
+    assert!((at(2.6) - 0.1).abs() < 0.01, "auto-EQ applied on top {}", at(2.6));
+    let max_step = v.windows(2).map(|w| (w[0] - w[1]).abs()).fold(0f32, f32::max);
+    assert!(max_step < 0.2, "click: step {max_step}");
+    assert_eq!(r.started(), vec![1], "no restart, no recount");
+}
+
+/// Crossfeed: off by default (bit-perfect stays), on → leak into the other channel, bit-perfect
+/// off; switching is click-free and the mono sum never changes.
+#[test]
+fn crossfeed_applies_live_and_clears_bit_perfect() {
+    let dir = temp_dir("crossfeed");
+    const SR: u32 = 16000;
+    let n = SR as usize * 3;
+    // hard-panned left: 200 Hz
+    let a = write_test_wav(&dir, "a.wav", SR, 2, n, |i, c| if c == 0 { (2.0 * std::f32::consts::PI * 200.0 * i as f32 / SR as f32).sin() * 0.4 } else { 0.0 });
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: a, duration: 3.0, ..Default::default() });
+    let cap = Arc::new(Mutex::new(Vec::new()));
+    let cfg = NullConfig { speed: 1.0, capture: Some(cap.clone()), ..Default::default() };
+    let audio = AudioSettings { mode: OutputMode::Exclusive, replay_gain: riff_core::ReplayGainMode::Off, ..Default::default() };
+    let r = player_with(m, cfg, audio);
+    r.p.set_volume(1.0);
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("audible", |r| r.p.state().position > 0.5);
+    assert!(r.p.state().output.unwrap().bit_perfect);
+    r.p.set_crossfeed(CrossfeedLevel::Strong);
+    r.p.sync();
+    assert!(!r.p.state().output.unwrap().bit_perfect, "crossfeed is DSP");
+    r.wait("on", |r| r.p.state().position > 1.5);
+    r.p.set_crossfeed(CrossfeedLevel::Light);
+    r.wait("light", |r| r.p.state().position > 2.2);
+    r.p.set_crossfeed(CrossfeedLevel::Off);
+    r.p.sync();
+    assert!(r.p.state().output.unwrap().bit_perfect);
+    r.wait_stopped();
+    let all = cap.lock().clone();
+    let first = all.as_chunks::<2>().0.iter().position(|f| f[0].abs() > 1e-4).unwrap();
+    let (l, rt): (Vec<f32>, Vec<f32>) = all[first * 2..].as_chunks::<2>().0.iter().map(|f| (f[0], f[1])).unzip();
+    let at = |v: &[f32], sec: f64| win_peak(v, (sec * SR as f64) as usize, (sec * SR as f64) as usize + 400);
+    assert!(at(&rt, 0.2) < 1e-6, "off: right channel silent");
+    // strong: g = 0.373, |LP(200 Hz)| ≈ 0.96 → ≈ 0.143; light: g = 0.251 → ≈ 0.096 (fc 650)
+    assert!((at(&rt, 1.2) - 0.143).abs() < 0.01, "strong leak {}", at(&rt, 1.2));
+    assert!((at(&rt, 2.0) - 0.096).abs() < 0.01, "light leak {}", at(&rt, 2.0));
+    assert!(at(&rt, 2.8) < 1e-6, "off again");
+    assert!(at(&l, 1.2) < 0.4 && at(&l, 1.2) > 0.24, "direct channel gives up what it feeds {}", at(&l, 1.2));
+    // L + R keeps the original level the whole time (also during the ramps); no clicks.
+    let sum: Vec<f32> = l.iter().zip(&rt).map(|(a, b)| a + b).collect();
+    for k in 2..58 {
+        let p = at(&sum, k as f64 * 0.05);
+        assert!((p - 0.4).abs() < 1e-3, "mono sum changed at {:.2} s: {p}", k as f64 * 0.05);
+    }
+    let max_step = rt.windows(2).map(|w| (w[0] - w[1]).abs()).fold(0f32, f32::max);
+    assert!(max_step < 0.02, "click in the fed channel: {max_step}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// slow sources: decoder opens never run on the producer / engine threads
+
+/// Test decoder scheme `slowtest:<ms>:<path>`: sleeps `<ms>` in open (a cold HDD, a network
+/// source, an ffmpeg spawn), then decodes `<path>`.
+fn slow_path(ms: u64, p: &Path) -> PathBuf {
+    crate::decode::register_decoder_scheme(
+        "slowtest:",
+        Arc::new(|uri, start, end| {
+            let (ms, path) = uri.strip_prefix("slowtest:").and_then(|r| r.split_once(':')).expect("slowtest:<ms>:<path>");
+            std::thread::sleep(Duration::from_millis(ms.parse().expect("ms")));
+            crate::decode::open_decoder(Path::new(path), start, end)
+        }),
+    );
+    PathBuf::from(format!("slowtest:{ms}:{}", p.display()))
+}
+
+/// The next track takes 2 s to open while the current one plays: the current track must not
+/// starve (no underrun) and the splice stays sample-exact.
+#[test]
+fn slow_next_open_does_not_starve_the_current_track() {
+    let dir = temp_dir("slow-next");
+    let n1 = RATE as usize * 7 / 2 + 1; // 3.5 s — longer than the open, shorter than the pre-open lead
+    let n2 = 2999;
+    let f = |i: usize| ((i % 400) as f32 / 400.0) * 0.5 + 0.1;
+    let a = write_test_wav(&dir, "a.wav", RATE, 1, n1, move |i, _| f(i));
+    let b = write_test_wav(&dir, "b.wav", RATE, 1, n2, move |i, _| f(i + n1));
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: a, duration: n1 as f64 / RATE as f64, ..Default::default() });
+    m.insert(2, TrackSource { path: slow_path(2000, &b), duration: n2 as f64 / RATE as f64, ..Default::default() });
+    let cap = Arc::new(Mutex::new(Vec::new()));
+    let cfg = NullConfig { speed: 1.0, capture: Some(cap.clone()), ..Default::default() };
+    let r = player_with(m, cfg, AudioSettings::default());
+    r.p.set_volume(1.0);
+    r.p.play_context(ctx(&[1], 0));
+    // Announced mid-stream (the ring is full of track 1): the open starts right away because the
+    // track ends in < 15 s — exactly what happens 15 s before the end of every longer track.
+    r.wait("track 1 audible", |r| r.p.state().position > 0.5);
+    r.p.enqueue(vec![2]);
+    r.wait_stopped();
+    assert_eq!(r.started(), vec![1, 2]);
+    let (events, frames) = r.p.underruns();
+    eprintln!("slow next open (2 s): {events} underrun event(s), {frames} frames = {:.0} ms of silence", frames as f64 * 1000.0 / RATE as f64);
+    assert_eq!((events, frames), (0, 0), "the current track starved while the next one was opening");
+    let left: Vec<f32> = cap.lock().iter().step_by(2).copied().collect();
+    let first = left.iter().position(|v| *v != 0.0).expect("audio");
+    let fade = (RATE / 200) as usize + 2;
+    for i in fade..n1 + n2 {
+        let want = (f(i) * 32767.0).round() / 32768.0;
+        assert_eq!(left[first + i], want, "sample {i} (boundary at {n1})");
+    }
+    assert_eq!(left[first + n1 + n2], 0.0, "silence after the end");
+}
+
+/// How long until `f` holds (polled every millisecond) — "the transport answers at once".
+fn latency(r: &Rig, what: &str, f: impl Fn(&Rig) -> bool) -> Duration {
+    let t0 = Instant::now();
+    while !f(r) {
+        assert!(t0.elapsed() < Duration::from_secs(5), "{what}: no reaction; state={:?}", r.p.state());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    t0.elapsed()
+}
+
+/// A user-initiated start of a slow source (2 s open): the state shows it as loading at once and
+/// every transport command is answered immediately; a newer command supersedes the pending open.
+#[test]
+fn slow_open_keeps_the_transport_responsive() {
+    let dir = temp_dir("slow-start");
+    let mut m = HashMap::new();
+    let (_, plain2) = track(&dir, 2, 4.0);
+    let (_, fast3) = track(&dir, 3, 1.0);
+    m.insert(2, TrackSource { path: slow_path(2000, &plain2.path), duration: 4.0, ..Default::default() });
+    m.insert(3, fast3);
+    let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, AudioSettings::default());
+    // Under machine load the engine thread may be scheduled late: allow 500 ms where the old code
+    // blocked for the whole 2 s open.
+    let quick = Duration::from_millis(500);
+    let t0 = Instant::now();
+    r.p.play_context(ctx(&[2, 3], 0));
+    let d = latency(&r, "loading state", |r| {
+        let s = r.p.state();
+        s.track_id == Some(2) && s.status == S::Playing && s.loading
+    });
+    assert!(d < quick, "state after {d:?}");
+    assert!(r.p.is_responsive(quick), "engine thread blocked by the open");
+    // volume, seek, pause while it loads
+    r.p.set_volume(0.3);
+    let d = latency(&r, "volume", |r| (r.p.state().volume - 0.3).abs() < 1e-6);
+    assert!(d < quick, "volume after {d:?}");
+    r.p.seek(0.4);
+    let d = latency(&r, "seek while loading", |r| (r.p.state().position - 0.4).abs() < 1e-9);
+    assert!(d < quick, "seek after {d:?}");
+    assert!(r.p.state().loading, "still loading: the seek only moved the start position");
+    r.p.pause();
+    let d = latency(&r, "pause while loading", |r| r.p.state().status == S::Paused && !r.p.state().loading);
+    assert!(d < quick, "pause after {d:?}");
+    assert_eq!(r.p.state().track_id, Some(2), "paused on the track that was loading");
+    assert!((r.p.state().position - 0.4).abs() < 1e-9);
+    // play → loads again; `next` while it loads → the fast track plays at once
+    r.p.play();
+    latency(&r, "loading again", |r| r.p.state().loading && r.p.state().status == S::Playing);
+    r.p.next();
+    let d = latency(&r, "next while loading", |r| r.started() == vec![3]);
+    assert!(d < quick, "track 3 audible after {d:?} — it waited for the slow open");
+    assert!(t0.elapsed() < Duration::from_millis(3500), "the whole sequence must not have waited for the 2 s open twice: {:?}", t0.elapsed());
+    // Both slow opens finish in the background; their results must be dropped.
+    r.wait("track 3 done", |r| r.p.state().status == S::Stopped);
+    std::thread::sleep(Duration::from_millis(2300));
+    let s = r.p.state();
+    assert_eq!((s.status, s.track_id, s.loading), (S::Stopped, Some(3), false), "a stale open result changed the state");
+    assert_eq!(r.started(), vec![3]);
+    assert_eq!(r.errors(), 0, "{:?}", r.error_list());
+    // And left alone, the slow track does start — at the position sought while it was loading.
+    r.p.play_context(ctx(&[2], 0));
+    r.p.seek(0.5);
+    r.wait("slow track audible", |r| r.started() == vec![3, 2]);
+    let s = r.p.state();
+    assert!(!s.loading && s.status == S::Playing);
+    assert!(s.position >= 0.5 && s.position < 2.0, "{}", s.position);
+    r.p.stop();
+}
+
+/// An open that never finishes in time is an error: reported (kind `Network` for a remote
+/// source, with track id and path as fields), the track is skipped — and a second remote failure
+/// in a row stops the skipping instead of running through the queue.
+#[test]
+fn open_timeout_reports_skips_and_then_stays_put() {
+    let dir = temp_dir("open-timeout");
+    let mut m = HashMap::new();
+    let (_, t1) = track(&dir, 1, 0.4);
+    let (_, t2) = track(&dir, 2, 0.4);
+    let (_, t3) = track(&dir, 3, 0.4);
+    let slow = slow_path(1500, &t1.path);
+    m.insert(1, TrackSource { path: slow.clone(), duration: 0.4, ..Default::default() });
+    m.insert(2, TrackSource { path: slow_path(1500, &t2.path), duration: 0.4, ..Default::default() });
+    m.insert(3, t3);
+    let r = player_with(m, fast(), AudioSettings::default());
+    r.p.tune(Some(Duration::from_millis(250)), None, None);
+    // one slow track, then a good one: error + skip
+    let t0 = Instant::now();
+    r.p.play_context(ctx(&[1, 3], 0));
+    r.wait("track 3 after the timeout", |r| r.started() == vec![3]);
+    assert!(t0.elapsed() < Duration::from_millis(1400), "skipped only when the slow open finished: {:?}", t0.elapsed());
+    let errs = r.error_list();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    let e = &errs[0];
+    assert_eq!(e.kind, riff_core::PlayerErrorKind::Network);
+    assert_eq!(e.track_id, Some(1));
+    assert_eq!(e.path.as_deref(), Some(slow.to_str().unwrap()));
+    assert!(e.message.starts_with("Не удалось открыть") && !e.message.contains("slowtest") && !e.message.contains(".wav"), "{}", e.message);
+    assert!(e.detail.contains("did not open within"), "{}", e.detail);
+    r.wait_stopped();
+    let s = r.p.state();
+    assert_eq!(s.last_error.as_deref(), Some(e.message.as_str()));
+    assert_eq!(s.last_error_kind, Some(riff_core::PlayerErrorKind::Network));
+    assert_eq!(s.last_error_track_id, Some(1));
+    assert_eq!(s.last_error_path, e.path);
+    // two unreachable remote tracks in a row: stay on the second one, paused — track 3 is not burnt
+    r.p.play_context(ctx(&[1, 2, 3], 0));
+    r.wait("parked on the second dead track", |r| {
+        let s = r.p.state();
+        s.status == S::Paused && s.track_id == Some(2) && !s.loading
+    });
+    assert_eq!(r.p.state().last_error, Some("Не удалось открыть: источник не отвечает".into()), "errors cleared by the new play, set by the timeouts");
+    assert_eq!(r.error_list().len(), 3);
+    std::thread::sleep(Duration::from_millis(1700)); // the late results arrive: dropped
+    assert_eq!(r.started(), vec![3], "nothing else started");
+    assert_eq!(r.p.state().track_id, Some(2));
+    assert!(r.p.state().output.is_none(), "parked without holding the device");
+}
+
+/// The *next* track's open times out while the current one plays: reported, the track after it
+/// is announced instead; the current track never starves.
+#[test]
+fn next_open_timeout_skips_to_the_following_track() {
+    let dir = temp_dir("next-timeout");
+    let mut m = HashMap::new();
+    let (_, t1) = track(&dir, 1, 1.5);
+    let (_, t2) = track(&dir, 2, 0.3);
+    let (_, t3) = track(&dir, 3, 0.3);
+    m.insert(1, t1);
+    m.insert(2, TrackSource { path: slow_path(2500, &t2.path), duration: 0.3, ..Default::default() });
+    m.insert(3, t3);
+    let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, AudioSettings::default());
+    r.p.tune(None, None, Some(Duration::from_millis(300)));
+    r.p.play_context(ctx(&[1, 2, 3], 0));
+    r.wait_stopped();
+    assert_eq!(r.started(), vec![1, 3]);
+    let errs = r.error_list();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!((errs[0].kind, errs[0].track_id), (riff_core::PlayerErrorKind::Network, Some(2)));
+    assert_eq!(r.p.underruns(), (0, 0), "track 1 → 3 must still be gapless");
+}
+
+// ---------------------------------------------------------------------------------------------
+// structured errors
+
+#[test]
+fn errors_are_structured_and_carry_no_path_in_the_message() {
+    let dir = temp_dir("err-kinds");
+    let junk = dir.join("junk.mp3");
+    std::fs::write(&junk, vec![0x55u8; 3000]).unwrap();
+    let missing = dir.join("gone.flac");
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: missing.clone(), duration: 1.0, ..Default::default() });
+    m.insert(2, TrackSource { path: junk.clone(), duration: 1.0, ..Default::default() });
+    m.insert(3, track(&dir, 3, 0.2).1);
+    let r = player_with(m, fast(), AudioSettings::default());
+    r.p.play_context(ctx(&[4, 1, 2, 3], 0)); // 4 is not in the library at all
+    r.wait_stopped();
+    assert_eq!(r.started(), vec![3]);
+    let errs = r.error_list();
+    use riff_core::PlayerErrorKind as K;
+    let of = |t: TrackId| errs.iter().find(|e| e.track_id == Some(t)).unwrap_or_else(|| panic!("no error for track {t}: {errs:?}"));
+    let e = of(1);
+    assert_eq!((e.kind, e.message.as_str()), (K::FileNotFound, "Не удалось открыть: файл не найден"));
+    assert_eq!(e.path.as_deref(), missing.to_str());
+    assert!(e.detail.contains("file not found"), "{}", e.detail);
+    let e = of(2);
+    assert_eq!(e.kind, K::Unsupported);
+    assert_eq!(e.path.as_deref(), junk.to_str());
+    let e = of(4);
+    assert_eq!((e.kind, e.message.as_str(), e.path.as_deref()), (K::Other, "Трек не найден в библиотеке", None));
+    for e in &errs {
+        assert!(!e.message.contains(dir.to_str().unwrap()) && !e.message.contains("junk") && !e.message.contains("gone"), "path in the message: {}", e.message);
+        // the path appears once in the full text (fields), not twice
+        if let Some(p) = &e.path {
+            assert!(e.detail.matches(p.as_str()).count() <= 1, "{}", e.detail);
+        }
+    }
+    // the last error is mirrored in the state; a new play clears all four fields
+    let s = r.p.state();
+    assert!(s.last_error.is_some() && s.last_error_kind.is_some());
+    r.p.play_context(ctx(&[3], 0));
+    r.p.sync();
+    let s = r.p.state();
+    assert_eq!((s.last_error, s.last_error_kind, s.last_error_track_id, s.last_error_path), (None, None, None, None));
+}
+
+// ---------------------------------------------------------------------------------------------
+// misbehaving decoders: NaN, panics, stalls
+
+/// What a hooked test decoder does once `at` frames were read since it was opened.
+#[derive(Clone, Copy)]
+enum Hook {
+    /// Put a NaN and ±Inf into the stream.
+    Poison,
+    /// Panic inside `read`.
+    Panic,
+    /// Fail with a network-class io error (only while `STALL_ARMED`; disarms itself).
+    Stall,
+}
+
+static STALL_ARMED: AtomicBool = AtomicBool::new(false);
+
+struct Hooked {
+    inner: Box<dyn crate::Decoder>,
+    hook: Hook,
+    at: u64,
+    frames: u64,
+    done: bool,
+    /// The stream was cut at exactly `at` frames; the next read fails.
+    stall_next: bool,
+}
+
+impl crate::Decoder for Hooked {
+    fn info(&self) -> &SourceInfo {
+        self.inner.info()
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> anyhow::Result<bool> {
+        if self.stall_next {
+            self.stall_next = false;
+            return Err(anyhow::Error::new(std::io::Error::new(std::io::ErrorKind::TimedOut, "simulated network stall")).context("demux"));
+        }
+        let from = out.len();
+        let more = self.inner.read(out)?;
+        let ch = self.inner.info().channels;
+        let before = self.frames;
+        self.frames += ((out.len() - from) / ch) as u64;
+        if !self.done && self.frames >= self.at && out.len() > from + 3 {
+            match self.hook {
+                Hook::Poison => {
+                    self.done = true;
+                    out[from] = f32::NAN;
+                    out[from + 1] = f32::INFINITY;
+                    out[from + 2] = f32::NEG_INFINITY;
+                }
+                Hook::Panic => panic!("simulated decoder panic"),
+                Hook::Stall => {
+                    if STALL_ARMED.swap(false, Ordering::AcqRel) {
+                        // deliver exactly `at` frames (whatever the chunk size), then fail
+                        self.done = true;
+                        self.stall_next = true;
+                        out.truncate(from + (self.at - before) as usize * ch);
+                    }
+                }
+            }
+        }
+        Ok(more)
+    }
+    fn seek(&mut self, sec: f64) -> anyhow::Result<()> {
+        self.inner.seek(sec)
+    }
+    fn set_end(&mut self, end_abs: Option<f64>) {
+        self.inner.set_end(end_abs)
+    }
+    fn range_start(&self) -> f64 {
+        self.inner.range_start()
+    }
+    fn remaining_frames(&self) -> Option<u64> {
+        self.inner.remaining_frames()
+    }
+}
+
+/// `<scheme><frames>:<path>` → the real decoder of `<path>` with `hook` armed at `<frames>`.
+fn hooked_path(scheme: &'static str, hook: Hook, at: u64, p: &Path) -> PathBuf {
+    crate::decode::register_decoder_scheme(
+        scheme,
+        Arc::new(move |uri, start, end| {
+            let (at, path) = uri.strip_prefix(scheme).and_then(|r| r.split_once(':')).expect("<scheme><frames>:<path>");
+            let inner = crate::decode::open_decoder(Path::new(path), start, end)?;
+            Ok(Box::new(Hooked { inner, hook, at: at.parse().expect("frames"), frames: 0, done: false, stall_next: false }) as Box<dyn crate::Decoder>)
+        }),
+    );
+    PathBuf::from(format!("{scheme}{at}:{}", p.display()))
+}
+
+/// NaN / Inf from a decoder never reach the output — not through the EQ (whose state they would
+/// poison for good) and not through the untouched bit-perfect path either.
+#[test]
+fn non_finite_samples_from_a_decoder_are_silenced_at_the_boundary() {
+    let dir = temp_dir("nan-src");
+    const SR: u32 = 16000;
+    let n = SR as usize * 2;
+    let a = write_test_wav(&dir, "a.wav", SR, 2, n, |i, _| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / SR as f32).sin() * 0.25);
+    for eq_on in [true, false] {
+        let mut m = HashMap::new();
+        m.insert(1, TrackSource { path: hooked_path("nantest:", Hook::Poison, SR as u64 / 2, &a), duration: 2.0, ..Default::default() });
+        let cap = Arc::new(Mutex::new(Vec::new()));
+        let cfg = NullConfig { speed: 2.0, capture: Some(cap.clone()), ..Default::default() };
+        let ev: Arc<Mutex<Vec<PlayerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let ev2 = ev.clone();
+        let eq = EqState { enabled: eq_on, preamp: 0.0, bands: vec![3.0; 10], preset: "x".into() };
+        let p = Player::new(
+            Arc::new(Lib(m)),
+            Arc::new(move |e| ev2.lock().push(e)),
+            PlayerOptions { backend: OutputBackend::Null(cfg), eq, audio: AudioSettings { replay_gain: riff_core::ReplayGainMode::Off, ..Default::default() } },
+        );
+        let r = Rig { p, ev };
+        r.p.set_volume(1.0);
+        r.p.play_context(ctx(&[1], 0));
+        r.wait_stopped();
+        let out = cap.lock().clone();
+        assert!(out.iter().all(|v| v.is_finite()), "eq={eq_on}: non-finite sample reached the output");
+        let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+        let first = left.iter().position(|v| v.abs() > 1e-3).expect("audio");
+        // audio is still there well after the poisoned chunk (0.5 s in): both channels
+        let tail = &out[(first + (SR as usize * 3 / 2)) * 2..(first + SR as usize * 7 / 4) * 2];
+        for c in 0..2 {
+            let peak = tail.iter().skip(c).step_by(2).fold(0f32, |m, v| m.max(v.abs()));
+            assert!(peak > 0.2, "eq={eq_on}: channel {c} went silent after the NaN (peak {peak})");
+        }
+        assert_eq!(r.errors(), 0, "{:?}", r.error_list());
+    }
+}
+
+/// A panic on the engine thread (here: while handling a command) does not kill the transport:
+/// the engine reports it, pauses at the heard position and keeps working.
+#[test]
+fn engine_thread_panic_is_survived() {
+    let r = rig("engine-panic", &[(1, 4.0), (2, 0.3)], NullConfig { speed: 1.0, ..Default::default() });
+    r.p.play_context(ctx(&[1, 2], 0));
+    r.p.enqueue(vec![2]);
+    r.wait("audible", |r| r.started() == vec![1] && r.p.state().position > 0.4);
+    r.p.inject_panic();
+    r.wait("paused after the panic", |r| r.p.state().status == S::Paused);
+    assert!(r.p.is_alive() && r.p.is_responsive(Duration::from_secs(2)));
+    let s = r.p.state();
+    assert!(s.position > 0.35 && s.position < 2.0, "paused at the heard position, got {}", s.position);
+    assert_eq!((s.track_id, s.queue.clone(), s.context.as_ref().map(|c| c.track_ids.clone())), (Some(1), vec![2], Some(vec![1, 2])), "the session survives");
+    assert!(s.output.is_none(), "the device was released");
+    let e = r.error_list().pop().expect("an error event");
+    assert_eq!(e.kind, riff_core::PlayerErrorKind::Other);
+    assert!(e.message.starts_with("Внутренняя ошибка плеера") && e.detail.contains("simulated panic"), "{e}");
+    assert_eq!(s.last_error.as_deref(), Some(e.message.as_str()));
+    // … and everything still works: play resumes there (no recount), the queue goes on.
+    let at = s.position;
+    r.p.play();
+    r.wait("resumed", |r| r.p.state().status == S::Playing && r.p.state().position > at + 0.1);
+    assert_eq!(r.started(), vec![1]);
+    r.p.seek(3.7);
+    r.wait("queued track after the recovered one", |r| r.started() == vec![1, 2]);
+    // ten in a row is something else: the engine gives up and says so
+    for _ in 0..12 {
+        r.p.inject_panic();
+    }
+    r.wait("engine gave up", |r| !r.p.is_alive());
+    assert!(!r.p.is_responsive(Duration::from_millis(50)));
+}
+
+/// A panic inside the app's event sink or resolver is the app's bug: playback is not touched.
+#[test]
+fn panics_in_the_apps_sink_and_resolver_do_not_stop_playback() {
+    struct Touchy(HashMap<TrackId, TrackSource>);
+    impl TrackResolver for Touchy {
+        fn resolve(&self, id: TrackId) -> Option<TrackSource> {
+            if id == 66 {
+                panic!("resolver bug");
+            }
+            self.0.get(&id).cloned()
+        }
+        fn shuffle_hints(&self, _ids: &[TrackId]) -> Option<Vec<crate::ShuffleHint>> {
+            panic!("hints bug")
+        }
+    }
+    let dir = temp_dir("sink-panic");
+    let m: HashMap<TrackId, TrackSource> = [(1, 0.3), (2, 0.3)].iter().map(|&(id, s)| track(&dir, id, s)).collect();
+    let ev: Arc<Mutex<Vec<PlayerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let ev2 = ev.clone();
+    let boom = Arc::new(AtomicBool::new(true));
+    let sink: EventSink = Arc::new(move |e| {
+        if matches!(e, PlayerEvent::TrackStarted(1)) && boom.swap(false, Ordering::AcqRel) {
+            panic!("sink bug");
+        }
+        if !matches!(e, PlayerEvent::Viz(_)) {
+            ev2.lock().push(e)
+        }
+    });
+    let audio = AudioSettings { shuffle_mode: ShuffleMode::Smart, ..Default::default() };
+    let p = Player::new(Arc::new(Touchy(m)), sink, PlayerOptions { backend: OutputBackend::Null(fast()), audio, ..Default::default() });
+    let r = Rig { p, ev };
+    r.p.set_shuffle(true); // → shuffle_hints panics → plain random order
+    r.p.play_context(ctx(&[1, 66, 2], 0));
+    r.wait_stopped();
+    // TrackStarted(1) was swallowed by the panicking sink; track 2 is there; 66 was skipped.
+    assert_eq!(r.started(), vec![2]);
+    assert!(r.p.is_alive());
+    let errs = r.error_list();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!((errs[0].track_id, errs[0].message.as_str()), (Some(66), "Трек не найден в библиотеке"));
+}
+
+/// A decoder that panics mid-file: the decoder thread restarts, the player pauses with an error,
+/// and the next track plays as if nothing happened.
+#[test]
+fn decoder_thread_panic_is_survived() {
+    let dir = temp_dir("dec-panic");
+    let mut m = HashMap::new();
+    let (_, t1) = track(&dir, 1, 2.0);
+    m.insert(1, TrackSource { path: hooked_path("panicread:", Hook::Panic, 2000, &t1.path), duration: 2.0, ..Default::default() });
+    m.insert(2, track(&dir, 2, 0.3).1);
+    let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, AudioSettings::default());
+    r.p.play_context(ctx(&[1, 2], 0));
+    r.wait("paused after the decoder panic", |r| r.p.state().status == S::Paused && r.errors() > 0);
+    let e = r.error_list().pop().unwrap();
+    assert_eq!((e.kind, e.track_id), (riff_core::PlayerErrorKind::Other, Some(1)));
+    assert!(e.message.starts_with("Внутренняя ошибка декодера") && e.detail.contains("simulated decoder panic"), "{e}");
+    let s = r.p.state();
+    assert_eq!(s.track_id, Some(1));
+    assert!(s.output.is_none());
+    assert!(r.p.is_alive());
+    r.p.next();
+    r.wait("track 2 after the restart", |r| r.started().last() == Some(&2));
+    r.wait_stopped();
+}
+
+/// A panic on the output thread is reported like a device fault: paused, retried, playing again —
+/// instead of a dead thread and silence.
+#[test]
+fn output_thread_panic_is_survived() {
+    let dir = temp_dir("out-panic");
+    let boom = Arc::new(AtomicBool::new(false));
+    let mut m = HashMap::new();
+    m.insert(1, track(&dir, 1, 4.0).1);
+    let cfg = NullConfig { speed: 1.0, panic: Some(boom.clone()), ..Default::default() };
+    let r = player_with(m, cfg, AudioSettings::default());
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("audible", |r| r.started() == vec![1] && r.p.state().position > 0.3);
+    boom.store(true, Ordering::Release);
+    r.wait("error reported", |r| r.errors() == 1);
+    let e = r.error_list().pop().unwrap();
+    assert!(e.detail.contains("audio thread panicked"), "{e}");
+    let at = r.p.state().position;
+    r.wait("resumed by the retry", |r| r.p.state().status == S::Playing && r.p.state().output.is_some() && r.p.state().position > at + 0.1);
+    assert_eq!(r.started(), vec![1], "no recount");
+    r.p.stop();
+}
+
+/// A stream that stalls mid-track (network timeout) does not run through the queue: the buffered
+/// audio plays out, then the player pauses at that position with a `Network` error; `play`
+/// continues from there and the queue goes on.
+#[test]
+fn stalled_stream_pauses_instead_of_skipping() {
+    let dir = temp_dir("stall");
+    let mut m = HashMap::new();
+    let (_, t1) = track(&dir, 1, 3.0);
+    let stall_at = RATE as u64; // 1 s in
+    m.insert(1, TrackSource { path: hooked_path("stalltest:", Hook::Stall, stall_at, &t1.path), duration: 3.0, ..Default::default() });
+    m.insert(2, track(&dir, 2, 0.3).1);
+    let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, AudioSettings::default());
+    STALL_ARMED.store(true, Ordering::Release);
+    r.p.play_context(ctx(&[1, 2], 0));
+    r.wait("paused by the stall", |r| r.p.state().status == S::Paused);
+    let s = r.p.state();
+    assert_eq!(s.track_id, Some(1), "still on the stalled track");
+    assert_eq!(r.started(), vec![1], "the next track was not started");
+    assert!(s.position > 0.9 && s.position < 1.4, "paused where the audio ran out: {}", s.position);
+    assert_eq!(s.last_error_kind, Some(riff_core::PlayerErrorKind::Network));
+    assert_eq!(s.last_error.as_deref(), Some("Поток прервался: нет связи с источником"));
+    assert!(s.output.is_none());
+    let at = s.position;
+    r.p.play(); // (it would also retry by itself after 3 s)
+    r.wait("continues from there", |r| r.p.state().status == S::Playing && r.p.state().position > at + 0.2);
+    assert!(r.p.state().position < at + 1.5);
+    r.wait("then the queue goes on", |r| r.started() == vec![1, 2]);
+    r.wait_stopped();
+    assert_eq!(r.errors(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// small things: device release while paused, volume event throttle, shutdown
+
+/// Paused long enough → the device is released (exclusive mode blocks other applications, any
+/// open stream keeps Windows awake); `play` reopens at the same position without a recount.
+#[test]
+fn long_pause_releases_the_device() {
+    let r = rig("pause-release", &[(1, 8.0)], NullConfig { speed: 1.0, ..Default::default() });
+    r.p.tune(None, Some(Duration::from_millis(700)), None);
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("audible", |r| r.started() == vec![1] && r.p.state().position > 0.4);
+    r.p.pause();
+    r.p.sync();
+    let s = r.p.state();
+    assert!(s.status == S::Paused && s.output.is_some(), "a short pause keeps the device (instant resume)");
+    let at = s.position;
+    r.wait("device released", |r| r.p.state().output.is_none());
+    let s = r.p.state();
+    assert_eq!(s.status, S::Paused);
+    assert!((s.position - at).abs() < 0.05, "{} vs {at}", s.position);
+    r.p.play();
+    r.wait("playing again", |r| r.p.state().output.is_some() && r.p.state().position > at + 0.2);
+    assert!(r.p.state().position < at + 1.5);
+    assert_eq!(r.started(), vec![1]);
+    // pausing and resuming quickly cancels the release
+    r.p.pause();
+    r.p.play();
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(r.p.state().output.is_some());
+    r.p.stop();
+}
+
+/// A volume drag (dozens of changes per second) must not send the whole state — context
+/// included — for every tick: the renderer and `state()` follow each one, events are coalesced,
+/// and the last value always arrives.
+#[test]
+fn volume_events_are_coalesced() {
+    let r = rig("vol-throttle", &[(1, 3.0)], NullConfig { speed: 1.0, ..Default::default() });
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("audible", |r| r.started() == vec![1]);
+    r.p.sync();
+    let before = r.ev.lock().len();
+    for i in 0..=100 {
+        r.p.set_volume(i as f32 / 100.0 * 0.5);
+    }
+    r.p.sync();
+    assert!((r.p.state().volume - 0.5).abs() < 1e-6, "the snapshot follows at once");
+    r.wait("the last value arrives as an event", |r| {
+        matches!(r.ev.lock().last(), Some(PlayerEvent::StateChanged(s)) if (s.volume - 0.5).abs() < 1e-6)
+    });
+    let events = r.ev.lock().len() - before;
+    assert!(events <= 10, "{events} events for one drag");
+    // a single change is not delayed noticeably
+    let t0 = Instant::now();
+    r.p.set_volume(0.9);
+    r.wait("single change", |r| matches!(r.ev.lock().last(), Some(PlayerEvent::StateChanged(s)) if (s.volume - 0.9).abs() < 1e-6));
+    assert!(t0.elapsed() < Duration::from_millis(400), "{:?}", t0.elapsed());
+    r.p.stop();
+}
+
+/// `shutdown()` fades out, releases the device and ends the engine; later commands are ignored.
+#[test]
+fn shutdown_fades_out_and_ends_the_engine() {
+    let dir = temp_dir("shutdown");
+    let mut m = HashMap::new();
+    m.insert(1, track(&dir, 1, 5.0).1);
+    let cap = Arc::new(Mutex::new(Vec::new()));
+    let r = player_with(m, NullConfig { speed: 1.0, capture: Some(cap.clone()), ..Default::default() }, AudioSettings::default());
+    r.p.set_volume(1.0);
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("audible", |r| r.p.state().position > 0.3);
+    assert!(r.p.is_alive());
+    r.p.shutdown();
+    assert!(!r.p.is_alive());
+    r.p.play(); // ignored, must not hang
+    r.p.sync();
+    // the capture ends in silence reached through a fade, not a cut: no step from full level to 0
+    let left: Vec<f32> = cap.lock().iter().step_by(2).copied().collect();
+    let last = left.iter().rposition(|v| v.abs() > 1e-6).expect("audio");
+    assert!(left.len() > last + 8, "no silence after the fade");
+    let level = 0.05f32; // track 1 = constant 0.05
+    let max_step = left[last.saturating_sub(100)..].windows(2).map(|w| (w[0] - w[1]).abs()).fold(0f32, f32::max);
+    assert!(max_step < level * 0.2, "cut instead of a fade: step {max_step}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// when is a track change reported?
+
+/// Plays two tracks on the real-time null sink and returns (frame at which `TrackStarted(2)`
+/// reached the app, frame of the true boundary in the rendered signal, device rate).
+fn boundary_timing(tag: &str, device_rate: Option<u32>, crossfade_ms: u32, level: f32) -> (i64, i64, u32) {
+    let dir = temp_dir(tag);
+    const SR: u32 = 44100;
+    let n = SR as usize * 3 / 2; // 1.5 s per track
+    // track 1 at 0.1, track 2 at 0.4: the boundary is where the level changes
+    let a = write_test_wav(&dir, "a.wav", SR, 2, n, |_, _| 0.1);
+    let b = write_test_wav(&dir, "b.wav", SR, 2, n, |_, _| 0.4);
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: a, duration: 1.5, album_id: Some(1), ..Default::default() });
+    m.insert(2, TrackSource { path: b, duration: 1.5, album_id: Some(2), ..Default::default() });
+    let cap: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
+    let cfg = NullConfig { speed: 1.0, rate: device_rate, capture: Some(cap.clone()), ..Default::default() };
+    let ev: Arc<Mutex<Vec<PlayerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let (ev2, cap2) = (ev.clone(), cap.clone());
+    let at_event = Arc::new(AtomicU64::new(0));
+    let at2 = at_event.clone();
+    let sink: EventSink = Arc::new(move |e| {
+        if matches!(e, PlayerEvent::TrackStarted(2)) {
+            at2.store((cap2.lock().len() / 2) as u64, Ordering::Release); // frames rendered so far
+        }
+        ev2.lock().push(e)
+    });
+    let audio = AudioSettings { crossfade_ms, replay_gain: riff_core::ReplayGainMode::Off, ..Default::default() };
+    let p = Player::new(Arc::new(Lib(m)), sink, PlayerOptions { backend: OutputBackend::Null(cfg), audio, ..Default::default() });
+    let r = Rig { p, ev };
+    r.p.set_volume(1.0);
+    r.p.play_context(ctx(&[1, 2], 0));
+    r.wait_stopped();
+    assert_eq!(r.started(), vec![1, 2]);
+    let rate = device_rate.unwrap_or(SR);
+    let left: Vec<f32> = cap.lock().iter().step_by(2).copied().collect();
+    // true audible boundary: where the level leaves track 1's 0.1 towards track 2's 0.4. Hard
+    // splice: the half-way level 0.25 (a resampler's step response crosses it exactly at the
+    // boundary); crossfade: just above 0.1 = the first frames of the fade.
+    let boundary = left.iter().position(|v| *v > level).expect("track 2 in the signal") as i64;
+    (at_event.load(Ordering::Acquire) as i64, boundary, rate)
+}
+
+/// The track change is reported when the boundary is *heard*: within ±50 ms of the true audible
+/// boundary on the real-time sink, for the native-rate and the resampled (44.1 → 192 kHz) path.
+/// It is never early (the event comes from the frame counter of what was rendered); it can be
+/// late by the scheduling of the engine thread, so a late measurement is retried.
+#[test]
+fn track_change_is_reported_at_the_audible_boundary() {
+    for (tag, rate) in [("boundary-native", None), ("boundary-192k", Some(192_000))] {
+        let mut ok = false;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let (event, boundary, fs) = boundary_timing(tag, rate, 0, 0.25);
+            let ms = (event - boundary) as f64 * 1000.0 / fs as f64;
+            seen.push(ms);
+            assert!(ms >= -15.0, "{tag}: track change reported {:.0} ms EARLY (boundary frame {boundary}, event at {event})", -ms);
+            if ms <= 50.0 {
+                ok = true;
+                break;
+            }
+        }
+        assert!(ok, "{tag}: track change reported late in every attempt: {seen:?} ms");
+        eprintln!("{tag}: TrackStarted(2) {:+.1} ms from the audible boundary", seen.last().unwrap());
+    }
+}
+
+/// With a crossfade the next track becomes audible — and current — when the fade *starts*: the
+/// change is reported `crossfade` before the end of the outgoing track (that is what a "1.4 s
+/// early" track change with `crossfadeMs: 1500` is), again within ±50 ms of that point.
+#[test]
+fn crossfade_reports_the_track_change_at_the_start_of_the_fade() {
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let (event, boundary, fs) = boundary_timing("boundary-xfade", None, 500, 0.11);
+        // the fade starts 0.5 s before the end of track 1 (1.5 s): 1.0 s after the first audio
+        let ms = (event - boundary) as f64 * 1000.0 / fs as f64;
+        seen.push(ms);
+        assert!(ms >= -15.0, "reported {:.0} ms before the fade started", -ms);
+        if ms <= 50.0 {
+            return;
+        }
+    }
+    panic!("reported late in every attempt: {seen:?} ms");
+}
+
+/// … and the fade does start `crossfade` before the end of the outgoing track.
+#[test]
+fn crossfade_starts_one_fade_length_before_the_end() {
+    let dir = temp_dir("xfade-pos");
+    let a = write_test_wav(&dir, "a.wav", RATE, 1, RATE as usize * 2, |_, _| 0.1);
+    let b = write_test_wav(&dir, "b.wav", RATE, 1, RATE as usize, |_, _| 0.4);
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: a, duration: 2.0, album_id: Some(1), ..Default::default() });
+    m.insert(2, TrackSource { path: b, duration: 1.0, album_id: Some(2), ..Default::default() });
+    let cap = Arc::new(Mutex::new(Vec::new()));
+    let cfg = NullConfig { speed: 2.0, capture: Some(cap.clone()), ..Default::default() };
+    let r = player_with(m, cfg, AudioSettings { crossfade_ms: 500, replay_gain: riff_core::ReplayGainMode::Off, ..Default::default() });
+    r.p.set_volume(1.0);
+    r.p.play_context(ctx(&[1, 2], 0));
+    r.wait_stopped();
+    let left: Vec<f32> = cap.lock().iter().step_by(2).copied().collect();
+    let first = left.iter().position(|v| *v > 0.01).unwrap() as i64;
+    let fade_start = left.iter().position(|v| *v > 0.1005).unwrap() as i64;
+    let want = (RATE as f64 * 1.5) as i64; // 2.0 s − 0.5 s
+    assert!((fade_start - first - want).abs() <= 12, "fade started at frame {} of the track, expected {want}", fade_start - first);
+    // … and the total is one fade shorter than the two tracks
+    let last = left.iter().rposition(|v| *v > 0.01).unwrap() as i64;
+    assert!((last - first - (RATE as f64 * 2.5) as i64).abs() <= 12, "{}", last - first);
+}
+
+// ---------------------------------------------------------------------------------------------
+// real-time rules
+
+/// Every `render` call of every test in this file runs under the allocation guard (see
+/// `output/null.rs`); this one drives everything that was added to the render path at once —
+/// user EQ, headphone EQ, per-track auto-EQ switching at a gapless boundary, crossfeed, the
+/// limiter working hard, live parameter changes, viz — and expects no fault (an allocation would
+/// surface as an "audio thread panicked" error and a paused player).
+#[test]
+fn render_path_never_allocates() {
+    use riff_core::{PeqFilter, PeqKind};
+    let dir = temp_dir("no-alloc");
+    const SR: u32 = 48000;
+    let n = SR as usize / 2;
+    let noise = |i: usize, c: usize| (((i * 7919 + c * 104_729) % 2000) as f32 / 1000.0 - 1.0) * 0.9;
+    let mut m = HashMap::new();
+    for id in 1..=3 {
+        let p = write_test_wav(&dir, &format!("t{id}.wav"), SR, 2, n, noise);
+        let mut bands = [0f32; 10];
+        bands[id as usize] = 6.0;
+        bands[9 - id as usize] = -4.0;
+        m.insert(id, TrackSource { path: p, duration: 0.5, rg_track_gain: Some(3.0), auto_eq: Some(AutoEq { bands_db: bands, preamp_db: -1.0 }), ..Default::default() });
+    }
+    let audio = AudioSettings { replay_gain: riff_core::ReplayGainMode::Track, rg_prevent_clip: false, ..Default::default() };
+    let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, audio);
+    r.p.set_volume(1.0);
+    r.p.set_viz_enabled(true);
+    r.p.set_eq(EqState { enabled: true, preamp: 6.0, bands: vec![4.0, 3.0, 1.0, -1.0, -2.0, -1.0, 1.0, 3.0, 4.0, 4.0], preset: "Rock".into() });
+    r.p.set_headphone_eq(Some(ParametricEq {
+        preamp_db: 0.0,
+        filters: vec![
+            PeqFilter { kind: PeqKind::LowShelf, freq_hz: 105.0, q: 0.7, gain_db: 5.0 },
+            PeqFilter { kind: PeqKind::Peaking, freq_hz: 3000.0, q: 2.0, gain_db: -4.0 },
+            PeqFilter { kind: PeqKind::HighShelf, freq_hz: 10000.0, q: 0.7, gain_db: 3.0 },
+        ],
+    }));
+    r.p.set_crossfeed(CrossfeedLevel::Medium);
+    r.p.play_context(ctx(&[1, 2, 3], 0));
+    // live changes while it plays: each one is a command block for the renderer
+    let mut k = 0;
+    while r.p.state().status != S::Stopped || r.started().is_empty() {
+        k += 1;
+        r.p.set_volume(0.5 + 0.5 * ((k % 5) as f32 / 4.0));
+        r.p.set_headphone_strength(0.5 + 0.1 * (k % 5) as f32, 1.0);
+        r.p.set_crossfeed(if k % 2 == 0 { CrossfeedLevel::Strong } else { CrossfeedLevel::Light });
+        r.p.set_auto_eq_strength(0.4 + 0.1 * (k % 6) as f32);
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(k < 2000, "never stopped; state {:?}", r.p.state());
+    }
+    assert_eq!(r.started(), vec![1, 2, 3]);
+    assert_eq!(r.errors(), 0, "{:?}", r.error_list());
+    assert_eq!(r.p.underruns().0, 0);
 }

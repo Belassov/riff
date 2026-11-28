@@ -60,6 +60,17 @@ pub struct SymphoniaDecoder {
     /// After a seek: take the next packet's PTS as the position.
     resync: bool,
     at_eof: bool,
+    /// Packets skipped because of decode errors (the warning is rate-limited by this).
+    bad_packets: u32,
+}
+
+/// Keep an `io::Error` as a typed cause (timeouts / connection errors of a network source are
+/// recognised by `source_error_kind`); everything else is just text.
+fn sym_err(what: &'static str, e: SymError) -> anyhow::Error {
+    match e {
+        SymError::IoError(io) => anyhow::Error::new(io).context(what),
+        e => anyhow!("{what}: {e}"),
+    }
 }
 
 fn codec_name(id: AudioCodecId) -> (&'static str, bool) {
@@ -86,7 +97,7 @@ fn alac_bit_depth(cookie: &[u8]) -> Option<u32> {
 
 impl SymphoniaDecoder {
     pub fn open(path: &Path, start: f64, end: Option<f64>) -> anyhow::Result<Self> {
-        let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+        let file = File::open(path).context("open file")?;
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
         let mp4 = if MP4_EXTS.contains(&ext.to_ascii_lowercase().as_str()) { mp4::probe(path) } else { None };
         Self::open_inner(Box::new(file), ext, start, end, mp4)
@@ -117,7 +128,7 @@ impl SymphoniaDecoder {
         }
         let reader = symphonia::default::get_probe()
             .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
-            .map_err(|e| anyhow!("probe: {e}"))?;
+            .map_err(|e| sym_err("probe", e))?;
         let track = reader
             .default_track(TrackType::Audio)
             .ok_or_else(|| anyhow!("no audio track"))?;
@@ -211,6 +222,7 @@ impl SymphoniaDecoder {
             skip_to: None,
             resync: false,
             at_eof: false,
+            bad_packets: 0,
         };
         if start_f > delay {
             d.seek(0.0)?;
@@ -251,7 +263,7 @@ impl SymphoniaDecoder {
                     return Ok(false)
                 }
                 Err(SymError::ResetRequired) => return Ok(false),
-                Err(e) => return Err(anyhow!("demux: {e}")),
+                Err(e) => return Err(sym_err("demux", e)),
             };
             if packet.track_id != self.track_id {
                 continue;
@@ -267,7 +279,14 @@ impl SymphoniaDecoder {
                 Err(SymError::DecodeError(m)) => {
                     // Keep the timeline (range end, CUE boundaries) right: the lost packet still
                     // occupied its duration.
-                    log::warn!("decode error (packet skipped): {m}");
+                    // A badly damaged file fails on every packet: log the first few, then one in
+                    // 500 (this runs on the decoder thread and the log is written synchronously).
+                    self.bad_packets = self.bad_packets.saturating_add(1);
+                    if self.bad_packets <= 3 {
+                        log::warn!("decode error (packet skipped): {m}");
+                    } else if self.bad_packets.is_multiple_of(500) {
+                        log::warn!("decode errors: {} packets skipped so far (last: {m})", self.bad_packets);
+                    }
                     if let Some(p) = pts_pos {
                         self.next_pos = p;
                     }
@@ -275,7 +294,7 @@ impl SymphoniaDecoder {
                     continue;
                 }
                 Err(SymError::ResetRequired) => return Ok(false),
-                Err(e) => return Err(anyhow!("decode: {e}")),
+                Err(e) => return Err(sym_err("decode", e)),
             };
             let n = buf.frames();
             if n == 0 {
@@ -362,7 +381,7 @@ impl Decoder for SymphoniaDecoder {
         let seeked = self
             .reader
             .seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track_id) })
-            .map_err(|e| anyhow!("seek: {e}"))?;
+            .map_err(|e| sym_err("seek", e))?;
         self.next_pos = self.ts_to_frames(seeked.actual_ts).max(0) as u64;
         self.dec.reset();
         self.buf_start = self.next_pos;

@@ -23,22 +23,59 @@ crossfade, viz, waveform peaks. The Tauri glue talks only to `Player` (see `src/
 - **Decoder thread** (`decoder_thread.rs`): owns decoders + `StreamProcessor` (channel map + rubato
   resampler). Produces samples already in device format. Above-normal priority (survives library
   scans / loudness analysis on all cores); sleeps on its command channel when there is no stream.
-- **Output thread** (`output/wasapi.rs`, `output/null.rs`) runs the `Renderer` (`render.rs`): no locks,
-  no allocation, no IO. Pulls the ring, applies DSP, converts/dithers to the device format.
+- **Opener threads** (`opener.rs`, `riff-opener`, one short-lived thread per open): every
+  `open_decoder` the player needs. Neither the controller nor the decoder thread ever opens a
+  source — see «Opening sources».
+- **Output thread** (`output/wasapi.rs`, `output/null.rs`) runs the `Renderer` (`render.rs`): no
+  allocation, no IO, no logging, no blocking; FTZ/DAZ set (no denormal slow path in silence). Pulls
+  the ring, applies DSP, converts/dithers to the device format. (The one lock on that path is
+  crossbeam's waker mutex inside `events.try_send`, a few times per track.)
 - **Viz thread** (`viz.rs`): 60 Hz FFT/levels of what is being heard. Zero cost when disabled.
+
+## Opening sources (never on a time-critical thread)
+
+`open_decoder` blocks: a disk that has spun down, a network share, an `ffprobe` + `ffmpeg` spawn
+(WavPack, DSD …), a Spotify stream. Measured with a decoder that takes 2 s to open while another
+track plays: on the producer thread → 1 underrun, 1006 ms of silence in the *current* track (1 s
+ring); now → 0 underruns, splice still sample-exact (`slow_next_open_does_not_starve_the_current_track`).
+
+- **Next track**: requested from the opener ~15 s (+ crossfade length) before the end; the result
+  comes back as `DecCmd::Opened` while the current track keeps flowing. If the track ends first the
+  decoder thread waits (it stays responsive); after 20 s the open counts as failed → error, the
+  track after it is announced. A crossfade whose incoming decoder is late starts late (shorter).
+- **User-initiated start** (`play_context`, `next`, `prev`, `play` …): `PlayerState` switches to the
+  new track at once with `status = Playing`, `loading = true` and a standing position; the old audio
+  fades out (5 ms). Pause / seek / stop / next are handled immediately — a newer start supersedes
+  the pending open (its result is dropped when it arrives), pause keeps the track selected, seek
+  moves the start position. 15 s without a result → error (`Network` for a remote source).
+  `Player::sync()` waits for the pending open; `is_responsive()` does not.
+- **Skipping**: a failed local file is skipped as before. A *remote* (scheme) source failing twice
+  in a row, or two timeouts in a row, park the player on that track (paused, position kept) —
+  a dead network must not burn through the queue. A network-class error in the middle of a
+  stream (`io::ErrorKind::TimedOut`, connection errors — `decode::source_error_kind`) ends the
+  stream there; when the buffered audio has played out the player pauses at that position and
+  retries (3 / 6 / 9 s), instead of advancing.
+- `ffprobe` / `ffmpeg -i` are killed after 10 s; an `ffmpeg` that stops producing for 20 s is killed
+  by a watchdog (its reader then gets a timeout instead of blocking forever).
 - `TrackStarted` fires once per *play*: resuming a restored session mid-track, recovering from a
   device fault or reopening the output does not count again (a play from 0 after a stop does).
 - `last_error` is cleared by the next user action that starts playback (play/next/prev/context).
 
 ## Buffers & markers (`pipeline.rs`)
 
-Ring of interleaved f32 at the device rate/channels (1 s). A parallel marker queue carries
-`Start{seq, start_sec, rg}` / `Eos{seq}` at absolute sample indices. Seek / new track = new *epoch*:
-the renderer fades out (5 ms), discards everything before the new epoch's `Start` marker, fades in.
+Ring of interleaved f32 at the device rate/channels: 1 s, 2 s for devices at ≥ 88.2 kHz (the K11's
+192 kHz shared format, DSD at 176.4 kHz — every second of audio costs 4× the decode / resample
+work there). A parallel marker queue carries `Start{seq, start_sec, rg, corr}` / `Eos{seq}` at
+absolute sample indices. Seek / new track = new *epoch*: the renderer fades out (5 ms), discards
+everything before the new epoch's `Start` marker, fades in. `Player::underruns()` → (events, frames
+of silence): the ring running dry in the middle of a stream (end of stream / pause / seek excluded).
 
 Heard position: the renderer records how many audio frames each device write contained; with the
-device queue length (WASAPI padding) it maps "frame playing now" → track + second. Published via
-atomics; `Player::state()` reads them (UI interpolates from `position` + `positionAt`).
+device queue length (WASAPI padding) it maps "frame playing now" → track + second. Published as one
+consistent snapshot (sequence lock over the atomics); `Player::state()` reads it (UI interpolates
+from `position` + `positionAt`). The track change is reported within one device period of the
+audible boundary (never early); with a crossfade the next track is current from the *start* of the
+fade, i.e. `crossfadeMs` before the end of the outgoing track.
 
 ## Gapless
 
@@ -52,6 +89,30 @@ The controller always pre-announces the next item. At the end of the current ran
 Crossfade (`crossfadeMs > 0`, tracks of different albums): last N ms mixed equal-power, split at
 the exact frame. The next decoder is pre-opened ~15 s before the end.
 
+## Errors, panics, liveness
+
+- `PlayerEvent::Error(PlayerError { kind, track_id, path, message, detail })`: `message` is short,
+  Russian and never contains a path («Не удалось открыть: файл не найден»); `detail` is the English
+  cause chain for the log. `PlayerState` mirrors it: `lastError` (= message), `lastErrorKind`
+  (`fileNotFound | unsupported | decode | deviceBusy | deviceLost | deviceFormat | network | other`),
+  `lastErrorTrackId`, `lastErrorPath`; all four clear on the next user action that starts playback.
+  Decoders classify through `decode::SourceError` / `source_error_kind` (other crates' scheme
+  decoders can attach `SourceError::new(SourceErrorKind::Network, …)`).
+- A panic while the controller handles a command / event is caught: output closed, everything in
+  flight dropped, queue / context / settings / current track kept, paused at the heard position,
+  `Error` («Внутренняя ошибка плеера …») — the transport keeps working. The app's event sink and
+  resolver run on the engine thread: a panic inside them is logged and ignored (a resolver panic =
+  "track not found"). The decoder thread restarts with a clean state after a panic and the player
+  pauses; a panic on the output thread is reported like a device fault (paused, retried).
+- `Player::is_alive()`: the engine thread is running (false only after `shutdown()` / drop or ten
+  panics within ten seconds). `Player::is_responsive(timeout)`: it answers (detects a blocked
+  resolver / sink). A dead engine ignores commands: build a new `Player` and `restore` the state.
+- `Player::shutdown()`: fade out (no cut waveform), release the device, end the threads.
+- Paused for 3 minutes → the device is released (`output: null`; `play` reopens at the position):
+  exclusive mode would keep every other application silent, and an open stream keeps Windows awake.
+- A track the resolver does not know (removed from the library meanwhile) is skipped and reported
+  once, also as the *next* track (it used to end playback silently).
+
 ## Device loss
 
 WASAPI `AUDCLNT_E_DEVICE_INVALIDATED` (unplug, format changed in Windows settings, exclusive grab
@@ -64,12 +125,32 @@ Exclusive reopen retries `AUDCLNT_E_DEVICE_IN_USE` briefly (driver still releasi
 ## DSP order (output thread, per frame)
 
 ReplayGain (track/album/auto, preamp, prevent-clip via peak) → headphone correction (parametric,
-≤ 16 RBJ peaking/shelf biquads) → per-track album auto-EQ (10 peaking bands at the EQ frequencies)
-→ 10-band EQ (RBJ peaking, Q 1.41, 31 Hz–16 kHz, f64) + preamp → volume (cubic taper, 0.5 ≈ −18 dB) → soft limiter (only if boost is
-possible, transparent below −1 dBFS) → transport fade → f32 / int conversion (TPDF dither only for
+≤ 16 RBJ peaking/shelf biquads) → crossfeed (stereo devices only, off by default) → per-track album
+auto-EQ (10 peaking bands at the EQ frequencies)
+→ 10-band EQ (RBJ peaking, Q 1.41, 31 Hz–16 kHz, f64) + preamp → volume (cubic taper, 0.5 ≈ −18 dB) → peak limiter
+→ transport fade → f32 / int conversion (TPDF dither only for
 16-bit and only when processed; silence is never dithered). All parameter changes ramp over ~10 ms. When all stages are unity
 the chain is skipped → exclusive mode is bit-perfect (`OutputInfo.bitPerfect`; also requires the
 source to have ≤ 24 bits that fit the device container — the pipeline is f32).
+
+**Limiter** (`dsp/limiter.rs`, look-ahead-free, channels linked): the gain drops at once when a
+frame would pass the ceiling, holds 20 ms, recovers with τ = 150 ms — a loud passage is turned
+down, not clipped crest by crest. No sample leaves the chain above ±1.0 (final clamp, NaN → 0).
+- *Hard threshold* (always on while the chain processes): frames within ±1.0 pass bit-exactly.
+  Catches what no gain estimate knows: filter overshoot on square-ish masters, the crossfeed's
+  worst case (+0.6…0.8 dB for full-scale quadrature L/R), float sources above 0 dBFS, ramps.
+- *Soft knee from −1 dBFS* when the settings can exceed full scale: **true** peak gain of the
+  chain > 0 dB = scalar gain (RG × headroom × preamp × volume) × max of the *summed* response of
+  user EQ + headphone EQ + auto-EQ. Each parameter block carries its bank's response on a 961-point
+  log grid (`dsp/response.rs`, sampled on the controller thread, ≈ 0.1 ms); the audio thread only
+  adds three arrays (≈ 1 µs) — always for the banks it is actually running. (The old decision used
+  the largest single EQ band and missed the overlap of neighbours: Vocal +1.39 dB, Bass Boost
+  +1.33 dB … hard-clipped.) Stays armed until the ramps of a change have finished.
+
+**Non-finite samples**: decoded audio is sanitized before it enters the ring (`dsp::sanitize`:
+NaN / Inf → 0, |x| > 64 clamped); the filter stages check their state once per block and reset
+themselves (a NaN in a biquad would otherwise silence the channel until the stage is toggled);
+the converter writes non-finite as silence.
 
 ReplayGain: tagged files get gain + `rgPreamp`; files without any gain tag get `rgPreampNoTags`
 (foobar's "preamp without RG info"); prevent-clip caps at 1/peak. Changes apply to the playing
@@ -103,10 +184,41 @@ EQ presets/frequencies mirror `src/lib/eq.ts` (`src/dsp/eq.rs`).
   safe) and is refreshed when the track is heard (settings changed after splice).
 - Headroom: the controller evaluates the summed headphone + auto-EQ response on a dense log grid
   (20 Hz–20 kHz) and pre-attenuates by its max boost (`TrackCorr::headroom_db`, merged into the gain
-  ramp); `AutoEq::preamp_db` applies only when lower. The soft limiter stays as a safety net (only
-  user-EQ / RG / preamp boosts engage it). Any active correction → `bitPerfect = false`.
+  ramp); `AutoEq::preamp_db` applies only when lower. The limiter stays as a safety net (its soft
+  knee only engages for user-EQ / RG / preamp boosts). Any active correction → `bitPerfect = false`.
 - Each filter stage crossfades coefficient changes over ~10 ms and fades in/out with a wet/dry ramp
   (A/B toggles and strength drags are click-free); no allocation on the audio thread.
+
+## Crossfeed (`src/dsp/crossfeed.rs`)
+
+`Player::set_crossfeed(CrossfeedLevel)` — bs2b-style headphone crossfeed right after the headphone
+correction: `lp = LP1(R − L)`, `L += g·lp`, `R −= g·lp`. The opposite channel arrives low-passed
+(one pole), attenuated and ≈ 0.3 ms late (the low-pass's own group delay, as in bs2b). Presets:
+light = Jan Meier (650 Hz, −9.5 dB), medium = Chu Moy (700 Hz, −6 dB), strong = bs2b default
+(700 Hz, −4.5 dB). Unlike bs2b the direct path is the exact complement of the feed, so **L + R is
+preserved sample-exactly**: centred content keeps its level and tone, no make-up gain or headroom
+(worst-case peak growth < 1 dB, for full-scale L/R in quadrature near 700 Hz — caught by the
+limiter's hard threshold, which leaves everything within ±1.0 untouched). The amount
+(and the pole on a preset change) ramps over 10 ms → click-free; mono / multichannel devices
+bypass it; `bitPerfect = false` while it is on. Cost: ≈ 0.1–0.2 % of one core at 192 kHz stereo.
+
+## Shuffle flavours, auto-continue, live re-resolve (`src/shuffle.rs`, `player.rs`)
+
+- `AudioSettings::shuffle_mode`: `Random` (Fisher–Yates), `Smart`, `Albums`. The non-random modes
+  ask the app for one `ShuffleHint { artist, album, album_pos, weight }` per context track
+  (`TrackResolver::shuffle_hints`; `None` → random). `shuffle::smart_order`: the same artist never
+  plays twice in a row when avoidable (a dominant artist is cut into evenly sized runs), an
+  artist's tracks are spaced over the whole order, albums are spread inside an artist and across
+  compilations, higher `weight` = a little earlier. `shuffle::album_order`: albums in random order,
+  tracks in album order, starting inside the current track's album. ReplayGain "auto" keeps the
+  album gain in album shuffle. Changing the mode while shuffling re-orders the rest.
+- `AudioSettings::auto_continue`: when nothing follows the last track handed to the decoder
+  (repeat off, queue empty, no stop-after-current) the engine fires
+  `PlayerEvent::ContextEnding { token }` once; `Player::extend_context(token, ids, name)` appends
+  tracks to the context (deduplicated, in the given order) and playback continues gaplessly — or
+  restarts with the first new track if it already ran off the end. Stale tokens are ignored.
+- `Player::refresh_current_source()`: re-runs the resolver for the playing and spliced tracks and
+  applies changed ReplayGain / auto-EQ now (ramped ~10 ms) instead of from the next track on.
 
 ## Decoding
 
@@ -130,6 +242,7 @@ in ~5 kHz windows, no DSD→PCM), ~0.1 s for a 280 MB DSD128 file; other ffmpeg 
 ```
 cargo run -p riff-engine --release --bin riff-play -- <file> [--start s] [--end s] [--exclusive]
           [--device <substring>] [--volume 0..1] [--seconds N] [--null [--rate R]] [--peaks]
+          [--crossfeed light|medium|strong]
 cargo run -p riff-engine --release --bin riff-play -- --list-devices
 cargo run -p riff-engine --bin riff-play -- --hp-profile dt770 [--hp-strength 0.7] [--hp-bass 0.5] [--rate 48000]
 ```
@@ -139,7 +252,14 @@ automatic headroom; together with a file it also plays through the correction.
 ## Tests
 
 `cargo test -p riff-engine` — DSP math, conversion, resampler, viz, waveform, WAV/CUE decoding, and
-controller behaviour (queue, shuffle, repeat, prev, stop-after-current, skip on error, restore,
-sample-exact gapless + CUE continuation, exclusive rate change, crossfade, viz) on the null output.
+controller behaviour (queue, shuffle incl. smart / album order, repeat, prev, stop-after-current,
+skip on error, restore, sample-exact gapless + CUE continuation, exclusive rate change, crossfade,
+viz, crossfeed, auto-continue, live re-resolve, slow / timing-out / stalling sources, structured
+errors, panics on every engine thread, track-change timing ±50 ms) on the null output.
+The unit-test binary runs under a counting allocator (`alloc_guard.rs`): the null output wraps
+every `render` call in a no-allocation scope, so each player test also checks the real-time rule
+for what it exercises (`render_does_not_touch_the_heap`, `render_path_never_allocates`).
+Benches: `cargo test -p riff-engine --release limiter_bench -- --ignored --nocapture` (limiter path,
+parameter-block cost), `… dsp_chain_bench …` (headphone chain, crossfeed).
 Real-file seek check: `RIFF_TEST_FILE=<path> cargo test -p riff-engine --release real_file_ -- --ignored --nocapture`.
 Also `RIFF_TEST_AAC=<m4a> … real_aac_ --ignored` (gapless trim vs ffmpeg) and `RIFF_TEST_FILE=<path> … real_loudness --ignored` (LUFS/peak + timing).
