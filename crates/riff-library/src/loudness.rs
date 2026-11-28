@@ -68,7 +68,7 @@ fn gain_of(lufs: f64) -> f32 {
 impl Library {
     /// `(analysed, total)` over in-library tracks that lack ReplayGain tags.
     pub fn loudness_status(&self) -> Result<(u64, u64)> {
-        let c = self.read.lock();
+        let c = self.reader();
         let r = c.query_row(
             &format!("SELECT COUNT(loudness_at), COUNT(*) FROM tracks WHERE in_library=1 AND {NEEDS}"),
             [],
@@ -79,7 +79,7 @@ impl Library {
 
     /// Albums (ids, ascending) that have in-library tracks waiting for analysis.
     pub fn loudness_pending_albums(&self) -> Result<Vec<AlbumId>> {
-        let c = self.read.lock();
+        let c = self.reader();
         let mut st = c.prepare(&format!(
             "SELECT DISTINCT album_id FROM tracks WHERE in_library=1 AND loudness_at IS NULL AND album_id>0 AND {NEEDS} ORDER BY album_id"
         ))?;
@@ -90,7 +90,7 @@ impl Library {
     /// The album's tracks that still need analysis (any library state — used for prioritising the
     /// playing album too). `None` when nothing is pending.
     pub fn loudness_job(&self, album_id: AlbumId) -> Result<Option<LoudnessJob>> {
-        let c = self.read.lock();
+        let c = self.reader();
         let mut st = c.prepare_cached(&format!(
             "SELECT id, path, cue_start, cue_end, duration FROM tracks
              WHERE album_id=?1 AND loudness_at IS NULL AND {NEEDS} ORDER BY disc_no, track_no, id"
@@ -111,7 +111,7 @@ impl Library {
 
     /// Album of a track (for prioritising the playing album).
     pub fn album_of(&self, id: TrackId) -> Result<Option<AlbumId>> {
-        Ok(self.read.lock().query_row("SELECT album_id FROM tracks WHERE id=?1", [id], |r| r.get(0)).optional()?)
+        Ok(self.reader().query_row("SELECT album_id FROM tracks WHERE id=?1", [id], |r| r.get(0)).optional()?)
     }
 
     /// Store measurements (`None` = could not be analysed; marked done so it is not retried
@@ -126,77 +126,126 @@ impl Library {
         results: &[(TrackId, Option<TrackLoudness>)],
         album: Option<TrackLoudness>,
     ) -> Result<Vec<TrackId>> {
-        let now = crate::util::now_ms();
-        let patched: Vec<(TrackId, [Option<f32>; 4])> = {
-            let mut conn = self.write.lock();
+        let patched = {
+            let mut conn = self.writer();
             let tx = conn.transaction()?;
-            {
-                let mut st = tx.prepare_cached(
-                    "UPDATE tracks SET loudness_lufs=?2, rg_calc_track_gain=?3, rg_calc_track_peak=?4, loudness_at=?5 WHERE id=?1",
-                )?;
-                for (id, r) in results {
-                    let r = r.filter(|r| r.lufs.is_finite() && r.lufs > -70.0);
-                    st.execute(params![id, r.map(|r| r.lufs), r.map(|r| gain_of(r.lufs)), r.map(|r| r.peak), now])?;
-                }
-            }
-            // album gain over every present track of the album
-            type Row = (TrackId, f64, Option<f64>, Option<f32>, Option<f32>);
-            let rows: Vec<Row> = {
-                let mut st = tx.prepare_cached(
-                    "SELECT id, duration, loudness_lufs, rg_track_gain, COALESCE(rg_track_peak, rg_calc_track_peak)
-                     FROM tracks WHERE album_id=?1 AND missing=0",
-                )?;
-                let v = st
-                    .query_map([album_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
-                    .collect::<rusqlite::Result<_>>()?;
-                v
-            };
-            let known: Vec<(f64, f64)> = rows
-                .iter()
-                .filter_map(|(_, d, l, tag, _)| l.or(tag.map(|g| REF_LUFS - g as f64)).map(|l| (l, *d)))
-                .collect();
-            let complete = rows.iter().all(|r| results.iter().any(|(id, x)| *id == r.0 && x.is_some()));
-            let measured = album.filter(|a| complete && a.lufs.is_finite() && a.lufs > -70.0).map(|a| a.lufs);
-            let album = measured.or_else(|| album_lufs(&known));
-            let peak = rows.iter().filter_map(|r| r.4).fold(None, |m: Option<f32>, p| Some(m.map_or(p, |m| m.max(p))));
-            tx.execute(
-                "UPDATE tracks SET rg_calc_album_gain=?2, rg_calc_album_peak=?3 WHERE album_id=?1",
-                params![album_id, album.map(gain_of), album.and(peak)],
-            )?;
-            let mut st = tx.prepare_cached(
-                "SELECT id, COALESCE(rg_track_gain, rg_calc_track_gain), COALESCE(rg_album_gain, rg_calc_album_gain),
-                        COALESCE(rg_track_peak, rg_calc_track_peak), COALESCE(rg_album_peak, rg_calc_album_peak)
-                 FROM tracks WHERE album_id=?1",
-            )?;
-            let v = st
-                .query_map([album_id], |r| Ok((r.get(0)?, [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?])))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(st);
+            let v = store_loudness(&tx, album_id, results, album)?;
             tx.commit()?;
             v
         };
-        let mut changed = Vec::new();
-        for (id, [tg, ag, tp, ap]) in patched {
-            if let Some(t) = self.track(id)? {
-                if (t.rg_track_gain, t.rg_album_gain, t.rg_track_peak, t.rg_album_peak) != (tg, ag, tp, ap) {
-                    self.patch_track(id, |t| {
-                        t.rg_track_gain = tg;
-                        t.rg_album_gain = ag;
-                        t.rg_track_peak = tp;
-                        t.rg_album_peak = ap;
-                    });
-                    changed.push(id);
-                }
+        Ok(self.apply_gains(patched))
+    }
+
+    /// Everything the analysis pass measured for one album — loudness, album gain and spectra —
+    /// in ONE short write transaction (instead of one per kind). All measuring happens before
+    /// this call; the writer lock is held only for the handful of UPDATEs, and never while the
+    /// calling thread is in background mode (see `Library::writer`). Either slice may be empty.
+    /// Returns the ids whose effective ReplayGain values changed.
+    pub fn put_analysis(
+        &self,
+        album_id: AlbumId,
+        loudness: &[(TrackId, Option<TrackLoudness>)],
+        album: Option<TrackLoudness>,
+        spectra: &[(TrackId, Option<crate::TrackSpectrum>)],
+    ) -> Result<Vec<TrackId>> {
+        let patched = {
+            let mut conn = self.writer();
+            let tx = conn.transaction()?;
+            let v = if loudness.is_empty() { Vec::new() } else { store_loudness(&tx, album_id, loudness, album)? };
+            crate::autoeq::store_spectra(&tx, spectra)?;
+            tx.commit()?;
+            v
+        };
+        Ok(self.apply_gains(patched))
+    }
+
+    /// Patch the cached snapshot with the effective gains of an album; returns the changed ids.
+    /// One snapshot patch for the whole album (not one per track).
+    fn apply_gains(&self, rows: Vec<Gains>) -> Vec<TrackId> {
+        let changed: std::collections::HashMap<TrackId, [Option<f32>; 4]> = {
+            let Ok((snap, idx)) = self.cache() else { return Vec::new() };
+            rows.into_iter()
+                .filter(|(id, v)| {
+                    idx.get(id).is_some_and(|i| {
+                        let t = &snap.tracks[*i];
+                        [t.rg_track_gain, t.rg_album_gain, t.rg_track_peak, t.rg_album_peak] != *v
+                    })
+                })
+                .collect()
+        };
+        let mut ids: Vec<TrackId> = changed.keys().copied().collect();
+        ids.sort_unstable();
+        self.patch_tracks(&ids, |t| {
+            if let Some([tg, ag, tp, ap]) = changed.get(&t.id) {
+                t.rg_track_gain = *tg;
+                t.rg_album_gain = *ag;
+                t.rg_track_peak = *tp;
+                t.rg_album_peak = *ap;
             }
-        }
-        Ok(changed)
+        });
+        ids
     }
 
     /// Forget all computed loudness (full re-analysis on the next pass).
     pub fn reset_loudness(&self) -> Result<()> {
-        self.write.lock().execute("UPDATE tracks SET loudness_at=NULL", [])?;
+        self.writer().execute("UPDATE tracks SET loudness_at=NULL", [])?;
         Ok(())
     }
+}
+
+/// `(track id, effective [track gain, album gain, track peak, album peak])`.
+type Gains = (TrackId, [Option<f32>; 4]);
+
+/// The database part of `put_loudness` (inside the caller's transaction): store the track
+/// values, recompute the album gain, return the effective gains of every track of the album.
+fn store_loudness(
+    tx: &rusqlite::Connection,
+    album_id: AlbumId,
+    results: &[(TrackId, Option<TrackLoudness>)],
+    album: Option<TrackLoudness>,
+) -> Result<Vec<Gains>> {
+    let now = crate::util::now_ms();
+    {
+        let mut st = tx.prepare_cached(
+            "UPDATE tracks SET loudness_lufs=?2, rg_calc_track_gain=?3, rg_calc_track_peak=?4, loudness_at=?5 WHERE id=?1",
+        )?;
+        for (id, r) in results {
+            let r = r.filter(|r| r.lufs.is_finite() && r.lufs > -70.0);
+            st.execute(params![id, r.map(|r| r.lufs), r.map(|r| gain_of(r.lufs)), r.map(|r| r.peak), now])?;
+        }
+    }
+    // album gain over every present track of the album
+    type Row = (TrackId, f64, Option<f64>, Option<f32>, Option<f32>);
+    let rows: Vec<Row> = {
+        let mut st = tx.prepare_cached(
+            "SELECT id, duration, loudness_lufs, rg_track_gain, COALESCE(rg_track_peak, rg_calc_track_peak)
+             FROM tracks WHERE album_id=?1 AND missing=0",
+        )?;
+        let v = st
+            .query_map([album_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        v
+    };
+    let known: Vec<(f64, f64)> =
+        rows.iter().filter_map(|(_, d, l, tag, _)| l.or(tag.map(|g| REF_LUFS - g as f64)).map(|l| (l, *d))).collect();
+    let measured_ok: std::collections::HashSet<TrackId> = results.iter().filter(|(_, x)| x.is_some()).map(|(id, _)| *id).collect();
+    let complete = rows.iter().all(|r| measured_ok.contains(&r.0));
+    let measured = album.filter(|a| complete && a.lufs.is_finite() && a.lufs > -70.0).map(|a| a.lufs);
+    let album = measured.or_else(|| album_lufs(&known));
+    let peak = rows.iter().filter_map(|r| r.4).fold(None, |m: Option<f32>, p| Some(m.map_or(p, |m| m.max(p))));
+    tx.execute(
+        "UPDATE tracks SET rg_calc_album_gain=?2, rg_calc_album_peak=?3 WHERE album_id=?1",
+        params![album_id, album.map(gain_of), album.and(peak)],
+    )?;
+    let mut st = tx.prepare_cached(
+        "SELECT id, COALESCE(rg_track_gain, rg_calc_track_gain), COALESCE(rg_album_gain, rg_calc_album_gain),
+                COALESCE(rg_track_peak, rg_calc_track_peak), COALESCE(rg_album_peak, rg_calc_album_peak)
+         FROM tracks WHERE album_id=?1",
+    )?;
+    let v = st
+        .query_map([album_id], |r| Ok((r.get(0)?, [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?])))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
 }
 
 #[cfg(test)]

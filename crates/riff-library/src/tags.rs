@@ -75,25 +75,113 @@ fn parse_opts(read_art: bool) -> ParseOptions {
     ParseOptions::new().read_cover_art(read_art).parsing_mode(ParsingMode::Relaxed)
 }
 
-fn open_tagged(path: &Path, opts: ParseOptions) -> Option<TaggedFile> {
-    let probe = Probe::open(path).ok()?;
-    let probe = if probe.file_type().is_none() { probe.guess_file_type().ok()? } else { probe };
-    probe.options(opts).read().ok()
+/// Durations at or above this (≈ 115 days) can only come from a damaged header.
+const MAX_DURATION_SECS: f64 = 1e7;
+
+/// How a tag read ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadStatus {
+    /// Parsed.
+    Ok,
+    /// The file is readable but could not be parsed (not audio, damaged, unsupported format):
+    /// the fallback info is final until the file changes.
+    Unparsed,
+    /// The file could not be read at all (sharing violation, dropped drive, access denied). The
+    /// fallback info says nothing about the file — the scanner must not store it as the file's
+    /// metadata and retries on the next scan.
+    Transient,
+}
+
+/// Run a third-party / hand-written parser so that a panic inside it (malformed file) becomes
+/// `None` instead of unwinding through the scan or cover thread.
+fn no_panic<T>(what: &str, path: &Path, f: impl FnOnce() -> T) -> Option<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(v) => Some(v),
+        Err(_) => {
+            log::error!("{what}: parser panicked on {}", path.display());
+            None
+        }
+    }
+}
+
+/// True when the file cannot be opened or read right now (as opposed to "readable but not
+/// parseable"): tries the first and the last block itself.
+fn unreadable(path: &Path) -> bool {
+    let probe = || -> std::io::Result<()> {
+        let mut f = File::open(path)?;
+        let len = f.metadata()?.len();
+        let mut buf = [0u8; 4096];
+        let _ = f.read(&mut buf)?;
+        if len > buf.len() as u64 {
+            f.seek(SeekFrom::End(-(buf.len() as i64)))?;
+            let _ = f.read(&mut buf)?;
+        }
+        Ok(())
+    };
+    probe().is_err()
+}
+
+/// A real OS-level I/O failure somewhere in the error chain (not "unexpected end of file" or a
+/// format complaint, which describe the file's content).
+fn os_io_failure(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur = Some(e);
+    for _ in 0..8 {
+        let Some(c) = cur else { break };
+        if let Some(io) = c.downcast_ref::<std::io::Error>() {
+            if io.raw_os_error().is_some() {
+                return true;
+            }
+        }
+        cur = c.source();
+    }
+    false
+}
+
+fn open_tagged(path: &Path, opts: ParseOptions) -> Result<TaggedFile, ReadStatus> {
+    let classify = |e: &(dyn std::error::Error + 'static)| {
+        if os_io_failure(e) || unreadable(path) {
+            ReadStatus::Transient
+        } else {
+            ReadStatus::Unparsed
+        }
+    };
+    // `Probe::open` only opens the file: a failure here is always an I/O problem.
+    let probe = Probe::open(path).map_err(|_| ReadStatus::Transient)?;
+    let probe = if probe.file_type().is_none() { probe.guess_file_type().map_err(|e| classify(&e))? } else { probe };
+    probe.options(opts).read().map_err(|e| classify(&e))
 }
 
 /// Read tags + properties of one file. `read_art` = also detect embedded pictures (slower for
 /// files with big embedded art; the scanner only asks when the folder has no image files).
+/// Never fails and never panics; see [`read_file_status`] for how the read ended.
 pub fn read_file(path: &Path, read_art: bool) -> FileInfo {
+    read_file_status(path, read_art).0
+}
+
+/// [`read_file`] plus whether the info is real, a final fallback, or a transient failure.
+pub fn read_file_status(path: &Path, read_art: bool) -> (FileInfo, ReadStatus) {
+    no_panic("tags", path, || read_file_inner(path, read_art)).unwrap_or_else(|| (fallback(&ext_lower(path)), ReadStatus::Unparsed))
+}
+
+fn read_file_inner(path: &Path, read_art: bool) -> (FileInfo, ReadStatus) {
     let ext = ext_lower(path);
-    match ext.as_str() {
-        "dsf" => return read_dsf(path, read_art).unwrap_or_else(|| fallback(&ext)),
-        "dff" => return read_dff(path, read_art).unwrap_or_else(|| fallback(&ext)),
-        _ => {}
+    if matches!(ext.as_str(), "dsf" | "dff") {
+        return match dsd_info(path, read_art) {
+            Ok(i) => (i, ReadStatus::Ok),
+            Err(s) => (fallback(&ext), s),
+        };
     }
-    let Some(tf) = open_tagged(path, parse_opts(read_art)) else {
-        log::debug!("lofty could not read {}", path.display());
-        return fallback(&ext);
-    };
+    match open_tagged(path, parse_opts(read_art)) {
+        Ok(tf) => (read_lofty(path, read_art, &ext, &tf), ReadStatus::Ok),
+        Err(status) => {
+            log::debug!("lofty could not read {} ({status:?})", path.display());
+            (fallback(&ext), status)
+        }
+    }
+}
+
+fn read_lofty(path: &Path, read_art: bool, ext: &str, tf: &TaggedFile) -> FileInfo {
+    let ext = ext.to_string();
     let mut info = fallback(&ext);
     let p = tf.properties();
     info.duration = p.duration().as_secs_f64();
@@ -133,6 +221,10 @@ pub fn read_file(path: &Path, read_art: bool) -> FileInfo {
         FileType::Mpc => ("Musepack", false),
         _ => codec_from_ext(&ext),
     };
+    // a header that claims an absurd length (damaged file) → unknown, not ~forever
+    if !(info.duration.is_finite() && (0.0..MAX_DURATION_SECS).contains(&info.duration)) {
+        info.duration = 0.0;
+    }
     if info.bitrate.is_none() && info.duration > 0.0 {
         if let Ok(m) = std::fs::metadata(path) {
             info.bitrate = Some((m.len() as f64 * 8.0 / info.duration / 1000.0).round() as u32);
@@ -141,7 +233,7 @@ pub fn read_file(path: &Path, read_art: bool) -> FileInfo {
     info.codec = codec.to_string();
     info.lossless = lossless;
     info.bit_depth = if lossless { bd.or(Some(16)) } else { None };
-    fill_from_tags(&mut info, &tf);
+    fill_from_tags(&mut info, tf);
     if read_art && !info.has_art && matches!(ext.as_str(), "wv" | "ape") {
         // APE "Cover Art (…)" items are not mapped into lofty's generic Tag.
         info.has_art = ape_picture(path).is_some();
@@ -206,8 +298,12 @@ fn fill_from_tag_list(info: &mut FileInfo, tags: &[&Tag]) {
     info.has_art = tags.iter().any(|t| t.picture_count() > 0);
 }
 
-/// All tags of a file as key → values (for the "track details" dialog).
+/// All tags of a file as key → values (for the "track details" dialog). Never panics.
 pub fn read_raw_tags(path: &Path) -> BTreeMap<String, Vec<String>> {
+    no_panic("raw tags", path, || read_raw_tags_inner(path)).unwrap_or_default()
+}
+
+fn read_raw_tags_inner(path: &Path) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let ext = ext_lower(path);
     let tags: Vec<Tag> = if ext == "dsf" || ext == "dff" {
@@ -247,13 +343,17 @@ pub fn read_raw_tags(path: &Path) -> BTreeMap<String, Vec<String>> {
     out
 }
 
-/// Embedded front cover (or first picture) bytes + mime.
+/// Embedded front cover (or first picture) bytes + mime. Never panics.
 pub fn read_embedded_picture(path: &Path) -> Option<(String, Vec<u8>)> {
+    no_panic("embedded picture", path, || read_embedded_picture_inner(path)).flatten()
+}
+
+fn read_embedded_picture_inner(path: &Path) -> Option<(String, Vec<u8>)> {
     let ext = ext_lower(path);
     let tags: Vec<Tag> = if ext == "dsf" || ext == "dff" {
         dsd_id3(path).into_iter().collect()
     } else {
-        open_tagged(path, parse_opts(true))?.tags().to_vec()
+        open_tagged(path, parse_opts(true)).ok()?.tags().to_vec()
     };
     let mut best: Option<&lofty::picture::Picture> = None;
     for t in &tags {
@@ -364,7 +464,22 @@ struct DsdProps {
     id3_offset: Option<u64>,
 }
 
+// Hardening rules for the hand-written DSD parsers (the files come from disk, i.e. untrusted):
+// every loop is bounded by a fixed iteration cap AND must move forward inside the file; sizes
+// from the file are never trusted for arithmetic (checked / saturating) nor for allocations
+// (clamped to what the file can hold); absurd values make the file "unparsed", never a panic.
+
+/// Top-level chunks looked at in a DFF file (real files have fewer than ten).
+const DFF_MAX_CHUNKS: usize = 4096;
+/// Sub-chunks looked at inside the DFF `PROP` chunk.
+const DFF_MAX_PROP_CHUNKS: usize = 256;
+/// Largest ID3v2 blob read from a DSD file (bounded by the file size anyway).
+const DSD_MAX_ID3: u64 = 32 << 20;
+/// More channels than this means the header is garbage.
+const DSD_MAX_CHANNELS: u32 = 32;
+
 fn dsf_props(f: &mut File) -> Option<DsdProps> {
+    let len = f.metadata().ok()?.len();
     let mut h = [0u8; 28 + 52];
     f.read_exact(&mut h).ok()?;
     if &h[0..4] != b"DSD " || &h[28..32] != b"fmt " {
@@ -374,86 +489,123 @@ fn dsf_props(f: &mut File) -> Option<DsdProps> {
     let channels = read_u32_le(&h, 28 + 24);
     let fs = read_u32_le(&h, 28 + 28);
     let samples = read_u64_le(&h, 28 + 36);
-    Some(DsdProps { fs, channels, samples, id3_offset: (meta > 0).then_some(meta) })
+    if channels == 0 || channels > DSD_MAX_CHANNELS {
+        return None;
+    }
+    Some(DsdProps { fs, channels, samples, id3_offset: (meta > 0 && meta < len).then_some(meta) })
+}
+
+/// `FS  ` / `CHNL` out of the DFF `PROP` chunk body.
+fn dff_prop_chunk(prop: &[u8], fs: &mut u32, channels: &mut u32) {
+    let mut p = 4usize; // skip "SND "
+    for _ in 0..DFF_MAX_PROP_CHUNKS {
+        let Some(body) = p.checked_add(12).filter(|b| *b <= prop.len()) else { break };
+        let sid = &prop[p..p + 4];
+        let mut sz = [0u8; 8];
+        sz.copy_from_slice(&prop[p + 4..body]);
+        let ssz = u64::from_be_bytes(sz);
+        if sid == b"FS  " && prop.len() - body >= 4 {
+            *fs = u32::from_be_bytes([prop[body], prop[body + 1], prop[body + 2], prop[body + 3]]);
+        } else if sid == b"CHNL" && prop.len() - body >= 2 {
+            *channels = u16::from_be_bytes([prop[body], prop[body + 1]]) as u32;
+        }
+        // next sub-chunk; a size that overflows or leaves the chunk ends the walk
+        let next = usize::try_from(ssz).ok().and_then(|s| body.checked_add(s)).and_then(|n| n.checked_add((ssz & 1) as usize));
+        match next {
+            Some(n) if n > p && n <= prop.len() => p = n,
+            _ => break,
+        }
+    }
 }
 
 fn dff_props(f: &mut File) -> Option<DsdProps> {
+    let len = f.metadata().ok()?.len();
     let mut h = [0u8; 16];
     f.read_exact(&mut h).ok()?;
     if &h[0..4] != b"FRM8" || &h[12..16] != b"DSD " {
         return None;
     }
     let (mut fs, mut channels, mut data_size, mut id3) = (0u32, 2u32, 0u64, None);
-    let len = f.metadata().ok()?.len();
     let mut pos = 16u64;
-    while pos + 12 <= len {
+    for _ in 0..DFF_MAX_CHUNKS {
+        let Some(body) = pos.checked_add(12).filter(|b| *b <= len) else { break };
         f.seek(SeekFrom::Start(pos)).ok()?;
         let mut ck = [0u8; 12];
         f.read_exact(&mut ck).ok()?;
-        let id = &ck[0..4];
-        let size = u64::from_be_bytes(ck[4..12].try_into().ok()?);
-        match id {
+        let mut sz = [0u8; 8];
+        sz.copy_from_slice(&ck[4..12]);
+        let size = u64::from_be_bytes(sz);
+        let avail = len - body; // bytes the file really has for this chunk
+        match &ck[0..4] {
             b"PROP" => {
-                let mut prop = vec![0u8; size.min(1 << 16) as usize];
+                let mut prop = vec![0u8; size.min(1 << 16).min(avail) as usize];
                 f.read_exact(&mut prop).ok()?;
-                let mut p = 4usize; // skip "SND "
-                while p + 12 <= prop.len() {
-                    let sid = &prop[p..p + 4];
-                    let ssz = u64::from_be_bytes(prop[p + 4..p + 12].try_into().ok()?) as usize;
-                    let body = p + 12;
-                    if sid == b"FS  " && body + 4 <= prop.len() {
-                        fs = u32::from_be_bytes(prop[body..body + 4].try_into().ok()?);
-                    } else if sid == b"CHNL" && body + 2 <= prop.len() {
-                        channels = u16::from_be_bytes(prop[body..body + 2].try_into().ok()?) as u32;
-                    }
-                    p = body + ssz + (ssz & 1);
-                }
+                dff_prop_chunk(&prop, &mut fs, &mut channels);
             }
-            b"DSD " => data_size = size,
-            b"ID3 " => id3 = Some(pos + 12),
+            b"DSD " => data_size = size.min(avail),
+            b"ID3 " => id3 = Some(body),
             _ => {}
         }
-        pos += 12 + size + (size & 1);
+        // next chunk = body + size (+ pad byte). It must lie further on and inside the file;
+        // an overflowing / oversized size (e.g. 0xFFFF_FFFF_FFFF_FFF4, which used to wrap the
+        // position back onto itself and spin forever) ends the walk.
+        let next = body.checked_add(size).and_then(|n| n.checked_add(size & 1));
+        match next {
+            Some(n) if n > pos && n <= len => pos = n,
+            _ => break,
+        }
     }
-    let samples = if channels > 0 { data_size * 8 / channels as u64 } else { 0 };
+    if channels == 0 || channels > DSD_MAX_CHANNELS {
+        return None;
+    }
+    let samples = data_size.saturating_mul(8) / channels as u64;
     Some(DsdProps { fs, channels, samples, id3_offset: id3 })
 }
 
-fn dsd_props_of(path: &Path) -> Option<(DsdProps, File)> {
-    let mut f = File::open(path).ok()?;
-    let p = if ext_lower(path) == "dff" { dff_props(&mut f)? } else { dsf_props(&mut f)? };
-    Some((p, f))
+/// `Err(Transient)` = the file cannot be opened; `Err(Unparsed)` = not a DSF/DFF file.
+fn dsd_props_of(path: &Path) -> Result<(DsdProps, File), ReadStatus> {
+    let mut f = File::open(path).map_err(|_| ReadStatus::Transient)?;
+    let p = if ext_lower(path) == "dff" { dff_props(&mut f) } else { dsf_props(&mut f) };
+    match p {
+        Some(p) => Ok((p, f)),
+        None if unreadable(path) => Err(ReadStatus::Transient),
+        None => Err(ReadStatus::Unparsed),
+    }
 }
 
 fn dsd_id3(path: &Path) -> Option<Tag> {
-    let (p, mut f) = dsd_props_of(path)?;
+    let (p, mut f) = dsd_props_of(path).ok()?;
     let off = p.id3_offset?;
+    let len = f.metadata().ok()?.len();
+    if off.checked_add(10)? > len {
+        return None;
+    }
     f.seek(SeekFrom::Start(off)).ok()?;
     let mut hdr = [0u8; 10];
     f.read_exact(&mut hdr).ok()?;
     if &hdr[0..3] != b"ID3" {
         return None;
     }
-    // syncsafe size
-    let sz = ((hdr[6] as usize & 0x7f) << 21) | ((hdr[7] as usize & 0x7f) << 14) | ((hdr[8] as usize & 0x7f) << 7) | (hdr[9] as usize & 0x7f);
-    let total = (10 + sz).min(32 << 20);
-    let mut buf = vec![0u8; total];
-    buf[..10].copy_from_slice(&hdr);
-    let n = f.read(&mut buf[10..]).ok()?;
-    buf.truncate(10 + n);
+    // syncsafe size (≤ 256 MB); never read more than the file holds, never pre-allocate it
+    let sz = ((hdr[6] as u64 & 0x7f) << 21) | ((hdr[7] as u64 & 0x7f) << 14) | ((hdr[8] as u64 & 0x7f) << 7) | (hdr[9] as u64 & 0x7f);
+    let body = sz.min(DSD_MAX_ID3).min(len - off - 10);
+    let mut buf = hdr.to_vec();
+    f.take(body).read_to_end(&mut buf).ok()?;
     parse_id3_blob(&buf)
 }
 
-fn dsd_info(path: &Path, read_art: bool) -> Option<FileInfo> {
+fn dsd_info(path: &Path, read_art: bool) -> Result<FileInfo, ReadStatus> {
     let (p, _f) = dsd_props_of(path)?;
+    let duration = if p.fs > 0 { p.samples as f64 / p.fs as f64 } else { 0.0 };
     let mut info = FileInfo {
         codec: dsd_codec(p.fs),
         lossless: true,
         sample_rate: p.fs,
         bit_depth: Some(1),
         channels: p.channels,
-        duration: if p.fs > 0 { p.samples as f64 / p.fs as f64 } else { 0.0 },
-        bitrate: Some(((p.fs as u64 * p.channels as u64) / 1000) as u32),
+        // a sample count that claims more than ~115 days is a damaged header
+        duration: if duration.is_finite() && duration < 1e7 { duration } else { 0.0 },
+        bitrate: Some(((p.fs as u64 * p.channels as u64) / 1000).min(u32::MAX as u64) as u32),
         ..Default::default()
     };
     if let Some(tag) = dsd_id3(path) {
@@ -462,14 +614,7 @@ fn dsd_info(path: &Path, read_art: bool) -> Option<FileInfo> {
             info.has_art = false;
         }
     }
-    Some(info)
-}
-
-fn read_dsf(path: &Path, read_art: bool) -> Option<FileInfo> {
-    dsd_info(path, read_art)
-}
-fn read_dff(path: &Path, read_art: bool) -> Option<FileInfo> {
-    dsd_info(path, read_art)
+    Ok(info)
 }
 
 #[cfg(test)]

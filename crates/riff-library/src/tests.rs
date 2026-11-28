@@ -410,7 +410,11 @@ fn custom_cover_keys_follow_the_setting() {
 
     // stale thumbnails are pruned; current ones stay
     std::fs::write(lib.paths().covers_cache.join("a999-deadbeef-256.jpg"), b"x").unwrap();
-    std::fs::write(lib.paths().covers_cache.join("a1-00000000-64.tmp123"), b"x").unwrap();
+    // a leftover temp file (old: a fresh one may be a thumbnail that is being written right now)
+    let tmp_file = lib.paths().covers_cache.join("a1-00000000-64.tmp123");
+    std::fs::write(&tmp_file, b"x").unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::OpenOptions::new().write(true).open(&tmp_file).unwrap().set_modified(old).unwrap();
     let (n, _) = lib.prune_cover_cache().unwrap();
     assert_eq!(n, 2);
     assert!(lib.cover_bytes(&key_off, 64).is_some());

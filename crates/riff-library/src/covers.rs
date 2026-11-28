@@ -325,6 +325,48 @@ pub fn cache_path(cache_dir: &Path, key: &str, custom: bool, bucket: u32) -> Pat
     cache_dir.join(format!("{safe}{}-{bucket}.jpg", if custom { "-c" } else { "" }))
 }
 
+/// What a file name in the cover cache folder is, judged by its name alone.
+#[derive(Debug, PartialEq)]
+pub enum CacheFile<'a> {
+    /// A thumbnail written by [`cached_thumb`]; the payload is the album's base cover key
+    /// (`a<album id>-<8 hex>`).
+    Thumb(&'a str),
+    /// A temp file of a thumbnail write (current `….jpg.tmp<pid>-<n>` or old `….tmp<pid>` form).
+    Temp,
+}
+
+/// Recognize the names this crate gives its cache files: `a<digits>-<8 hex>[…]-<bucket>.jpg` and
+/// their temp files. Anything else in the folder is not ours — the pruner never touches it.
+pub fn cache_file_kind(name: &str) -> Option<CacheFile<'_>> {
+    let rest = name.strip_prefix('a')?;
+    let digits = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 || digits > 18 {
+        return None;
+    }
+    let after = rest[digits..].strip_prefix('-')?;
+    let hex = after.get(..8)?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let base = &name[..1 + digits + 1 + 8];
+    let tail = &after[8..];
+    if tail.contains(".tmp") {
+        return Some(CacheFile::Temp);
+    }
+    // `-<bucket>.jpg`, optionally preceded by `-c<8 hex>` (custom key) and/or `-c` (custom source)
+    let stem = tail.strip_suffix(".jpg")?;
+    let (mid, bucket) = stem.rsplit_once('-')?;
+    let known_bucket = bucket.parse::<u32>().is_ok_and(|b| BUCKETS.contains(&b));
+    let mid_ok = mid.split('-').skip(1).all(|p| p == "c" || (p.len() == 9 && p.starts_with('c') && p[1..].bytes().all(|b| b.is_ascii_hexdigit())));
+    (known_bucket && (mid.is_empty() || (mid.starts_with('-') && mid_ok))).then_some(CacheFile::Thumb(base))
+}
+
+/// A complete JPEG: starts with SOI and ends with EOI. A cache file cut short by a crash or a
+/// full disk fails this and is regenerated instead of being served forever.
+fn is_whole_jpeg(b: &[u8]) -> bool {
+    b.len() > 4 && b[..2] == [0xFF, 0xD8] && b[b.len() - 2..] == [0xFF, 0xD9]
+}
+
 /// 1024 px JPEG (q92) "master" of a custom cover, cached in `covers/custom/<stem>.jpg`.
 /// Custom covers are 1280 px RGBA PNGs (~4 MB, ~60 ms to decode); one custom file serves many
 /// albums (artist fallback), so every thumbnail is derived from this master (~5 ms).
@@ -332,16 +374,26 @@ pub fn custom_master(cache_dir: &Path, src: &Path) -> Option<Vec<u8>> {
     let folder = src.parent().map(crate::util::dir_name).unwrap_or_default();
     let mp = cache_dir.join("custom").join(format!("{folder}-{}.jpg", crate::util::stem(src)));
     if let Ok(b) = std::fs::read(&mp) {
-        return Some(b);
+        if is_whole_jpeg(&b) {
+            return Some(b);
+        }
     }
     let raw = std::fs::read(src).ok()?;
     let m = make_thumb_q(&raw, 1024, 92).ok()?;
-    let _ = std::fs::create_dir_all(mp.parent()?);
-    let tmp = mp.with_extension(format!("tmp{}", std::process::id()));
-    if std::fs::write(&tmp, &m).is_ok() && std::fs::rename(&tmp, &mp).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    store_cache_file(&mp, &m);
     Some(m)
+}
+
+/// Write a cache file (temp + rename, through the write guard). Failing to cache is not an
+/// error: the caller already has the bytes.
+fn store_cache_file(path: &Path, bytes: &[u8]) {
+    let res = match path.parent() {
+        Some(d) => crate::fsguard::create_dir_all(d).and_then(|()| crate::fsguard::write_via_temp(path, bytes, false)),
+        None => crate::fsguard::write_via_temp(path, bytes, false),
+    };
+    if let Err(e) = res {
+        log::debug!("cover cache: cannot store {}: {e}", path.display());
+    }
 }
 
 /// Sources larger than this go through the 1024 master thumbnail.
@@ -352,7 +404,10 @@ pub fn cached_thumb(cache_dir: &Path, key: &str, src: &ArtSource, size: u32) -> 
     let b = bucket(size);
     let cp = cache_path(cache_dir, key, src.is_custom(), b);
     if let Ok(bytes) = std::fs::read(&cp) {
-        return Some(bytes);
+        if is_whole_jpeg(&bytes) {
+            return Some(bytes);
+        }
+        log::warn!("cover cache: {} is damaged — regenerating", cp.display());
     }
     let raw = match src {
         ArtSource::Custom(p) => custom_master(cache_dir, p)?,
@@ -373,11 +428,7 @@ pub fn cached_thumb(cache_dir: &Path, key: &str, src: &ArtSource, size: u32) -> 
             return None;
         }
     };
-    let _ = std::fs::create_dir_all(cache_dir);
-    let tmp = cp.with_extension(format!("tmp{}", std::process::id()));
-    if std::fs::write(&tmp, &thumb).is_ok() && std::fs::rename(&tmp, &cp).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    store_cache_file(&cp, &thumb);
     Some(thumb)
 }
 
@@ -407,6 +458,24 @@ mod tests {
         assert_eq!(pick_front(&v).unwrap().path, PathBuf::from("front_cover.jpg"));
         let v = vec![e("cover_back.jpg", 90_000), e("booklet1.jpg", 900_000)];
         assert!(pick_front(&v).is_none());
+    }
+
+    #[test]
+    fn cache_file_names() {
+        assert_eq!(cache_file_kind("a12-deadbeef-256.jpg"), Some(CacheFile::Thumb("a12-deadbeef")));
+        assert_eq!(cache_file_kind("a7-0011aabb-c1234abcd-c-1024.jpg"), Some(CacheFile::Thumb("a7-0011aabb")));
+        assert_eq!(cache_file_kind("a7-0011aabb-c-64.jpg"), Some(CacheFile::Thumb("a7-0011aabb")));
+        assert_eq!(cache_file_kind("a12-deadbeef-256.jpg.tmp4242-7"), Some(CacheFile::Temp));
+        assert_eq!(cache_file_kind("a12-deadbeef-256.tmp4242"), Some(CacheFile::Temp));
+        // what a music folder holds never looks like one of ours
+        for other in ["cover.jpg", "album.jpg", "a.jpg", "a1.jpg", "a12-cover.jpg", "a12-deadbeef.jpg", "a12-deadbeef-300.jpg",
+            "a12-deadbeef-x-256.jpg", "artist-12345678-256.jpg", "a12-deadbeef-256.png", "a12-дeadbeef-256.jpg", "x.tmp"]
+        {
+            assert_eq!(cache_file_kind(other), None, "{other}");
+        }
+        assert!(is_whole_jpeg(&[0xFF, 0xD8, 1, 2, 0xFF, 0xD9]));
+        assert!(!is_whole_jpeg(&[0xFF, 0xD8, 1, 2, 3, 4]));
+        assert!(!is_whole_jpeg(&[]));
     }
 
     #[test]

@@ -1,7 +1,12 @@
 //! Row-level DB operations shared by scan / import / snapshot:
 //! - `TrackRow` + `upsert_tracks` (insert or update by `(path_key, cue_index)`, keeping id and stats)
-//! - `delete_tracks` (also drops their playlist items and waveforms)
-//! - `rebuild_albums` (regroup all present tracks, diff-write `albums`, fix `tracks.album_id`)
+//! - `retire_tracks` — the only path through which scans / imports drop rows: rows that a
+//!   playlist, stats or an override reference (`precious_ids`) are kept out of the library instead
+//!   of being deleted
+//! - `delete_tracks` (unconditional; also drops playlist items, waveforms and track overrides,
+//!   unlinks history rows)
+//! - `rebuild_albums` (regroup all present tracks, diff-write `albums`, fix `tracks.album_id`;
+//!   folder art only for folders that were enumerated in this run — `ArtScope`)
 //! - `load_snapshot` (tracks + albums → `LibrarySnapshot`)
 
 use crate::albums::{group_albums, AlbumInput};
@@ -50,8 +55,12 @@ pub struct TrackRow {
     pub file_size: u64,
 }
 
+/// Insert or update rows by `(path_key, cue_index)`. Ids, stats and analysis results of existing
+/// rows are kept; loudness / spectrum / waveform are dropped only when the audio really changed
+/// (file mtime or size, or the cue bounds). Returns `(added, updated)`.
 pub fn upsert_tracks(conn: &Connection, rows: &[TrackRow]) -> Result<(usize, usize)> {
-    let mut exists = conn.prepare_cached("SELECT id FROM tracks WHERE path_key=?1 AND cue_index=?2")?;
+    let mut exists =
+        conn.prepare_cached("SELECT id, file_mtime, file_size, cue_start, cue_end FROM tracks WHERE path_key=?1 AND cue_index=?2")?;
     let mut st = conn.prepare_cached(
         "INSERT INTO tracks (path, path_key, cue_index, cue_path, cue_sig, cue_start, cue_end, dir, title, artist,
             album_artist, album, track_no, disc_no, year, genre, duration, codec, lossless, sample_rate, bit_depth,
@@ -78,8 +87,11 @@ pub fn upsert_tracks(conn: &Connection, rows: &[TrackRow]) -> Result<(usize, usi
     )?;
     let mut wf = conn.prepare_cached("DELETE FROM waveforms WHERE track_id=?1")?;
     let (mut added, mut updated) = (0, 0);
+    type Old = (i64, i64, i64, Option<f64>, Option<f64>);
     for r in rows {
-        let old: Option<i64> = exists.query_row(params![r.path_key, r.cue_index], |x| x.get(0)).optional()?;
+        let old: Option<Old> = exists
+            .query_row(params![r.path_key, r.cue_index], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?, x.get(4)?)))
+            .optional()?;
         st.execute(params![
             r.path,
             r.path_key,
@@ -115,9 +127,12 @@ pub fn upsert_tracks(conn: &Connection, rows: &[TrackRow]) -> Result<(usize, usi
             r.file_size as i64,
         ])?;
         match old {
-            Some(id) => {
+            Some((id, mtime, size, cs, ce)) => {
                 updated += 1;
-                wf.execute([id])?; // audio may have changed → waveform stale
+                // the audio changed → the waveform is stale (a re-read of an unchanged file keeps it)
+                if mtime != r.file_mtime || size != r.file_size as i64 || cs != r.cue_start || ce != r.cue_end {
+                    wf.execute([id])?;
+                }
             }
             None => added += 1,
         }
@@ -125,23 +140,58 @@ pub fn upsert_tracks(conn: &Connection, rows: &[TrackRow]) -> Result<(usize, usi
     Ok((added, updated))
 }
 
-/// Delete tracks + their playlist items and waveforms.
+/// Delete tracks together with everything that hangs off them, in the caller's transaction:
+/// playlist items, waveform, track-level Auto-EQ override (loudness and spectrum are columns of
+/// the row). History rows (`plays`) are kept but unlinked (`track_id = 0`): the listened time
+/// still counts. Ids are never handed out again (AUTOINCREMENT, migration v5), so nothing that
+/// still holds a deleted id — a saved queue, an analysis job in flight — can hit another track.
+///
+/// This is the *unconditional* delete (explicit user action, or rows already known not to be
+/// precious). Automatic clean-up goes through [`retire_tracks`].
 pub fn delete_tracks(conn: &Connection, ids: &[TrackId]) -> Result<()> {
     let mut a = conn.prepare_cached("DELETE FROM tracks WHERE id=?1")?;
     let mut b = conn.prepare_cached("DELETE FROM playlist_items WHERE track_id=?1")?;
     let mut c = conn.prepare_cached("DELETE FROM waveforms WHERE track_id=?1")?;
+    let mut d = conn.prepare_cached("UPDATE plays SET track_id=0 WHERE track_id=?1")?;
+    let mut e = conn.prepare_cached("DELETE FROM eq_overrides WHERE kind='track' AND id=?1")?;
     for id in ids {
         a.execute([id])?;
         b.execute([id])?;
         c.execute([id])?;
+        d.execute([id])?;
+        e.execute([id])?;
     }
     Ok(())
 }
 
-/// Track ids that must survive deletion (referenced by playlists, or carrying stats).
+/// The one path through which the scanner / importer drops rows it no longer wants (stale cue
+/// tracks, a whole-file row of a file that became a cue image, vanished files …).
+/// Rows in `precious` are **never deleted**: they only leave the library view (`in_library = 0`)
+/// and stay resolvable for the playlists / stats / overrides that reference them — whether their
+/// file is `missing` is tracked separately. Everything else is deleted with its dependents.
+/// Returns `(deleted, retired)` (`retired` counts rows whose state changed).
+pub fn retire_tracks(conn: &Connection, ids: &[TrackId], precious: &std::collections::HashSet<TrackId>) -> Result<(usize, usize)> {
+    let mut retire = conn.prepare_cached("UPDATE tracks SET in_library=0 WHERE id=?1 AND in_library=1")?;
+    let mut del: Vec<TrackId> = Vec::new();
+    let mut retired = 0;
+    for id in ids {
+        if precious.contains(id) {
+            retired += retire.execute([id])?;
+        } else {
+            del.push(*id);
+        }
+    }
+    delete_tracks(conn, &del)?;
+    Ok((del.len(), retired))
+}
+
+/// Track ids that must survive automatic deletion: referenced by a playlist, carrying stats
+/// (play count, ♥), or carrying a track-level Auto-EQ override.
 pub fn precious_ids(conn: &Connection) -> Result<std::collections::HashSet<TrackId>> {
     let mut st = conn.prepare(
-        "SELECT DISTINCT track_id FROM playlist_items UNION SELECT id FROM tracks WHERE play_count>0 OR loved=1",
+        "SELECT DISTINCT track_id FROM playlist_items
+         UNION SELECT id FROM tracks WHERE play_count>0 OR loved=1
+         UNION SELECT id FROM eq_overrides WHERE kind='track'",
     )?;
     let v = st.query_map([], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<_>>()?;
     Ok(v)
@@ -175,10 +225,31 @@ struct AlbumRowDb {
     track_ids: String,
 }
 
-/// Regroup all present tracks into albums. `images` = folder images from the walk
-/// (dir key → images); folders not in the map are listed on demand.
+/// What a run knows about folder images (see [`rebuild_albums`]).
+pub struct ArtScope<'a> {
+    /// dir key → images found there in this run.
+    pub images: &'a HashMap<String, Vec<ImageEntry>>,
+    /// Was this folder (path key) enumerated completely in this run? Then a folder without an
+    /// entry in `images` really has no images. Folders that were not looked at (an import that
+    /// listed only the dropped files' folders, an offline root, a directory that failed to list)
+    /// answer `false`.
+    pub covered: &'a (dyn Fn(&str) -> bool + 'a),
+}
+
+/// Regroup all present tracks into albums.
+///
+/// Folder art is only re-decided for albums whose folders were enumerated in this run
+/// (`scope.covered`). An existing album whose folders were *not* looked at keeps its stored
+/// `art_path` / `art_track` / `cover_key` — importing one outside file, a root that is offline or
+/// a sub-folder that failed to list must not make covers disappear. Only a NEW album in such a
+/// folder gets its folder listed on demand (a few `read_dir` calls, not one per album).
+///
+/// Album rows whose tracks are all `missing` are kept (so the album returns with the same id,
+/// cover key and Auto-EQ override when the files come back); a row nothing points at any more
+/// is deleted together with its computed curve and override.
 /// Returns `(albums, changed)` where `changed` counts album rows/track album ids written.
-pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry>>) -> Result<(usize, usize)> {
+pub fn rebuild_albums(conn: &Connection, scope: &ArtScope) -> Result<(usize, usize)> {
+    let images = scope.images;
     let mut inputs = Vec::new();
     let mut cur_album: HashMap<TrackId, i64> = HashMap::new();
     let mut track_sig: HashMap<String, (i64, i64)> = HashMap::new();
@@ -246,6 +317,9 @@ pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry
         if let Some(v) = images.get(&k) {
             return v.clone();
         }
+        if (scope.covered)(&k) {
+            return vec![]; // enumerated in this run: it has no images
+        }
         listed.entry(k).or_insert_with(|| list_dir_images(Path::new(dir))).clone()
     };
 
@@ -259,40 +333,55 @@ pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry
     let mut keep_keys = std::collections::HashSet::new();
     let mut changed = 0usize;
     for g in &groups {
-        // folder art: album folder first, then disc folders
-        let mut art: Option<ImageEntry> = pick_folder_art(&imgs_of(&g.dir)).cloned();
-        if art.is_none() {
-            for d in &g.dirs {
-                if let Some(a) = pick_folder_art(&imgs_of(d)) {
-                    art = Some(a.clone());
-                    break;
+        let known = existing.get(&g.key);
+        // Were all folders of this album enumerated in this run?
+        let covered = (scope.covered)(&path_key(&g.dir)) && g.dirs.iter().all(|d| (scope.covered)(&path_key(d)));
+        // `None` = not looked at in this run → the stored art stands; else (folder image, art track)
+        let decided: Option<(Option<ImageEntry>, Option<String>)> = match known {
+            Some(_) if !covered => None,
+            _ => {
+                // folder art: album folder first, then disc folders
+                let mut art: Option<ImageEntry> = pick_folder_art(&imgs_of(&g.dir)).cloned();
+                if art.is_none() {
+                    for d in &g.dirs {
+                        if let Some(a) = pick_folder_art(&imgs_of(d)) {
+                            art = Some(a.clone());
+                            break;
+                        }
+                    }
                 }
-            }
-        }
-        if art.is_none() && g.art_track.is_none() {
-            // artwork sub-folders (Covers/, Artwork/, Scans/ …) of the album folder (walk data only)
-            let mut subs: Vec<&String> = children.get(&path_key(&g.dir)).map(|v| v.iter().collect()).unwrap_or_default();
-            subs.sort();
-            for sk in subs {
-                if let Some(a) = images.get(sk).and_then(|v| pick_front(v)) {
-                    art = Some(a.clone());
-                    break;
+                if art.is_none() && g.art_track.is_none() {
+                    // artwork sub-folders (Covers/, Artwork/, Scans/ …) of the album folder (walk data only)
+                    let mut subs: Vec<&String> = children.get(&path_key(&g.dir)).map(|v| v.iter().collect()).unwrap_or_default();
+                    subs.sort();
+                    for sk in subs {
+                        if let Some(a) = images.get(sk).and_then(|v| pick_front(v)) {
+                            art = Some(a.clone());
+                            break;
+                        }
+                    }
                 }
+                let art_track = if art.is_none() { g.art_track.clone() } else { None };
+                Some((art, art_track))
             }
-        }
-        let art_path = art.as_ref().map(|a| a.path.to_string_lossy().into_owned());
-        let art_track = if art.is_none() { g.art_track.clone() } else { None };
-        let sig = match (&art, &art_track) {
-            (Some(a), _) => fnv64(&[a.path.to_string_lossy().as_bytes(), &a.size.to_le_bytes(), &a.mtime.to_le_bytes()]),
-            (None, Some(t)) => {
+        };
+        // (art_path, art_track, cover key to keep as is)
+        let (art_path, art_track, keep_key): (Option<String>, Option<String>, Option<String>) = match (&decided, known) {
+            (None, Some(e)) => (e.art_path.clone(), e.art_track.clone(), Some(e.cover_key.clone())),
+            (Some((art, at)), _) => (art.as_ref().map(|a| a.path.to_string_lossy().into_owned()), at.clone(), None),
+            (None, None) => (None, None, None),
+        };
+        let sig = match &decided {
+            Some((Some(a), _)) => fnv64(&[a.path.to_string_lossy().as_bytes(), &a.size.to_le_bytes(), &a.mtime.to_le_bytes()]),
+            Some((None, Some(t))) => {
                 let (m, s) = track_sig.get(t).copied().unwrap_or((0, 0));
                 fnv64(&[t.as_bytes(), &m.to_le_bytes(), &s.to_le_bytes()])
             }
-            (None, None) => fnv64(&[g.key.as_bytes()]),
+            _ => fnv64(&[g.key.as_bytes()]),
         };
         let ids_s = g.track_ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
         keep_keys.insert(g.key.clone());
-        let id = match existing.get(&g.key) {
+        let id = match known {
             Some(e) => e.id,
             None => {
                 changed += 1;
@@ -308,7 +397,7 @@ pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry
             dir: g.dir.clone(),
             art_path,
             art_track,
-            cover_key: format!("a{id}-{:08x}", (sig ^ (sig >> 32)) as u32),
+            cover_key: keep_key.unwrap_or_else(|| format!("a{id}-{:08x}", (sig ^ (sig >> 32)) as u32)),
             track_ids: ids_s,
         };
         if existing.get(&g.key) != Some(&row) {
@@ -332,13 +421,22 @@ pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry
             }
         }
     }
-    // Remove albums that no longer have present tracks.
+    // Albums without present tracks: a row that track rows (all `missing` by now) still point at
+    // is kept — it is not part of the snapshot, and the album gets the same id, cover key and
+    // override back when its files return. A row nothing points at is deleted with its
+    // dependents (computed curve, user override); its id is never handed out again.
+    let mut referenced = conn.prepare_cached("SELECT 1 FROM tracks WHERE album_id=?1 LIMIT 1")?;
     let mut del = conn.prepare_cached("DELETE FROM albums WHERE id=?1")?;
+    let mut del_eq = conn.prepare_cached("DELETE FROM album_eq WHERE album_id=?1")?;
+    let mut del_ov = conn.prepare_cached("DELETE FROM eq_overrides WHERE kind<>'track' AND id=?1")?;
     for (k, e) in &existing {
-        if !keep_keys.contains(k) {
-            changed += 1;
-            del.execute([e.id])?;
+        if keep_keys.contains(k) || referenced.exists([e.id])? {
+            continue;
         }
+        changed += 1;
+        del.execute([e.id])?;
+        del_eq.execute([e.id])?;
+        del_ov.execute([e.id])?;
     }
     Ok((groups.len(), changed))
 }

@@ -15,6 +15,9 @@
 //!   parallel (background priority). `--autoeq <filter>` (repeatable, `*` = all): recompute the
 //!   Auto-EQ curves and print albums whose "artist — title" contains the filter.
 //!   `cargo run --release -p riff-library --features engine --bin riff-scan -- - --no-scan --analyze-spectra 4 --autoeq metallica`
+//! - `--tools`: library tools report — history stats per range (with timing), duplicate groups,
+//!   missing files, smart playlists. `--fake-history n` first writes n synthetic plays
+//!   (benchmarking — only ever on a COPY of a database).
 
 use riff_library::{Library, LibraryPaths};
 use std::path::PathBuf;
@@ -30,9 +33,9 @@ fn main() -> anyhow::Result<()> {
         // riff-scan --probe <file>: print what the tag reader sees (debugging)
         let p = PathBuf::from(&args[1]);
         let t = Instant::now();
-        let info = riff_library::tags::read_file(&p, true);
+        let (info, status) = riff_library::tags::read_file_status(&p, true);
         println!("{info:#?}
-read in {:.2} ms", t.elapsed().as_secs_f64() * 1e3);
+read in {:.2} ms ({status:?})", t.elapsed().as_secs_f64() * 1e3);
         println!("{:#?}", riff_library::tags::read_raw_tags(&p));
         return Ok(());
     }
@@ -48,6 +51,8 @@ read in {:.2} ms", t.elapsed().as_secs_f64() * 1e3);
     let mut warm_size: Option<u32> = None;
     let mut spectra_workers: Option<usize> = None;
     let mut autoeq: Vec<String> = Vec::new();
+    let mut tools = false;
+    let mut fake_history: Option<usize> = None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -89,6 +94,11 @@ read in {:.2} ms", t.elapsed().as_secs_f64() * 1e3);
                 i += 1;
                 autoeq.push(args[i].to_lowercase());
             }
+            "--tools" => tools = true,
+            "--fake-history" => {
+                i += 1;
+                fake_history = Some(args[i].parse()?);
+            }
             a => anyhow::bail!("unknown argument {a}"),
         }
         i += 1;
@@ -104,6 +114,16 @@ read in {:.2} ms", t.elapsed().as_secs_f64() * 1e3);
     let t = Instant::now();
     let lib = Library::open(paths)?;
     println!("open: {} ms", t.elapsed().as_millis());
+    let rep = lib.open_report();
+    println!(
+        "  schema v{} → v{}, backup before migration: {}, previous shutdown clean: {}{}, wal {} KB",
+        rep.version_before,
+        riff_library::db::SCHEMA_VERSION,
+        rep.backup.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "none".into()),
+        !rep.was_dirty,
+        if rep.checked { " (quick_check ok)" } else { "" },
+        lib.wal_size() / 1024
+    );
     if root != "-" {
         lib.set_roots(std::slice::from_ref(&root))?;
     }
@@ -242,6 +262,89 @@ read in {:.2} ms", t.elapsed().as_secs_f64() * 1e3);
             "cover bench {} albums @256 (first call; may be a cache hit if run before): p50 {m50:.1} ms p90 {m90:.1} ms max {mmax:.1} ms; hit p50 {h50:.2} p90 {h90:.2} max {hmax:.2} ms; failed {fails}",
             keys.len()
         );
+    }
+
+    if let Some(n) = fake_history {
+        // DEV ONLY (use on a copy of the database): n synthetic plays spread over ~400 days
+        let snap = lib.snapshot()?;
+        let ids: Vec<(i64, f64)> = snap.tracks.iter().filter(|t| !t.missing).map(|t| (t.id, t.duration)).collect();
+        if !ids.is_empty() {
+            let now = riff_core::now_ms();
+            let mut seed = 0x2545_f491_4f6c_dd1du64;
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let t = Instant::now();
+            for _ in 0..n {
+                // squared pick → a few favourites, long tail
+                let r = (next() % 10_000) as f64 / 10_000.0;
+                let (id, dur) = ids[((r * r) * ids.len() as f64) as usize % ids.len()];
+                lib.add_play(id, now - (next() % (400 * 86_400_000)) as i64, dur * 0.9, next() % 5 != 0)?;
+            }
+            println!("fake history: {n} plays written in {} ms", t.elapsed().as_millis());
+        }
+    }
+
+    if tools {
+        use riff_core::StatsRange;
+        println!("history: {} plays", lib.history_count()?);
+        for range in [StatsRange::Week, StatsRange::Month, StatsRange::Year, StatsRange::All] {
+            let t = Instant::now();
+            let s = lib.history_stats(range)?;
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            println!(
+                "  {range:?}: {} plays, {:.1} h, {} tracks / {} artists / {} albums, new {}/{}/{}, streak {} (best {}), top: {} | {} | {}  [{ms:.2} ms]",
+                s.plays,
+                s.seconds / 3600.0,
+                s.tracks,
+                s.artists,
+                s.albums,
+                s.new_tracks,
+                s.new_albums,
+                s.new_artists,
+                s.streak,
+                s.best_streak,
+                s.top_artists.first().map(|e| e.title.as_str()).unwrap_or("-"),
+                s.top_albums.first().map(|e| e.title.as_str()).unwrap_or("-"),
+                s.top_tracks.first().map(|e| e.title.as_str()).unwrap_or("-"),
+            );
+        }
+        let snap = lib.snapshot()?;
+        let by_id: std::collections::HashMap<i64, &riff_core::Track> = snap.tracks.iter().map(|t| (t.id, t)).collect();
+        for same_album in [false, true] {
+            let t = Instant::now();
+            let groups = lib.find_duplicates(same_album)?;
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            let copies: usize = groups.iter().map(|g| g.tracks.len() - 1).sum();
+            let bytes: u64 = groups.iter().flat_map(|g| g.tracks.iter().skip(1)).map(|t| t.file_size).sum();
+            println!("duplicates (same album: {same_album}): {} groups, {copies} extra copies, {} MB  [{ms:.1} ms]", groups.len(), bytes / (1 << 20));
+            for g in groups.iter().take(if same_album { 3 } else { 6 }) {
+                for (k, d) in g.tracks.iter().enumerate() {
+                    if let Some(t) = by_id.get(&d.id) {
+                        println!(
+                            "  {} {} — {} [{}] {} {:?}bit/{}Hz {:?}kbps {:.0}s {} MB  {}",
+                            if k == 0 { "*" } else { " " },
+                            t.artist,
+                            t.title,
+                            t.album,
+                            t.codec,
+                            t.bit_depth,
+                            t.sample_rate,
+                            t.bitrate,
+                            t.duration,
+                            d.file_size / (1 << 20),
+                            t.path
+                        );
+                    }
+                }
+            }
+        }
+        println!("missing files: {}", snap.tracks.iter().filter(|t| t.missing).count());
+        let smart: Vec<String> = lib.playlists()?.into_iter().filter(|p| p.rule.as_deref().is_some_and(riff_library::playlists::is_smart_rule)).map(|p| p.name).collect();
+        println!("smart playlists: {smart:?}");
     }
 
     if let Some(q) = find {

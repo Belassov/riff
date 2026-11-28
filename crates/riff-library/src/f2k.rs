@@ -58,7 +58,7 @@ fn copy_covers(src: &Path, dst: &Path) -> Result<usize> {
     if !src.is_dir() {
         return Ok(0);
     }
-    std::fs::create_dir_all(dst)?;
+    crate::fsguard::create_dir_all(dst)?;
     let mut n = 0;
     for e in std::fs::read_dir(src)?.flatten() {
         let p = e.path();
@@ -68,7 +68,7 @@ fn copy_covers(src: &Path, dst: &Path) -> Result<usize> {
         let name = e.file_name().to_string_lossy().to_lowercase();
         let is_img = name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".webp");
         if is_img || name == "index.json" {
-            std::fs::copy(&p, dst.join(e.file_name()))?;
+            crate::fsguard::copy(&p, &dst.join(e.file_name()))?;
             if is_img {
                 n += 1;
             }
@@ -142,7 +142,15 @@ impl Library {
                     Some((n, e)) => (Some(n.clone()), e.clone()),
                     None => (None, None),
                 };
-                let (pl, st) = self.import_m3u(&f, name.as_deref(), eq.as_deref())?;
+                // One unreadable playlist must not abort the import: the `f2k_imported` flag below
+                // would stay unset and every later start would import the earlier ones again.
+                let (pl, st) = match self.import_m3u(&f, name.as_deref(), eq.as_deref()) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        log::warn!("f2k import: playlist {} skipped: {e:#}", f.display());
+                        continue;
+                    }
+                };
                 rep.entries_total += st.entries;
                 rep.matched_total += st.matched;
                 rep.playlists.push(F2kPlaylistReport {

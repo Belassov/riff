@@ -566,6 +566,15 @@ pub enum AutoEqPick {
 
 const NEEDS_LOUDNESS: &str = "(loudness_at IS NULL AND (rg_track_gain IS NULL OR rg_album_gain IS NULL))";
 
+/// The database part of `put_spectra` (inside the caller's transaction).
+pub(crate) fn store_spectra(conn: &rusqlite::Connection, results: &[(TrackId, Option<TrackSpectrum>)]) -> Result<()> {
+    let mut st = conn.prepare_cached("UPDATE tracks SET spectrum=?2, spectrum_secs=?3, spectrum_ver=?4 WHERE id=?1")?;
+    for (id, s) in results {
+        st.execute(params![id, s.map(|s| encode_spectrum(&s.bands_db)), s.map(|s| s.secs), SPECTRUM_VERSION])?;
+    }
+    Ok(())
+}
+
 fn is_flat(c: &AutoEqCurve) -> bool {
     c.bands_db.iter().all(|v| *v == 0.0) && c.preamp_db == 0.0
 }
@@ -577,7 +586,7 @@ impl Library {
         }
         let mut cache = AutoEqCache::default();
         {
-            let c = self.read.lock();
+            let c = self.reader();
             let mut st = c.prepare("SELECT album_id, curve FROM album_eq WHERE curve IS NOT NULL")?;
             let rows = st.query_map([], |r| Ok((r.get::<_, AlbumId>(0)?, r.get::<_, String>(1)?)))?;
             for row in rows {
@@ -627,7 +636,7 @@ impl Library {
 
     /// Set (`Some`) or clear (`None`) the user override of an album (`kind = "album"`) or track.
     fn set_override(&self, kind: &str, id: i64, o: Option<&AutoEqOverride>) -> Result<()> {
-        let w = self.write.lock();
+        let w = self.writer();
         match o {
             Some(o) => {
                 let o = sanitize_override(o);
@@ -654,7 +663,7 @@ impl Library {
     /// Curve, override and explanation of one album. `strength` scales `effective` for auto curves.
     pub fn album_auto_eq(&self, album: AlbumId, strength: f32) -> Result<AlbumAutoEq> {
         let cache = self.eq_cache()?;
-        let c = self.read.lock();
+        let c = self.reader();
         let (curve, explain): (Option<String>, Option<String>) = c
             .query_row("SELECT curve, explain FROM album_eq WHERE album_id=?1", [album], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?
@@ -691,7 +700,7 @@ impl Library {
 
     /// `(analysed, total)` spectra over present in-library tracks.
     pub fn spectrum_status(&self) -> Result<(u64, u64)> {
-        let c = self.read.lock();
+        let c = self.reader();
         Ok(c.query_row(
             "SELECT COUNT(CASE WHEN spectrum_ver=?1 THEN 1 END), COUNT(*) FROM tracks WHERE in_library=1 AND missing=0",
             [SPECTRUM_VERSION],
@@ -701,7 +710,7 @@ impl Library {
 
     /// Albums (ascending) with in-library tracks that need loudness and/or a spectrum.
     pub fn analysis_pending_albums(&self) -> Result<Vec<AlbumId>> {
-        let c = self.read.lock();
+        let c = self.reader();
         let mut st = c.prepare(&format!(
             "SELECT DISTINCT album_id FROM tracks WHERE in_library=1 AND missing=0 AND album_id>0
              AND ({NEEDS_LOUDNESS} OR spectrum_ver IS NOT ?1) ORDER BY album_id"
@@ -712,7 +721,7 @@ impl Library {
 
     /// The album's present tracks that need loudness and/or a spectrum (`None` = nothing).
     pub fn analysis_job(&self, album_id: AlbumId) -> Result<Option<AnalysisJob>> {
-        let c = self.read.lock();
+        let c = self.reader();
         let mut st = c.prepare_cached(&format!(
             "SELECT id, path, cue_start, cue_end, duration, {NEEDS_LOUDNESS}, spectrum_ver IS NOT ?2 FROM tracks
              WHERE album_id=?1 AND missing=0 AND ({NEEDS_LOUDNESS} OR spectrum_ver IS NOT ?2) ORDER BY disc_no, track_no, id"
@@ -735,21 +744,16 @@ impl Library {
 
     /// Store spectra (`None` = could not be analysed / silent: marked done until the file changes).
     pub fn put_spectra(&self, results: &[(TrackId, Option<TrackSpectrum>)]) -> Result<()> {
-        let mut conn = self.write.lock();
+        let mut conn = self.writer();
         let tx = conn.transaction()?;
-        {
-            let mut st = tx.prepare_cached("UPDATE tracks SET spectrum=?2, spectrum_secs=?3, spectrum_ver=?4 WHERE id=?1")?;
-            for (id, s) in results {
-                st.execute(params![id, s.map(|s| encode_spectrum(&s.bands_db)), s.map(|s| s.secs), SPECTRUM_VERSION])?;
-            }
-        }
+        store_spectra(&tx, results)?;
         tx.commit()?;
         Ok(())
     }
 
     /// Forget all spectra (full re-analysis on the next pass). Curves stay until recomputed.
     pub fn reset_spectra(&self) -> Result<()> {
-        self.write.lock().execute("UPDATE tracks SET spectrum_ver=NULL", [])?;
+        self.writer().execute("UPDATE tracks SET spectrum_ver=NULL", [])?;
         Ok(())
     }
 
@@ -763,7 +767,7 @@ impl Library {
         }
         let mut albums: HashMap<AlbumId, Acc> = HashMap::new();
         {
-            let c = self.read.lock();
+            let c = self.reader();
             let mut st = c.prepare(
                 "SELECT t.album_id, t.genre, t.spectrum, t.spectrum_secs, COALESCE(a.artist, t.album_artist, t.artist)
                  FROM tracks t LEFT JOIN albums a ON a.id=t.album_id
@@ -822,7 +826,7 @@ impl Library {
         // library from MIN_BLEND_ALBUMS), untagged albums → the closest-sounding reference
         let all: Vec<&[f64; BANDS]> = list.iter().map(|a| &a.shape).collect();
         let Some(global) = reference(&all) else {
-            self.write.lock().execute("DELETE FROM album_eq", [])?;
+            self.writer().execute("DELETE FROM album_eq", [])?;
             *self.auto_eq.write() = None;
             return Ok(0);
         };
@@ -863,37 +867,46 @@ impl Library {
             (a.cluster, global.clone(), global_label.clone())
         };
         let now = crate::util::now_ms();
-        let mut conn = self.write.lock();
-        let tx = conn.transaction()?;
-        tx.execute("DELETE FROM album_eq", [])?;
-        {
-            let mut st = tx.prepare(
-                "INSERT INTO album_eq(album_id, cluster, spectrum, curve, explain, computed_at) VALUES(?1,?2,?3,?4,?5,?6)",
-            )?;
-            for a in &list {
-                let (cluster, r, label) = pick(a);
-                let fix = compute_curve(&a.shape, &r);
-                let ex = Explain {
-                    reference: label,
-                    deviation_db: fix.deviation.to_vec(),
-                    reasons: fix.reasons,
-                    band_limit_hz: fix.band_limit_hz,
-                    mismatch_db: fix.mismatch_db,
-                };
-                st.execute(params![
-                    a.id,
-                    cluster.map(|c| c.key()).unwrap_or(""),
-                    encode_spectrum(&a.ltas),
-                    serde_json::to_string(&fix.curve)?,
-                    serde_json::to_string(&ex)?,
-                    now
-                ])?;
-            }
+        // All the fitting happens here, before the writer is locked: the transaction below only
+        // writes rows that are already computed.
+        type EqRow = (AlbumId, &'static str, Vec<u8>, String, String);
+        let mut rows: Vec<EqRow> = Vec::with_capacity(list.len());
+        for a in &list {
+            let (cluster, r, label) = pick(a);
+            let fix = compute_curve(&a.shape, &r);
+            let ex = Explain {
+                reference: label,
+                deviation_db: fix.deviation.to_vec(),
+                reasons: fix.reasons,
+                band_limit_hz: fix.band_limit_hz,
+                mismatch_db: fix.mismatch_db,
+            };
+            rows.push((
+                a.id,
+                cluster.map(|c| c.key()).unwrap_or(""),
+                encode_spectrum(&a.ltas),
+                serde_json::to_string(&fix.curve)?,
+                serde_json::to_string(&ex)?,
+            ));
         }
-        crate::db::set_setting(&tx, "auto_eq_curves_ver", Some(&CURVES_VERSION.to_string()))?;
-        tx.commit()?;
-        drop(conn);
+        {
+            let mut conn = self.writer();
+            let tx = conn.transaction()?;
+            tx.execute("DELETE FROM album_eq", [])?;
+            {
+                let mut st = tx.prepare(
+                    "INSERT INTO album_eq(album_id, cluster, spectrum, curve, explain, computed_at) VALUES(?1,?2,?3,?4,?5,?6)",
+                )?;
+                for (id, cluster, ltas, curve, explain) in &rows {
+                    st.execute(params![id, cluster, ltas, curve, explain, now])?;
+                }
+            }
+            crate::db::set_setting(&tx, "auto_eq_curves_ver", Some(&CURVES_VERSION.to_string()))?;
+            tx.commit()?;
+        }
         *self.auto_eq.write() = None;
+        // the end of an analysis batch is an idle moment: keep the -wal file small
+        self.maintain();
         Ok(list.len())
     }
 
@@ -906,7 +919,7 @@ impl Library {
 
     /// Number of albums with a stored curve.
     pub fn auto_eq_curve_count(&self) -> Result<u64> {
-        Ok(self.read.lock().query_row("SELECT COUNT(*) FROM album_eq WHERE curve IS NOT NULL", [], |r| r.get::<_, i64>(0))? as u64)
+        Ok(self.reader().query_row("SELECT COUNT(*) FROM album_eq WHERE curve IS NOT NULL", [], |r| r.get::<_, i64>(0))? as u64)
     }
 
     /// Stored cluster of an album (None = whole library) and its RMS mismatch (dB) — tools/debugging.

@@ -3,6 +3,9 @@
 //! - Ids are 8-char random base36 strings (`util::short_id`); built-in auto playlists use the
 //!   fixed ids `all`, `hires`, `recent`, `most`, `loved` (created once on first open).
 //! - Auto playlists store no items — the UI computes them from `rule` (see src/store/playlists.ts).
+//! - User-defined smart playlists are auto playlists whose rule is `smart:<json>` (rule builder,
+//!   src/features/smart). The rule is evaluated only in the UI (one evaluator, no drift); to
+//!   export one, the UI passes the resolved track ids (`Library::export_playlist_ids`).
 //! - M3U import accepts absolute and relative paths (relative to the playlist file), `file:///`
 //!   URLs, `#EXTINF`, `#PLAYLIST:`; `.m3u` falls back to CP1251 when not valid UTF-8.
 //! - M3U8 export writes `#EXTINF:<secs>,<artist> - <title>`; CUE virtual tracks are written as the
@@ -56,8 +59,24 @@ pub fn list(conn: &Connection) -> Result<Vec<Playlist>> {
     Ok(out)
 }
 
+/// One playlist (a direct lookup — does not load every other playlist's items).
 pub fn get(conn: &Connection, id: &str) -> Result<Option<Playlist>> {
-    Ok(list(conn)?.into_iter().find(|p| p.id == id))
+    type Row = (String, String, Option<String>, Option<String>);
+    let row: Option<Row> = conn
+        .query_row("SELECT name, kind, rule, eq_preset FROM playlists WHERE id=?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?;
+    let Some((name, kind, rule, eq_preset)) = row else { return Ok(None) };
+    let kind = if kind == "auto" { PlaylistKind::Auto } else { PlaylistKind::Normal };
+    let track_ids = if kind == PlaylistKind::Normal {
+        conn.prepare_cached("SELECT track_id FROM playlist_items WHERE playlist_id=?1 ORDER BY pos")?
+            .query_map([id], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<TrackId>>>()?
+    } else {
+        vec![]
+    };
+    Ok(Some(Playlist { id: id.to_string(), name, kind, rule, track_ids, eq_preset }))
 }
 
 pub fn create(conn: &Connection, name: &str, track_ids: &[TrackId], eq_preset: Option<&str>) -> Result<Playlist> {
@@ -129,6 +148,54 @@ pub fn set_order(conn: &Connection, ids: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Rule prefix of user-defined smart playlists: `smart:<json>` (kind 'auto'). The JSON is the
+/// UI's rule model (src/features/smart/evaluate.ts) — the backend only stores it.
+pub const SMART_PREFIX: &str = "smart:";
+
+pub fn is_smart_rule(rule: &str) -> bool {
+    rule.starts_with(SMART_PREFIX)
+}
+
+fn check_smart_rule(rule: &str) -> Result<()> {
+    let json = rule.strip_prefix(SMART_PREFIX).ok_or_else(|| anyhow!("smart rule must start with `{SMART_PREFIX}`"))?;
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| anyhow!("smart rule is not valid JSON: {e}"))?;
+    if !v.is_object() {
+        return Err(anyhow!("smart rule must be a JSON object"));
+    }
+    Ok(())
+}
+
+/// Create a user-defined smart playlist (kind 'auto', no stored items).
+pub fn create_smart(conn: &Connection, name: &str, rule: &str) -> Result<Playlist> {
+    check_smart_rule(rule)?;
+    let mut id = crate::util::short_id();
+    while conn.query_row("SELECT 1 FROM playlists WHERE id=?1", [&id], |_| Ok(())).optional()?.is_some() {
+        id = crate::util::short_id();
+    }
+    let pos: i64 = conn.query_row("SELECT COALESCE(MAX(position)+1, 0) FROM playlists", [], |r| r.get(0))?;
+    conn.execute(
+        "INSERT INTO playlists(id, name, kind, rule, position, created_at) VALUES(?1,?2,'auto',?3,?4,?5)",
+        params![id, name, rule, pos, crate::util::now_ms()],
+    )?;
+    Ok(Playlist { id, name: name.to_string(), kind: PlaylistKind::Auto, rule: Some(rule.to_string()), track_ids: vec![], eq_preset: None })
+}
+
+/// Replace the rule of a smart playlist. Built-in auto playlists (`all`, `hires` …) and normal
+/// playlists are refused.
+pub fn set_rule(conn: &Connection, id: &str, rule: &str) -> Result<()> {
+    check_smart_rule(rule)?;
+    let cur: Option<(String, Option<String>)> =
+        conn.query_row("SELECT kind, rule FROM playlists WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    match cur {
+        None => Err(anyhow!("playlist not found: {id}")),
+        Some((kind, old)) if kind == "auto" && old.as_deref().is_some_and(is_smart_rule) => {
+            conn.execute("UPDATE playlists SET rule=?2 WHERE id=?1", params![id, rule])?;
+            Ok(())
+        }
+        Some(_) => Err(anyhow!("not a smart playlist: {id}")),
+    }
+}
+
 pub fn set_eq_preset(conn: &Connection, id: &str, preset: Option<&str>) -> Result<()> {
     must_exist(conn.execute("UPDATE playlists SET eq_preset=?2 WHERE id=?1", params![id, preset])?, id)
 }
@@ -197,23 +264,7 @@ pub struct M3u {
     pub entries: Vec<M3uEntry>,
 }
 
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
+use crate::util::percent_decode;
 
 pub fn decode_playlist_bytes(b: &[u8]) -> String {
     if let Some(rest) = b.strip_prefix(&[0xEF, 0xBB, 0xBF]) {

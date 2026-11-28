@@ -119,10 +119,18 @@ pub fn read_cue(path: &Path) -> std::io::Result<CueSheet> {
 
 /// `mm:ss:ff` → seconds.
 pub fn parse_msf(s: &str) -> Option<f64> {
+    // plain non-negative numbers only: `nan`, `inf`, `-1`, `1e9` are not positions
+    fn num(s: &str) -> Option<f64> {
+        let s = s.trim();
+        if s.is_empty() || s.len() > 12 || !s.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return None;
+        }
+        s.parse::<f64>().ok().filter(|v| v.is_finite())
+    }
     let mut it = s.trim().split(':');
-    let m: f64 = it.next()?.trim().parse().ok()?;
-    let sec: f64 = it.next()?.trim().parse().ok()?;
-    let f: f64 = it.next().map(|f| f.trim().parse().unwrap_or(0.0)).unwrap_or(0.0);
+    let m = num(it.next()?)?;
+    let sec = num(it.next()?)?;
+    let f = it.next().and_then(num).unwrap_or(0.0);
     Some(m * 60.0 + sec + f / 75.0)
 }
 
@@ -451,6 +459,21 @@ TITLE \"Акустический альбом\"
     fn msf() {
         assert_eq!(parse_msf("01:02:00"), Some(62.0));
         assert_eq!(parse_msf("00:00:75"), Some(1.0));
+        assert_eq!(parse_msf("3:04"), Some(184.0));
+        for bad in ["nan:00:00", "inf:00:00", "-1:00:00", "00:-5:00", "1e9:00:00", "", "12", "a:b:c"] {
+            assert_eq!(parse_msf(bad), None, "{bad}");
+        }
+    }
+
+    /// Duplicate TRACK numbers, tracks before any FILE, INDEX without TRACK, odd quoting: the
+    /// parser keeps going and never panics.
+    #[test]
+    fn odd_sheets_parse() {
+        let s = parse_cue("TRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 01 AUDIO\nINDEX 01 01:00:00\nINDEX 01\nFILE\nTITLE \"\nREM\nREM DATE\n");
+        assert_eq!(s.files.len(), 1);
+        assert_eq!(spans(&s.files[0]).len(), 2);
+        let s = parse_cue("FILE \"a.wav\" WAVE\nTRACK 4294967296 AUDIO\nINDEX 01 99999999999:00:00\n");
+        assert_eq!(s.files[0].tracks[0].number, 0);
     }
 
     #[test]

@@ -35,11 +35,107 @@ pub fn path_key(p: &str) -> String {
     while s.len() > 3 && s.ends_with('\\') {
         s.pop();
     }
-    // Strip Windows verbatim prefix if present.
+    // Strip the Windows verbatim prefix if present (`\\?\C:\x` → `C:\x`, `\\?\UNC\srv\share` → `\\srv\share`).
     if let Some(rest) = s.strip_prefix("\\\\?\\") {
-        s = rest.to_string();
+        s = match rest.get(..4) {
+            Some(p) if p.eq_ignore_ascii_case("UNC\\") => format!("\\\\{}", &rest[4..]),
+            _ => rest.to_string(),
+        };
     }
     s.to_lowercase()
+}
+
+/// Decode `%XX` escapes (URL paths). Works on bytes, so a `%` followed by anything that is not
+/// two hex digits — including multi-byte characters — is kept as is. Invalid UTF-8 produced by
+/// the escapes is replaced, never a panic.
+pub fn percent_decode(s: &str) -> String {
+    fn hex(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(h << 4 | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Leaves Windows *background mode* (`THREAD_MODE_BACKGROUND_BEGIN`: lowest CPU priority and very
+/// low I/O priority) for as long as the guard lives, and re-enters it afterwards — only when the
+/// calling thread really was in that mode; otherwise it does nothing.
+///
+/// Every library lock (writer / reader connection, snapshot build) is taken under this guard:
+/// the mutexes have no priority inheritance, so a background-mode thread (the glue's analysis
+/// pass) holding one while it is starved of CPU or disk would stall playback bookkeeping, ♥,
+/// playlist edits and the scan behind it.
+pub struct Foreground(bool);
+
+impl Foreground {
+    pub fn enter() -> Self {
+        Foreground(prio::leave_background())
+    }
+
+    /// The calling thread was in background mode (and is not while this guard lives).
+    pub fn was_background(&self) -> bool {
+        self.0
+    }
+}
+
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        if self.0 {
+            prio::enter_background();
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) mod prio {
+    use std::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThread() -> *mut c_void;
+        fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
+    }
+    const THREAD_MODE_BACKGROUND_BEGIN: i32 = 0x0001_0000;
+    const THREAD_MODE_BACKGROUND_END: i32 = 0x0002_0000;
+
+    /// `true` = the thread was in background mode and has left it.
+    pub fn leave_background() -> bool {
+        // SAFETY: plain Win32 calls on the current thread's pseudo handle; END fails (returns 0,
+        // ERROR_THREAD_MODE_NOT_BACKGROUND) when the thread is not in background mode.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) != 0 }
+    }
+
+    pub fn enter_background() -> bool {
+        // SAFETY: as above.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) != 0 }
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) mod prio {
+    pub fn leave_background() -> bool {
+        false
+    }
+    pub fn enter_background() -> bool {
+        false
+    }
 }
 
 /// True when `child` (a path key) is inside `root` (a path key) or equal to it.
@@ -231,6 +327,41 @@ mod tests {
         assert!(key_under("e:\\music\\a\\b.flac", "e:\\music"));
         assert!(!key_under("e:\\musicx\\b.flac", "e:\\music"));
         assert!(key_under("e:\\music\\b.flac", "e:\\"));
+        assert_eq!(path_key("\\\\?\\C:\\Music\\a.flac"), "c:\\music\\a.flac");
+        assert_eq!(path_key("\\\\?\\UNC\\Server\\Share\\a.flac"), "\\\\server\\share\\a.flac");
+        assert_eq!(path_key("\\\\Server\\Share\\a.flac"), "\\\\server\\share\\a.flac");
+    }
+
+    #[test]
+    fn percent_decoding_never_panics() {
+        assert_eq!(percent_decode("C:/x%20y/c.flac"), "C:/x y/c.flac");
+        // `%` followed by multi-byte characters (used to slice the &str at a non-boundary and panic)
+        assert_eq!(percent_decode("C:/music/100%aя.flac"), "C:/music/100%aя.flac");
+        assert_eq!(percent_decode("D:/音楽/100%日本.mp3"), "D:/音楽/100%日本.mp3");
+        assert_eq!(percent_decode("%D0%9F%D1%80%D0%B8%D0%B2%D0%B5%D1%82"), "Привет");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%4"), "%4");
+        assert_eq!(percent_decode("%zz%41"), "%zzA");
+        assert_eq!(percent_decode("%FF"), "\u{fffd}");
+    }
+
+    /// The guard leaves background mode only when the thread is in it, and puts it back.
+    #[test]
+    #[cfg(windows)]
+    fn foreground_guard_restores_background_mode() {
+        std::thread::spawn(|| {
+            assert!(!Foreground::enter().was_background(), "a normal thread: nothing to do");
+            assert!(prio::enter_background());
+            {
+                let g = Foreground::enter();
+                assert!(g.was_background());
+                assert!(!Foreground::enter().was_background(), "nested guard is a no-op");
+                assert!(!prio::leave_background(), "not in background mode while the guard lives");
+            }
+            assert!(prio::leave_background(), "back in background mode after the guard");
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

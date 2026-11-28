@@ -11,10 +11,15 @@
 //!   `set_loved`/`record_play` patch it in place.
 //! - The library never emits UI events itself: the Tauri glue emits `library:changed` /
 //!   `playlists:changed` after calling mutating methods.
+//! - Both connections are only ever locked through `Library::writer` / `Library::reader`: the
+//!   calling thread leaves Windows background mode while it holds the lock (`util::Foreground`).
+//! - **The music folder is never written.** Every file write / rename / delete of this crate goes
+//!   through `fsguard` (the `fs_write_guard`), which refuses targets inside a library root.
 //!
-//! Module map: `db` (schema/migrations) · `scan` (walk/plan/read) · `store` (row writes, albums,
-//! snapshot) · `cue` · `tags` · `albums` · `covers` · `playlists` · `f2k` · `watch` · `util` ·
-//! `loudness` (computed ReplayGain) · `autoeq` (spectra → per-album tonal-balance curves).
+//! Module map: `db` (schema/migrations/backup) · `scan` (walk/plan/read) · `rescan` (`Library::scan`,
+//! imports, moved-file relink) · `store` (row writes, albums, snapshot) · `cue` · `tags` · `albums`
+//! · `covers` · `playlists` · `f2k` · `watch` · `util` · `fsguard` · `loudness` (computed
+//! ReplayGain) · `autoeq` (spectra → per-album tonal-balance curves).
 //! See README.md for the schema and pipelines.
 
 pub mod albums;
@@ -22,13 +27,19 @@ pub mod autoeq;
 pub mod covers;
 pub mod cue;
 pub mod db;
+pub mod dupes;
 pub mod f2k;
+pub mod fsguard;
+pub mod history;
 pub mod loudness;
 pub mod mp4box;
 pub mod playlists;
+mod rescan;
 pub mod scan;
+pub mod similar;
 pub mod store;
 pub mod tags;
+pub mod tools;
 pub mod util;
 pub mod watch;
 
@@ -36,25 +47,24 @@ pub mod watch;
 pub(crate) mod testutil;
 
 pub use autoeq::{AnalysisJob, AnalysisTrack, AutoEqPick, TrackSpectrum};
+pub use db::{LibraryOpenError, OpenReport};
 pub use f2k::{F2kImportReport, F2kPlaylistReport};
 pub use loudness::{LoudnessJob, LoudnessTrack, TrackLoudness};
 pub use playlists::M3uImportStats;
-pub use scan::ScanReport;
+pub use scan::{ScanCancelled, ScanIo, ScanReport};
 pub use watch::RootWatcher;
 
 use anyhow::{anyhow, Result};
 use covers::{ArtSource, CustomCovers};
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, MutexGuard, RwLock};
 use rayon::prelude::*;
 use riff_core::{LibrarySnapshot, Playlist, PlaylistId, ScanPhase, ScanProgress, Track, TrackDetails, TrackId};
 use rusqlite::{params, Connection, OptionalExtension};
-use scan::{ExistingRow, Job, Walked};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
-use util::{key_under, path_key};
+use util::{path_key, Foreground};
 
 /// Where the library keeps its files. `Default` = riff_core::paths (portable data dir).
 #[derive(Debug, Clone)]
@@ -106,6 +116,34 @@ struct SnapCache {
     index: Arc<HashMap<TrackId, usize>>,
 }
 
+/// A locked connection, handed out by `Library::writer` / `Library::reader` only. The calling
+/// thread is out of Windows background mode for as long as it holds the lock (see
+/// [`util::Foreground`]); the lock is released first, then the mode is restored.
+pub(crate) struct Conn<'a> {
+    conn: MutexGuard<'a, Connection>,
+    _fg: Foreground,
+}
+
+impl std::ops::Deref for Conn<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+impl std::ops::DerefMut for Conn<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+}
+
+/// `art_memo` is cleared when it grows past this (keys come from the UI; bogus ones are memoized
+/// as "no art" too).
+const ART_MEMO_MAX: usize = 16_384;
+
+/// A `-wal` file larger than this is folded into the database when the library is idle.
+const WAL_CHECKPOINT_BYTES: u64 = 1 << 20;
+
 pub struct Library {
     paths: LibraryPaths,
     write: Mutex<Connection>,
@@ -119,76 +157,57 @@ pub struct Library {
     art_memo: Mutex<HashMap<(String, bool), Option<ArtSource>>>,
     /// Auto-EQ curves + overrides for the resolver (lazy; dropped on change).
     auto_eq: RwLock<Option<Arc<autoeq::AutoEqCache>>>,
-}
-
-/// Moved/renamed file detection. A new path (no DB row) whose single whole-file row is about to
-/// be written takes over a vanished row (path gone, under a root that was walked) when the
-/// extension and byte size are equal and the duration differs by < 1 s — unique matches only.
-/// The old row's path is rewritten in place, so the following upsert updates it and the track
-/// keeps its id, play count, loved flag and playlist membership. Returns the old path keys.
-fn relink_moved(
-    tx: &rusqlite::Transaction,
-    rows: &[store::TrackRow],
-    existing: &HashMap<String, Vec<ExistingRow>>,
-    seen: &HashSet<&str>,
-    walked_roots: &[String],
-) -> Result<HashSet<String>> {
-    let mut moved = HashSet::new();
-    let ext = |k: &str| Path::new(k).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-    // (size, ext) → vanished candidates
-    let mut cands: HashMap<(i64, String), Vec<(&String, &ExistingRow)>> = HashMap::new();
-    for (k, rs) in existing {
-        if seen.contains(k.as_str()) || rs.len() != 1 || rs[0].cue_index != 0 || !rs[0].in_library {
-            continue;
-        }
-        if !walked_roots.iter().any(|r| key_under(k, r)) || Path::new(&rs[0].path).exists() {
-            continue;
-        }
-        cands.entry((rs[0].size, ext(k))).or_default().push((k, &rs[0]));
-    }
-    if cands.is_empty() {
-        return Ok(moved);
-    }
-    // count new rows per (size, ext) so ambiguous groups (e.g. two identical copies) are skipped
-    let new_rows: Vec<&store::TrackRow> =
-        rows.iter().filter(|r| r.cue_index == 0 && !existing.contains_key(&r.path_key)).collect();
-    let mut per_sig: HashMap<(i64, String), usize> = HashMap::new();
-    for r in &new_rows {
-        *per_sig.entry((r.file_size as i64, ext(&r.path_key))).or_default() += 1;
-    }
-    let mut st = tx.prepare_cached("UPDATE tracks SET path=?2, path_key=?3, missing=0 WHERE id=?1")?;
-    for r in new_rows {
-        let sig = (r.file_size as i64, ext(&r.path_key));
-        if per_sig.get(&sig) != Some(&1) {
-            continue;
-        }
-        let Some(list) = cands.get(&sig) else { continue };
-        let m: Vec<&(&String, &ExistingRow)> = list.iter().filter(|(_, e)| (e.duration - r.duration).abs() < 1.0).collect();
-        if let [(old_key, e)] = m[..] {
-            st.execute(params![e.id, r.path, r.path_key])?;
-            log::info!("moved: {} → {}", e.path, r.path);
-            moved.insert((*old_key).clone());
-        }
-    }
-    Ok(moved)
+    /// Feature matrix for similar tracks / radio (lazy; keyed by a DB fingerprint), see similar.rs.
+    similar: similar::SimilarCache,
+    /// Library tools (history version + stats cache), see tools.rs.
+    tools: tools::ToolsState,
+    /// This library's entry in the `fs_write_guard` registry (own folders + library roots).
+    guard: fsguard::Registration,
+    /// File-system access of the scanner (replaceable for fault injection).
+    scan_io: RwLock<Arc<dyn ScanIo>>,
+    /// `cancel_scan` was called for the scan in flight.
+    cancel: AtomicBool,
+    /// `shutdown` ran (clean flag written).
+    closed: AtomicBool,
+    open_report: OpenReport,
 }
 
 fn progress_of(phase: ScanPhase, done: u64, total: u64, current: Option<String>) -> ScanProgress {
     ScanProgress { phase, done, total, current_path: current }
 }
 
+fn open_err(e: anyhow::Error) -> LibraryOpenError {
+    match e.downcast::<rusqlite::Error>() {
+        Ok(e) => e.into(),
+        Err(e) => LibraryOpenError::Corrupt(format!("{e:#}")),
+    }
+}
+
 impl Library {
     /// Open (or create) the library at the default portable location.
-    pub fn open_default() -> Result<Self> {
+    pub fn open_default() -> std::result::Result<Self, LibraryOpenError> {
         Self::open(LibraryPaths::default())
     }
 
     /// Open (or create + migrate) a library. Creates the built-in auto playlists on first run.
-    pub fn open(paths: LibraryPaths) -> Result<Self> {
-        let write = db::open(&paths.db, true)?;
+    ///
+    /// Fails with a typed [`LibraryOpenError`] (it converts into `anyhow::Error` with `?` and can
+    /// be recovered with `downcast_ref`): a database from a newer build, a corrupt or locked file,
+    /// an I/O problem. Before a schema migration the database is backed up next to itself; after
+    /// an unclean shutdown it is checked first (see `db.rs`).
+    pub fn open(paths: LibraryPaths) -> std::result::Result<Self, LibraryOpenError> {
+        // Own folders first: from here on every file write of this library is judged by the guard.
+        let db_dir = paths.db.parent().map(Path::to_path_buf).unwrap_or_default();
+        let guard = fsguard::register(&[&db_dir, &paths.covers_cache, &paths.custom_covers]);
+        let (write, open_report) = db::open_report(&paths.db, true)?;
         let read = db::open(&paths.db, false)?;
-        playlists::ensure_auto_playlists(&write)?;
-        let custom_on = db::get_setting(&write, "custom_covers")?.map(|v| v != "0" && v != "false").unwrap_or(true);
+        playlists::ensure_auto_playlists(&write).map_err(open_err)?;
+        let custom_on = db::get_setting(&write, "custom_covers").map_err(open_err)?.map(|v| v != "0" && v != "false").unwrap_or(true);
+        let roots: Vec<String> =
+            db::get_setting(&write, "roots").map_err(open_err)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        guard.set_roots(fsguard::RootSlot::Stored, &roots);
+        // The database itself must not live inside the music folder either.
+        fsguard::check(&paths.db)?;
         let custom = Arc::new(CustomCovers::load(&paths.custom_covers));
         Ok(Library {
             paths,
@@ -202,6 +221,13 @@ impl Library {
             custom_on: AtomicBool::new(custom_on),
             art_memo: Mutex::new(HashMap::new()),
             auto_eq: RwLock::new(None),
+            similar: Default::default(),
+            tools: Default::default(),
+            guard,
+            scan_io: RwLock::new(Arc::new(scan::RealIo)),
+            cancel: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            open_report,
         })
     }
 
@@ -209,21 +235,92 @@ impl Library {
         &self.paths
     }
 
+    /// What opening did: schema version found, backup written before migrating, whether the
+    /// previous run ended uncleanly and the integrity check ran.
+    pub fn open_report(&self) -> &OpenReport {
+        &self.open_report
+    }
+
+    /// The writer connection, locked (the thread leaves background mode first).
+    pub(crate) fn writer(&self) -> Conn<'_> {
+        let fg = Foreground::enter();
+        Conn { conn: self.write.lock(), _fg: fg }
+    }
+
+    /// The reader connection, locked (the thread leaves background mode first).
+    pub(crate) fn reader(&self) -> Conn<'_> {
+        let fg = Foreground::enter();
+        Conn { conn: self.read.lock(), _fg: fg }
+    }
+
     fn invalidate(&self) {
-        self.gen.fetch_add(1, Ordering::SeqCst);
-        *self.snap.write() = None;
+        {
+            // generation bump and cache drop are one step for `cache()` (which re-checks the
+            // generation under the same lock before it stores a freshly built snapshot)
+            let mut g = self.snap.write();
+            self.gen.fetch_add(1, Ordering::SeqCst);
+            *g = None;
+        }
         self.art_memo.lock().clear();
+    }
+
+    // ------------------------------------------------------------ maintenance & shutdown
+
+    /// Size of the `-wal` file in bytes (0 = none).
+    pub fn wal_size(&self) -> u64 {
+        let mut p = self.paths.db.clone().into_os_string();
+        p.push("-wal");
+        std::fs::metadata(PathBuf::from(p)).map(|m| m.len()).unwrap_or(0)
+    }
+
+    /// Fold the write-ahead log into the database file and truncate it (`wal_checkpoint(TRUNCATE)`).
+    /// Cheap when the log is empty. Returns `false` when another connection was reading and the
+    /// log could not be reset this time.
+    pub fn checkpoint(&self) -> Result<bool> {
+        let w = self.writer();
+        // our own reader must not be in the middle of a statement; another thread's read simply
+        // makes this a partial checkpoint
+        let _r = self.read.try_lock();
+        db::checkpoint(&w)
+    }
+
+    /// Idle-time maintenance (after a scan, after an analysis pass, on a timer if the glue likes):
+    /// checkpoint when the `-wal` file has grown past 1 MB. Errors are logged, never returned.
+    pub fn maintain(&self) {
+        let size = self.wal_size();
+        if size > WAL_CHECKPOINT_BYTES {
+            match self.checkpoint() {
+                Ok(done) => log::debug!("library db: checkpoint of a {} KB wal (complete: {done})", size / 1024),
+                Err(e) => log::warn!("library db: checkpoint failed: {e:#}"),
+            }
+        }
+    }
+
+    /// Clean shutdown: fold the WAL into the database, truncate it and clear the dirty flag, so
+    /// the next start skips the integrity check. Idempotent; also runs when the `Library` is
+    /// dropped. Call it from the app's exit path (a process that exits without dropping the
+    /// library would otherwise look like a crash to the next start — harmless, but the next open
+    /// then runs `quick_check`).
+    pub fn shutdown(&self) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let w = self.writer();
+        let _r = self.read.try_lock();
+        if let Err(e) = db::mark_clean(&w) {
+            log::warn!("library db: clean shutdown failed: {e:#}");
+        }
     }
 
     // ------------------------------------------------------------ settings & roots
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
-        db::get_setting(&self.read.lock(), key)
+        db::get_setting(&self.reader(), key)
     }
 
     /// Set (`Some`) or delete (`None`) a setting. `custom_covers` = "1"/"0" toggles stylized covers.
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
-        db::set_setting(&self.write.lock(), key, value)?;
+        db::set_setting(&self.writer(), key, value)?;
         if key == "custom_covers" {
             self.custom_on.store(value.map(|v| v != "0" && v != "false").unwrap_or(true), Ordering::SeqCst);
             self.invalidate();
@@ -246,333 +343,20 @@ impl Library {
                 clean.push(r);
             }
         }
-        db::set_setting(&self.write.lock(), "roots", Some(&serde_json::to_string(&clean)?))?;
+        // Riff's own data folders are not music folders: with one of them as a root every write
+        // into it would (rightly) be refused by the write guard — covers could not be cached, and
+        // a database sitting directly in a root could not be opened again.
+        for r in &clean {
+            let rk = path_key(&util::absolutize(Path::new(r)).to_string_lossy());
+            let own = [self.paths.db.parent().unwrap_or(Path::new("")), &self.paths.covers_cache, &self.paths.custom_covers];
+            if let Some(o) = own.iter().find(|o| path_key(&util::absolutize(o).to_string_lossy()) == rk) {
+                return Err(anyhow!("{} is Riff's own data folder and cannot be a library folder", o.display()));
+            }
+        }
+        self.guard.set_roots(fsguard::RootSlot::Stored, &clean);
+        db::set_setting(&self.writer(), "roots", Some(&serde_json::to_string(&clean)?))?;
         self.invalidate();
         Ok(())
-    }
-
-    fn under_roots(&self, key: &str, root_keys: &[String]) -> bool {
-        let _ = self;
-        root_keys.iter().any(|r| key_under(key, r))
-    }
-
-    // ------------------------------------------------------------ scan
-
-    /// Incremental (or full) scan of the stored roots.
-    pub fn rescan(&self, full: bool, progress: impl Fn(ScanProgress) + Sync) -> Result<ScanReport> {
-        let roots = self.roots()?;
-        self.scan(&roots, full, progress)
-    }
-
-    /// Scan `roots` (also used as the in-library set: tracks outside them leave the library).
-    /// `full = true` rereads tags of every file; otherwise only new/changed files are read.
-    /// Blocks the calling thread (run it on a worker thread); reads stay available meanwhile.
-    pub fn scan(&self, roots: &[String], full: bool, progress: impl Fn(ScanProgress) + Sync) -> Result<ScanReport> {
-        let _guard = self.scan_lock.lock();
-        let t0 = Instant::now();
-        let mut rep = ScanReport { full, ..Default::default() };
-        progress(progress_of(ScanPhase::Walking, 0, 0, None));
-        let walked = scan::walk(roots, &|n| progress(progress_of(ScanPhase::Walking, n, 0, None)));
-        let plans = scan::plan_cues(&walked);
-        rep.walk_ms = t0.elapsed().as_millis() as u64;
-        rep.audio_files = walked.audio.len();
-        rep.cue_sheets = plans.sheets_total;
-        rep.cue_image_sheets = plans.image_sheets;
-        rep.cue_images = plans.by_image.len();
-        rep.unresolved_cues = plans.unresolved.clone();
-        let root_keys: Vec<String> = roots.iter().map(|r| path_key(r)).collect();
-
-        // existing rows
-        let existing = self.existing_rows()?;
-
-        // diff
-        let mut jobs: Vec<Job> = Vec::new();
-        let mut revive: Vec<i64> = Vec::new();
-        let mut seen: HashSet<&str> = HashSet::with_capacity(walked.audio.len());
-        for f in &walked.audio {
-            seen.insert(f.key.as_str());
-            let job = match plans.by_image.get(&f.key) {
-                Some(p) => Job::Image(f.clone(), p.clone()),
-                None => Job::Normal(f.clone()),
-            };
-            let ex = existing.get(&f.key);
-            if !full && scan::is_unchanged(&job, ex) {
-                rep.unchanged += 1;
-                for r in ex.into_iter().flatten() {
-                    if r.missing || !r.in_library {
-                        revive.push(r.id);
-                    }
-                }
-            } else {
-                jobs.push(job);
-            }
-        }
-
-        // read tags in parallel
-        let t1 = Instant::now();
-        let total = jobs.len() as u64;
-        let done = AtomicU64::new(0);
-        progress(progress_of(ScanPhase::Reading, 0, total, None));
-        let rows: Vec<Vec<store::TrackRow>> = jobs
-            .par_iter()
-            .map(|j| {
-                let art = scan::wants_embedded_art(&walked.images, &j.file().dir);
-                let r = scan::build_rows(j, art, true);
-                let d = done.fetch_add(1, Ordering::Relaxed) + 1;
-                if d.is_multiple_of(25) || d == total {
-                    progress(progress_of(ScanPhase::Reading, d, total, Some(j.file().path_s.clone())));
-                }
-                r
-            })
-            .collect();
-        rep.read_files = jobs.len();
-        rep.read_ms = t1.elapsed().as_millis() as u64;
-
-        // write
-        let t2 = Instant::now();
-        {
-            let mut conn = self.write.lock();
-            let tx = conn.transaction()?;
-            let flat: Vec<store::TrackRow> = rows.into_iter().flatten().collect();
-            // moved/renamed files take over their old row (keeps id, stats, playlist membership)
-            let moved = relink_moved(&tx, &flat, &existing, &seen, &walked.walked_roots)?;
-            rep.moved = moved.len();
-            let (a, u) = store::upsert_tracks(&tx, &flat)?;
-            rep.added = a;
-            rep.updated = u;
-            // stale rows of re-read paths (cue added/removed/changed)
-            let mut stale: Vec<i64> = Vec::new();
-            for j in &jobs {
-                let Some(ex) = existing.get(&j.file().key) else { continue };
-                match j {
-                    Job::Normal(_) => stale.extend(ex.iter().filter(|r| r.cue_index != 0).map(|r| r.id)),
-                    Job::Image(_, p) => {
-                        let want: HashSet<i64> = p.spans.iter().map(|s| s.track.number.max(1) as i64).collect();
-                        stale.extend(ex.iter().filter(|r| !want.contains(&r.cue_index)).map(|r| r.id));
-                    }
-                }
-            }
-            store::delete_tracks(&tx, &stale)?;
-            rep.removed += stale.len();
-            {
-                let mut st = tx.prepare_cached("UPDATE tracks SET missing=0, in_library=1 WHERE id=?1")?;
-                for id in &revive {
-                    st.execute([id])?;
-                }
-            }
-            // vanished files / files outside roots
-            let precious = store::precious_ids(&tx)?;
-            let mut del: Vec<i64> = Vec::new();
-            {
-                let mut miss = tx.prepare_cached("UPDATE tracks SET missing=?2 WHERE id=?1")?;
-                let mut out_lib = tx.prepare_cached("UPDATE tracks SET in_library=0 WHERE id=?1")?;
-                for (key, rs) in &existing {
-                    if seen.contains(key.as_str()) || moved.contains(key.as_str()) {
-                        continue;
-                    }
-                    for r in rs {
-                        if r.in_library {
-                            if self.under_roots(key, &walked.walked_roots) {
-                                if precious.contains(&r.id) {
-                                    if !r.missing {
-                                        miss.execute(params![r.id, true])?;
-                                        rep.marked_missing += 1;
-                                    }
-                                } else {
-                                    del.push(r.id);
-                                }
-                            } else if !self.under_roots(key, &root_keys) {
-                                if precious.contains(&r.id) {
-                                    out_lib.execute([r.id])?;
-                                } else {
-                                    del.push(r.id);
-                                }
-                            } // else: root offline → leave untouched
-                        } else {
-                            let exists = Path::new(&r.path).is_file();
-                            if !exists && !precious.contains(&r.id) {
-                                del.push(r.id);
-                            } else if exists == r.missing {
-                                miss.execute(params![r.id, !exists])?;
-                            }
-                        }
-                    }
-                }
-            }
-            store::delete_tracks(&tx, &del)?;
-            rep.removed += del.len();
-            rep.write_ms = t2.elapsed().as_millis() as u64;
-            let t3 = Instant::now();
-            (rep.albums_total, rep.albums_changed) = store::rebuild_albums(&tx, &walked.images)?;
-            rep.albums_ms = t3.elapsed().as_millis() as u64;
-            tx.commit()?;
-            rep.tracks_total = conn.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))? as usize;
-            rep.cue_tracks = conn.query_row("SELECT COUNT(*) FROM tracks WHERE cue_index>0", [], |r| r.get::<_, i64>(0))? as usize;
-        }
-        self.invalidate();
-        rep.total_ms = t0.elapsed().as_millis() as u64;
-        progress(progress_of(ScanPhase::Done, total, total, None));
-        log::info!(
-            "scan done: {} files, {} read, {} unchanged, +{} ~{} -{} ({} ms)",
-            rep.audio_files,
-            rep.read_files,
-            rep.unchanged,
-            rep.added,
-            rep.updated,
-            rep.removed,
-            rep.total_ms
-        );
-        Ok(rep)
-    }
-
-    fn existing_rows(&self) -> Result<HashMap<String, Vec<ExistingRow>>> {
-        let conn = self.read.lock();
-        let mut st = conn.prepare(
-            "SELECT id, path_key, cue_index, file_mtime, file_size, cue_sig, missing, in_library, path, duration FROM tracks",
-        )?;
-        let mut out: HashMap<String, Vec<ExistingRow>> = HashMap::new();
-        let mut rows = st.query([])?;
-        while let Some(r) = rows.next()? {
-            out.entry(r.get(1)?).or_default().push(ExistingRow {
-                id: r.get(0)?,
-                cue_index: r.get(2)?,
-                mtime: r.get(3)?,
-                size: r.get(4)?,
-                cue_sig: r.get(5)?,
-                missing: r.get(6)?,
-                in_library: r.get(7)?,
-                path: r.get(8)?,
-                duration: r.get(9)?,
-            });
-        }
-        Ok(out)
-    }
-
-    fn ids_for_key(&self, key: &str) -> Result<Vec<(TrackId, i64)>> {
-        let conn = self.read.lock();
-        let mut st = conn.prepare_cached("SELECT id, cue_index FROM tracks WHERE path_key=?1 ORDER BY cue_index")?;
-        let v = st.query_map([key], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-        Ok(v)
-    }
-
-    /// Expand dropped paths into audio files in order (folders recursively, sorted by path;
-    /// a `.cue` expands to the files it references).
-    fn expand_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
-        let mut out: Vec<PathBuf> = Vec::new();
-        let push = |p: PathBuf, out: &mut Vec<PathBuf>| {
-            let k = path_key(&p.to_string_lossy());
-            if !out.iter().any(|x| path_key(&x.to_string_lossy()) == k) {
-                out.push(p);
-            }
-        };
-        for p in paths {
-            let p = util::absolutize(p);
-            if p.is_dir() {
-                let mut files: Vec<PathBuf> = walkdir::WalkDir::new(&p)
-                    .sort_by_file_name()
-                    .into_iter()
-                    .filter_map(|e| e.ok())
-                    .filter(|e| e.file_type().is_file() && util::is_audio(e.path()))
-                    .map(|e| e.into_path())
-                    .collect();
-                files.sort_by_key(|f| f.to_string_lossy().to_lowercase());
-                for f in files {
-                    push(f, &mut out);
-                }
-            } else if util::is_cue(&p) {
-                let Ok(sheet) = cue::read_cue(&p) else { continue };
-                let mut w = Walked::default();
-                if let Some(d) = p.parent() {
-                    w.add_dir_listing(d);
-                }
-                let dir_audio: Vec<PathBuf> = w.audio.iter().map(|f| f.path.clone()).collect();
-                for f in &sheet.files {
-                    if let Some(img) = cue::resolve_file(&p, &f.name, sheet.files.len() == 1, &dir_audio) {
-                        push(img, &mut out);
-                    }
-                }
-            } else if util::is_audio(&p) && p.is_file() {
-                push(p, &mut out);
-            }
-        }
-        out
-    }
-
-    /// Index specific files (not yet in the DB). Tracks outside the roots get `in_library = 0`.
-    fn index_files(&self, files: &[PathBuf]) -> Result<usize> {
-        if files.is_empty() {
-            return Ok(0);
-        }
-        let mut w = Walked::default();
-        let mut dirs: Vec<PathBuf> = files.iter().filter_map(|f| f.parent().map(|d| d.to_path_buf())).collect();
-        dirs.sort();
-        dirs.dedup();
-        for d in &dirs {
-            w.add_dir_listing(d);
-        }
-        let plans = scan::plan_cues(&w);
-        let root_keys: Vec<String> = self.roots()?.iter().map(|r| path_key(r)).collect();
-        let jobs: Vec<Job> = files
-            .iter()
-            .filter_map(|f| {
-                let wf = scan::WalkFile::from_path(f)?;
-                Some(match plans.by_image.get(&wf.key) {
-                    Some(p) => Job::Image(wf, p.clone()),
-                    None => Job::Normal(wf),
-                })
-            })
-            .collect();
-        let rows: Vec<store::TrackRow> = jobs
-            .par_iter()
-            .flat_map_iter(|j| {
-                let art = scan::wants_embedded_art(&w.images, &j.file().dir);
-                let in_lib = self.under_roots(&j.file().key, &root_keys);
-                scan::build_rows(j, art, in_lib)
-            })
-            .collect();
-        {
-            let mut conn = self.write.lock();
-            let tx = conn.transaction()?;
-            store::upsert_tracks(&tx, &rows)?;
-            // a file that turned out to be a CUE image must not keep a whole-file row
-            for j in &jobs {
-                if let Job::Image(f, _) = j {
-                    let ids: Vec<i64> = tx
-                        .prepare_cached("SELECT id FROM tracks WHERE path_key=?1 AND cue_index=0")?
-                        .query_map([&f.key], |r| r.get(0))?
-                        .collect::<rusqlite::Result<_>>()?;
-                    store::delete_tracks(&tx, &ids)?;
-                }
-            }
-            store::rebuild_albums(&tx, &w.images)?;
-            tx.commit()?;
-        }
-        self.invalidate();
-        Ok(rows.len())
-    }
-
-    /// Files/folders dropped from Explorer → indexed if new → track ids in drop order.
-    ///
-    /// Decision: files outside the library roots are indexed with `in_library = false`: they are
-    /// part of `snapshot().tracks` (so playlists/queue can show and play them) but not of any
-    /// album, so they don't appear in the library view or the "all" auto playlist. A later scan
-    /// that covers them (roots changed) turns them into normal library tracks with the same ids.
-    pub fn import_paths(&self, paths: &[PathBuf]) -> Result<Vec<TrackId>> {
-        let files = Self::expand_paths(paths);
-        let mut new_files = Vec::new();
-        for f in &files {
-            if self.ids_for_key(&path_key(&f.to_string_lossy()))?.is_empty() {
-                new_files.push(f.clone());
-            }
-        }
-        self.index_files(&new_files)?;
-        let mut out = Vec::new();
-        for f in &files {
-            let ids = self.ids_for_key(&path_key(&f.to_string_lossy()))?;
-            let has_cue = ids.iter().any(|(_, c)| *c > 0);
-            out.extend(ids.into_iter().filter(|(_, c)| !has_cue || *c > 0).map(|(id, _)| id));
-        }
-        Ok(out)
     }
 
     // ------------------------------------------------------------ snapshot & tracks
@@ -591,6 +375,8 @@ impl Library {
         if let Some(c) = self.snap.read().as_ref() {
             return Ok((c.snap.clone(), c.index.clone()));
         }
+        // building holds `build_lock` (+ the reader): not in background mode
+        let _fg = Foreground::enter();
         let _b = self.build_lock.lock();
         if let Some(c) = self.snap.read().as_ref() {
             return Ok((c.snap.clone(), c.index.clone()));
@@ -599,13 +385,17 @@ impl Library {
         let custom = self.custom.read().clone();
         let roots = self.root_list();
         let snap = {
-            let conn = self.read.lock();
+            let conn = self.reader();
             store::load_snapshot(&conn, roots, self.custom_on.load(Ordering::SeqCst).then_some(&*custom))?
         };
         let index: HashMap<TrackId, usize> = snap.tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
         let (snap, index) = (Arc::new(snap), Arc::new(index));
-        if self.gen.load(Ordering::SeqCst) == gen {
-            *self.snap.write() = Some(SnapCache { snap: snap.clone(), index: index.clone() });
+        {
+            // check + store under the lock that `invalidate` / `patch_tracks` bump the generation under
+            let mut g = self.snap.write();
+            if self.gen.load(Ordering::SeqCst) == gen {
+                *g = Some(SnapCache { snap: snap.clone(), index: index.clone() });
+            }
         }
         Ok((snap, index))
     }
@@ -620,33 +410,60 @@ impl Library {
         Ok(idx.get(&id).map(|i| s.tracks[*i].clone()))
     }
 
-    /// Patch one cached track in place (no full rebuild).
-    fn patch_track(&self, id: TrackId, f: impl FnOnce(&mut Track)) {
+    /// Is there a track row with this id? (No clone of the track.)
+    pub fn exists(&self, id: TrackId) -> Result<bool> {
+        Ok(self.cache()?.1.contains_key(&id))
+    }
+
+    /// Look at one track without cloning it.
+    pub fn with_track<T>(&self, id: TrackId, f: impl FnOnce(&Track) -> T) -> Result<Option<T>> {
+        let (s, idx) = self.cache()?;
+        Ok(idx.get(&id).map(|i| f(&s.tracks[*i])))
+    }
+
+    /// Patch cached tracks in place (no rebuild from the database). One generation bump and at
+    /// most one copy of the snapshot (only when somebody else still holds the old `Arc`) for the
+    /// whole batch.
+    fn patch_tracks(&self, ids: &[TrackId], mut f: impl FnMut(&mut Track)) {
         let mut g = self.snap.write();
         // Also makes a snapshot being built concurrently (from pre-patch rows) not get cached.
         self.gen.fetch_add(1, Ordering::SeqCst);
         if let Some(c) = g.as_mut() {
-            if let Some(i) = c.index.get(&id).copied() {
-                f(&mut Arc::make_mut(&mut c.snap).tracks[i]);
+            let hits: Vec<usize> = ids.iter().filter_map(|id| c.index.get(id).copied()).collect();
+            if !hits.is_empty() {
+                let snap = Arc::make_mut(&mut c.snap);
+                for i in hits {
+                    f(&mut snap.tracks[i]);
+                }
             }
         }
     }
 
+    /// Patch one cached track in place.
+    fn patch_track(&self, id: TrackId, f: impl FnOnce(&mut Track)) {
+        let mut f = Some(f);
+        self.patch_tracks(&[id], |t| {
+            if let Some(f) = f.take() {
+                f(t)
+            }
+        });
+    }
+
     /// Everything the engine needs to open the track.
     pub fn resolve_source(&self, id: TrackId) -> Result<Option<TrackSource>> {
-        Ok(self.track(id)?.map(|t| TrackSource {
+        self.with_track(id, |t| TrackSource {
             id,
             path: PathBuf::from(&t.path),
             cue_start: t.cue_start,
             cue_end: t.cue_end,
             duration: t.duration,
-            codec: t.codec,
+            codec: t.codec.clone(),
             sample_rate: t.sample_rate,
             rg_track_gain: t.rg_track_gain,
             rg_album_gain: t.rg_album_gain,
             rg_track_peak: t.rg_track_peak,
             rg_album_peak: t.rg_album_peak,
-        }))
+        })
     }
 
     /// Track + all raw tags (re-read from the file) + file size/mtime.
@@ -654,21 +471,23 @@ impl Library {
         let track = self.track(id)?.ok_or_else(|| anyhow!("track not found: {id}"))?;
         let p = Path::new(&track.path);
         let mut tags = tags::read_raw_tags(p);
-        let (cue_path, cue_index): (Option<String>, i64) = self.read.lock().query_row(
+        let (cue_path, cue_index): (Option<String>, i64) = self.reader().query_row(
             "SELECT cue_path, cue_index FROM tracks WHERE id=?1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         if let Some(c) = cue_path {
             tags.insert("CUESHEET_FILE".into(), vec![c]);
-            tags.insert("CUESHEET_TRACK".into(), vec![cue_index.to_string()]);
+            if cue_index > 0 {
+                tags.insert("CUESHEET_TRACK".into(), vec![cue_index.to_string()]);
+            }
         }
         let (mtime, size, _) = util::file_stat(p).unwrap_or((0, 0, 0));
         Ok(TrackDetails { track, tags, file_size: size, modified_at: mtime })
     }
 
     pub fn set_loved(&self, id: TrackId, loved: bool) -> Result<()> {
-        self.write.lock().execute("UPDATE tracks SET loved=?2 WHERE id=?1", params![id, loved])?;
+        self.writer().execute("UPDATE tracks SET loved=?2 WHERE id=?1", params![id, loved])?;
         self.patch_track(id, |t| t.loved = loved);
         Ok(())
     }
@@ -676,7 +495,7 @@ impl Library {
     /// Count a play: `play_count += 1`, `last_played = now`.
     pub fn record_play(&self, id: TrackId) -> Result<()> {
         let now = util::now_ms();
-        self.write.lock().execute("UPDATE tracks SET play_count=play_count+1, last_played=?2 WHERE id=?1", params![id, now])?;
+        self.writer().execute("UPDATE tracks SET play_count=play_count+1, last_played=?2 WHERE id=?1", params![id, now])?;
         self.patch_track(id, |t| {
             t.play_count += 1;
             t.last_played = Some(now);
@@ -688,14 +507,17 @@ impl Library {
 
     pub fn get_waveform(&self, id: TrackId) -> Result<Option<Vec<f32>>> {
         let b: Option<Vec<u8>> =
-            self.read.lock().query_row("SELECT peaks FROM waveforms WHERE track_id=?1", [id], |r| r.get(0)).optional()?;
+            self.reader().query_row("SELECT peaks FROM waveforms WHERE track_id=?1", [id], |r| r.get(0)).optional()?;
         Ok(b.map(|b| b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()))
     }
 
+    /// Cache the waveform of an existing track (an id that is gone by now is ignored — nothing
+    /// may be stored under an id no row owns).
     pub fn put_waveform(&self, id: TrackId, peaks: &[f32]) -> Result<()> {
         let b: Vec<u8> = peaks.iter().flat_map(|v| v.to_le_bytes()).collect();
-        self.write.lock().execute(
-            "INSERT INTO waveforms(track_id, peaks) VALUES(?1,?2) ON CONFLICT(track_id) DO UPDATE SET peaks=excluded.peaks",
+        self.writer().execute(
+            "INSERT INTO waveforms(track_id, peaks) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM tracks WHERE id=?1)
+             ON CONFLICT(track_id) DO UPDATE SET peaks=excluded.peaks",
             params![id, b],
         )?;
         Ok(())
@@ -713,12 +535,16 @@ impl Library {
             return v.clone();
         }
         let id: i64 = key.strip_prefix('a')?.split('-').next()?.parse().ok()?;
-        let info = store::album_art_info(&self.read.lock(), id).ok().flatten();
+        let info = store::album_art_info(&self.reader(), id).ok().flatten();
         let src = info.and_then(|i| {
             let custom = if custom_on { self.custom.read().lookup(&i.artist, &i.title).map(ArtSource::Custom) } else { None };
             custom.or(i.art_path.map(|p| ArtSource::File(p.into()))).or(i.art_track.map(|p| ArtSource::Embedded(p.into())))
         });
-        self.art_memo.lock().insert(mk, src.clone());
+        let mut memo = self.art_memo.lock();
+        if memo.len() >= ART_MEMO_MAX {
+            memo.clear();
+        }
+        memo.insert(mk, src.clone());
         src
     }
 
@@ -753,29 +579,30 @@ impl Library {
     /// Delete cached thumbnails whose album cover key is gone (art changed → new key, album
     /// removed) plus leftover temp files, so `covers/` does not grow forever.
     /// Returns `(files, bytes)` removed. Custom-cover masters (`covers/custom/`) are kept.
+    ///
+    /// Safety: only regular files *directly inside* the cover cache folder whose name has the
+    /// shape this crate gives its thumbnails (`a<album id>-<8 hex>…-<bucket>.jpg`, or a temp file
+    /// of one) are considered; links and sub-folders are never followed; every delete passes the
+    /// `fs_write_guard`, so even a cache folder mis-configured to be the music folder loses nothing.
     pub fn prune_cover_cache(&self) -> Result<(usize, u64)> {
         let valid: HashSet<String> = {
-            let c = self.read.lock();
+            let c = self.reader();
             let mut st = c.prepare("SELECT cover_key FROM albums")?;
             let v = st.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?;
             v
         };
-        let (mut n, mut bytes) = (0usize, 0u64);
-        let Ok(rd) = std::fs::read_dir(&self.paths.covers_cache) else { return Ok((0, 0)) };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let Ok(m) = e.metadata() else { continue };
-            if !m.is_file() {
-                continue;
-            }
-            // `<a12-deadbeef>[-c1234abcd][-c]-<bucket>.jpg` → base key = first two '-' parts
-            let base: String = name.splitn(3, '-').take(2).collect::<Vec<_>>().join("-");
-            let stale = name.contains(".tmp") || (name.ends_with(".jpg") && !valid.contains(&base));
-            if stale && std::fs::remove_file(e.path()).is_ok() {
-                n += 1;
-                bytes += m.len();
-            }
-        }
+        let dir = &self.paths.covers_cache;
+        let now = std::time::SystemTime::now();
+        let (n, bytes) = fsguard::remove_files_in(dir, |name| match covers::cache_file_kind(name) {
+            Some(covers::CacheFile::Thumb(base)) => !valid.contains(base),
+            // a temp file may belong to a thumbnail being written right now: only old ones go
+            Some(covers::CacheFile::Temp) => std::fs::metadata(dir.join(name))
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|age| age.as_secs() > 600),
+            None => false,
+        });
         if n > 0 {
             log::info!("cover cache: removed {n} stale files ({} KB)", bytes / 1024);
         }
@@ -785,25 +612,21 @@ impl Library {
     /// Reload the custom covers index (after files in `custom_covers/` changed).
     pub fn reload_custom_covers(&self) {
         *self.custom.write() = Arc::new(CustomCovers::load(&self.paths.custom_covers));
-        let _ = std::fs::remove_dir_all(self.paths.covers_cache.join("custom"));
-        if let Ok(rd) = std::fs::read_dir(&self.paths.covers_cache) {
-            for e in rd.flatten() {
-                if e.file_name().to_string_lossy().contains("-c-") {
-                    let _ = std::fs::remove_file(e.path());
-                }
-            }
-        }
+        // masters of the custom covers + thumbnails derived from them (regular files only, the
+        // folders stay)
+        fsguard::remove_files_in(&self.paths.covers_cache.join("custom"), |name| name.ends_with(".jpg") || name.contains(".tmp"));
+        fsguard::remove_files_in(&self.paths.covers_cache, |name| name.contains("-c-") && covers::cache_file_kind(name).is_some());
         self.invalidate();
     }
 
     // ------------------------------------------------------------ playlists
 
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
-        playlists::list(&self.read.lock())
+        playlists::list(&self.reader())
     }
 
     pub fn create_playlist(&self, name: &str, track_ids: &[TrackId]) -> Result<Playlist> {
-        let mut c = self.write.lock();
+        let mut c = self.writer();
         let tx = c.transaction()?;
         let p = playlists::create(&tx, name, track_ids, None)?;
         tx.commit()?;
@@ -811,15 +634,19 @@ impl Library {
     }
 
     pub fn rename_playlist(&self, id: &str, name: &str) -> Result<()> {
-        playlists::rename(&self.write.lock(), id, name)
+        playlists::rename(&self.writer(), id, name)
     }
 
     pub fn delete_playlist(&self, id: &str) -> Result<()> {
-        playlists::delete(&self.write.lock(), id)
+        let mut c = self.writer();
+        let tx = c.transaction()?;
+        playlists::delete(&tx, id)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn set_playlist_tracks(&self, id: &str, track_ids: &[TrackId]) -> Result<()> {
-        let mut c = self.write.lock();
+        let mut c = self.writer();
         let tx = c.transaction()?;
         playlists::set_tracks(&tx, id, track_ids)?;
         tx.commit()?;
@@ -827,7 +654,7 @@ impl Library {
     }
 
     pub fn set_playlist_order(&self, ids: &[PlaylistId]) -> Result<()> {
-        let mut c = self.write.lock();
+        let mut c = self.writer();
         let tx = c.transaction()?;
         playlists::set_order(&tx, ids)?;
         tx.commit()?;
@@ -835,7 +662,7 @@ impl Library {
     }
 
     pub fn set_playlist_eq_preset(&self, id: &str, preset: Option<&str>) -> Result<()> {
-        playlists::set_eq_preset(&self.write.lock(), id, preset)
+        playlists::set_eq_preset(&self.writer(), id, preset)
     }
 
     /// Import `.m3u`/`.m3u8` files as new playlists (unknown files are indexed on the fly).
@@ -869,7 +696,7 @@ impl Library {
                 Some(ci) => ids.extend(rows.iter().filter(|r| r.1 == ci).map(|r| r.0)),
                 None => match rows.iter().find(|r| r.1 == 0) {
                     Some(r) => ids.push(r.0),
-                    None => ids.extend(rows.iter().map(|r| r.0)),
+                    None => ids.extend(rows.iter().filter(|r| r.1 > 0).map(|r| r.0)),
                 },
             }
         }
@@ -878,7 +705,7 @@ impl Library {
             .or(m.name.clone())
             .unwrap_or_else(|| util::stem(path));
         let pl = {
-            let mut c = self.write.lock();
+            let mut c = self.writer();
             let tx = c.transaction()?;
             let p = playlists::create(&tx, &name, &ids, eq_preset)?;
             tx.commit()?;
@@ -888,27 +715,33 @@ impl Library {
     }
 
     /// Write a playlist (normal or auto) as `.m3u8`.
+    ///
+    /// The target is refused when it lies inside a library root (Riff never writes into the music
+    /// folder) or carries an audio / image / cue extension; it is written to a temp file and
+    /// renamed, so a failed export never truncates an existing file.
     pub fn export_playlist(&self, id: &str, path: &Path) -> Result<()> {
-        let pl = playlists::get(&self.read.lock(), id)?.ok_or_else(|| anyhow!("playlist not found: {id}"))?;
+        let pl = playlists::get(&self.reader(), id)?.ok_or_else(|| anyhow!("playlist not found: {id}"))?;
+        if pl.rule.as_deref().is_some_and(playlists::is_smart_rule) {
+            // smart rules are evaluated only in the UI → it must pass the ids (tools.rs)
+            return Err(anyhow!("smart playlist: export needs the resolved track ids (export_playlist_ids)"));
+        }
         let (snap, idx) = self.cache()?;
         let ids = match pl.kind {
             riff_core::PlaylistKind::Normal => pl.track_ids.clone(),
             riff_core::PlaylistKind::Auto => playlists::auto_rule_ids(&snap, pl.rule.as_deref().unwrap_or("")),
         };
         let tracks: Vec<Track> = ids.iter().filter_map(|i| idx.get(i).map(|x| snap.tracks[*x].clone())).collect();
-        let cue_idx: HashMap<TrackId, i64> = {
-            let conn = self.read.lock();
-            let mut st = conn.prepare("SELECT id, cue_index FROM tracks WHERE cue_index>0")?;
-            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-            v
-        };
-        let text = playlists::format_m3u8(&pl.name, &tracks, |t| cue_idx.get(&t.id).copied());
-        let mut bytes = vec![0xEF, 0xBB, 0xBF];
-        bytes.extend_from_slice(text.as_bytes());
-        std::fs::write(path, bytes)?;
-        Ok(())
+        self.write_m3u8(&pl.name, &tracks, path)
     }
 }
 
+impl Drop for Library {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests;
 #[cfg(test)]
 mod tests;
