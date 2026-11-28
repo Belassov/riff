@@ -15,6 +15,7 @@ import './header.css';
 
 export function Header() {
   const view = useSettings((s) => s.view);
+  const spotifyOn = useSettings((s) => s.spotifyEnabled);
   const mode = useSettings((s) => s.mode);
   const w = useWindowWidth();
   const compact = w < 760;
@@ -26,7 +27,7 @@ export function Header() {
         <span className="hd-ink" aria-hidden />
         <button className={`tab hd-tab ${view === 'playlist' ? 'active' : ''}`} title="Плейлисты (Ctrl 1)" onClick={() => runCommand('view.playlists')}>Плейлисты</button>
         <button className={`tab hd-tab ${view === 'library' ? 'active' : ''}`} title="Библиотека (Ctrl 2)" onClick={() => runCommand('view.library')}>Библиотека</button>
-        <button className={`tab hd-tab ${view === 'spotify' ? 'active' : ''}`} title="Spotify (Ctrl 3)" onClick={() => runCommand('view.spotify')}>Spotify</button>
+        {spotifyOn && <button className={`tab hd-tab ${view === 'spotify' ? 'active' : ''}`} title="Spotify (Ctrl 3)" onClick={() => runCommand('view.spotify')}>Spotify</button>}
       </nav>
       {compact ? (
         <button className="icon-btn hd-search-icon" title="Поиск треков, альбомов, команд (Ctrl K)" onClick={() => openOverlay('palette')}><Icon name="search" /></button>

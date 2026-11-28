@@ -27,12 +27,13 @@ const HeaderM = memo(Header), SidebarM = memo(Sidebar), RightPanelM = memo(Right
 /** Main area: the current top-level view (settings.view). Keyed wrapper → the new view slides in (motion.css). */
 const MainView = memo(function MainView() {
   const view = useSettings((s) => s.view);
-  return <div className="main-view view-enter" key={view}>{view === 'library' ? <LibraryView /> : view === 'spotify' ? <SpotifyView /> : <PlaylistView />}</div>;
+  const spotifyOn = useSettings((s) => s.spotifyEnabled);
+  return <div className="main-view view-enter" key={view}>{view === 'library' ? <LibraryView /> : view === 'spotify' && spotifyOn ? <SpotifyView /> : <PlaylistView />}</div>;
 });
 
 /** Left panel: local playlists, or Spotify's lists while the Spotify view is open. */
 const SideView = memo(function SideView() {
-  const spotify = useSettings((s) => s.view === 'spotify');
+  const spotify = useSettings((s) => s.view === 'spotify' && s.spotifyEnabled);
   return spotify ? <SpotifySidebar /> : <SidebarM />;
 });
 
@@ -41,7 +42,8 @@ export function App() {
   const sidebarWidth = useSettings((s) => s.sidebarWidth);
   const rightWidth = useSettings((s) => s.rightWidth);
   const L = useLayout();
-  useEffect(() => { void initSpotify(); }, []);
+  const spotifyEnabled = useSettings((s) => s.spotifyEnabled);
+  useEffect(() => { if (spotifyEnabled) void initSpotify(); }, [spotifyEnabled]);
 
   if (mini) return <div className="app"><MiniPlayer /><OverlaysM /></div>;
   return (

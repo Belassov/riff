@@ -403,10 +403,19 @@ impl Spotify {
         let _ = std::fs::remove_file(self.paths.root.join("credentials.json"));
         self.drop_session();
         self.st.lock().token = Some(tok);
+        // Login is DONE once we hold a token. The profile is fetched in the background: the shared
+        // keymaster quota often answers 429 with a ~60 s Retry-After, which must not block the login UI.
         let me = self.clone();
-        let user = self.run(async move { me.fetch_me().await })?;
-        let _ = store::write_json(&self.paths.list("me"), &user);
-        self.st.lock().user = Some(user);
+        self.rt.spawn(async move {
+            match me.fetch_me().await {
+                Ok(user) => {
+                    let _ = store::write_json(&me.paths.list("me"), &user);
+                    me.st.lock().user = Some(user);
+                    me.emit(SpEvent::Status);
+                }
+                Err(e) => log::warn!("spotify: profile fetch after login: {e:#}"),
+            }
+        });
         Ok(())
     }
 
@@ -966,6 +975,7 @@ impl Spotify {
             rg_album_peak: n.map(|n| n.album_peak),
             duration: t.as_ref().map(|t| t.duration).unwrap_or(0.0),
             album_id: t.map(|t| t.album_id),
+            auto_eq: None,
         })
     }
 

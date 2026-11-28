@@ -30,6 +30,8 @@ export interface UiSettings {
   view: 'playlist' | 'library' | 'spotify';
   /** Spotify view: open list ('saved' | 'albums' | 'search' | 'playlist:<id>' | 'album:<id>' | 'artist:<id>'). */
   spotifyList: string;
+  /** Spotify mode is hidden until the user enables it (playback is blocked for his account — see AGENTS.md roadmap). */
+  spotifyEnabled: boolean;
   rightTab: 'queue' | 'eq';
   /** User hotkey overrides: command id → key combos. */
   hotkeys: Record<string, string[]>;
@@ -44,7 +46,7 @@ export const defaults: UiSettings = {
   panels: { sidebar: true, right: true, cover: true, viz: true },
   columns: { no: true, album: true, year: true },
   customCovers: true, sidebarWidth: 236, rightWidth: 320, scroll: {}, cursor: {}, sorts: {}, libraryNav: { artist: null, albumId: null }, lastPlaylistId: null,
-  view: 'playlist', spotifyList: 'saved', rightTab: 'queue', hotkeys: {}, autoEq: true, animations: true,
+  view: 'playlist', spotifyList: 'saved', spotifyEnabled: false, rightTab: 'queue', hotkeys: {}, autoEq: true, animations: true,
 };
 
 interface SettingsStore extends UiSettings {

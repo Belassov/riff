@@ -128,7 +128,7 @@ function buildGroups(query: string): Group[] {
   const commands = commandIndex().search(q, 5).map((h) => h.item).filter((c) => c.enabled?.() ?? true).map(commandItem);
   const groups = [
     { name: 'Треки', items: tracks }, { name: 'Альбомы', items: albums }, { name: 'Исполнители', items: artists },
-    { name: 'Плейлисты', items: playlists }, { name: 'Spotify', items: spotifyPaletteItems(q) }, { name: 'Команды', items: commands },
+    { name: 'Плейлисты', items: playlists }, { name: 'Spotify', items: useSettings.getState().spotifyEnabled ? spotifyPaletteItems(q) : [] }, { name: 'Команды', items: commands },
   ].filter((g) => g.items.length);
   // A whole artist/album/playlist name typed exactly («кино») → that group goes first; otherwise fixed order.
   const nq = normalize(q);
@@ -142,7 +142,8 @@ export function Palette() {
   const [active, setActive] = useState(0);
   const version = useLibrary((s) => s.version);
   const plList = usePlaylists((s) => s.list);
-  useSpotifyPaletteSearch(q);
+  const spotifyOn = useSettings((s) => s.spotifyEnabled);
+  useSpotifyPaletteSearch(spotifyOn ? q : '');
   const spLive = usePaletteSpotify((s) => s.result);
   const groups = useMemo(() => buildGroups(q), [q, version, plList, spLive]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
