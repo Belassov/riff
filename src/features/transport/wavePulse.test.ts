@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VizFrame } from '@/api/types';
-import { PulseDetector } from './wavePulse';
+import { bandContrast, barHeight, PulseDetector, WAVE_BAR } from './wavePulse';
 
 const F = 1 / 60;
 const rng = (seed: { v: number }) => { seed.v = (seed.v * 16807) % 2147483647; return seed.v / 2147483647; };
@@ -69,5 +69,67 @@ describe('wave pulse beat detector', () => {
     expect(d.frame({ ...engineFrame(0, 1e9, seed), onset: 9 }, F)).toBe(false);
     for (let k = 0; k < 30; k++) d.frame(engineFrame(k, 1e9, seed), F);
     expect(d.frame({ ...engineFrame(0, 1e9, seed), onset: 6 }, F)).toBe(true);
+  });
+  it('kick: full strength on the beat frame, falls like a spectrum bar, gone in ≈0.15 s', () => {
+    const d = new PulseDetector(); const seed = { v: 17 };
+    for (let k = 0; k < 120; k++) { d.frame(engineFrame(k, 1e9, seed), F); d.step(F, true); }
+    expect(d.kick).toBe(0);
+    expect(d.frame({ ...engineFrame(0, 1e9, seed), onset: 6 }, F)).toBe(true);
+    d.step(F, true);
+    expect(d.kick).toBeCloseTo(d.lastStrength, 6); // no attack lag
+    const peak = d.kick, trace: number[] = [];
+    for (let k = 0; k < 12; k++) { d.frame(engineFrame(k, 1e9, seed), F); d.step(F, true); trace.push(d.kick); }
+    for (let k = 1; k < trace.length; k++) expect(trace[k]).toBeLessThanOrEqual(trace[k - 1]);
+    expect(trace[2]).toBeLessThan(peak * 0.6); // 50 ms after the beat: mostly gone (the swell env is still ≈80 %)
+    expect(trace[8]).toBeLessThan(0.05); // 150 ms
+    expect(trace[9]).toBe(0);
+    // the long envelope is still up when the kick is gone
+    const d2 = new PulseDetector(); const s2 = { v: 17 };
+    for (let k = 0; k < 120; k++) { d2.frame(engineFrame(k, 1e9, s2), F); d2.step(F, true); }
+    d2.frame({ ...engineFrame(0, 1e9, s2), onset: 6 }, F);
+    for (let k = 0; k < 11; k++) d2.step(F, true); // the beat frame + 10 frames ≈ 0.17 s
+    expect(d2.kick).toBe(0);
+    expect(d2.env).toBeGreaterThan(0.2);
+  });
+});
+
+describe('waveform bar motion', () => {
+  it('bandContrast: quiet → 0, loud → 1, monotonic in between', () => {
+    expect(bandContrast(0)).toBe(0);
+    expect(bandContrast(WAVE_BAR.lo)).toBe(0);
+    expect(bandContrast(WAVE_BAR.hi)).toBe(1);
+    expect(bandContrast(1)).toBe(1);
+    let prev = 0;
+    for (let v = 0.2; v <= 1; v += 0.05) { const c = bandContrast(v); expect(c).toBeGreaterThanOrEqual(prev); prev = c; }
+    expect(bandContrast((WAVE_BAR.lo + WAVE_BAR.hi) / 2)).toBeCloseTo(0.5, 5);
+  });
+  it('rests at its own height with no weight or in silence', () => {
+    expect(barHeight(20, 22, 1, 0, 1, 1, 0.6)).toBe(20);
+    expect(barHeight(20, 22, 0, 1, 1, 0, 0)).toBe(20); // paused: levels fell to 0, no kick
+  });
+  it('a loud band rises, a quiet one dips — also for a full-height bar (loud master)', () => {
+    const base = 28, room = 14, lv = 0.5;
+    const loud = barHeight(base, room, 1, 1, 1, 0, lv), quiet = barHeight(base, room, 0, 1, 1, 0, lv), mid = barHeight(base, room, 0.5, 1, 1, 0, lv);
+    expect(loud).toBeGreaterThan(base + 0.7 * room);
+    expect(loud).toBeLessThanOrEqual(base + room);
+    expect(quiet).toBeLessThan(base * 0.6);
+    expect(quiet).toBeGreaterThan(mid - 20);
+    expect(mid).toBeGreaterThan(quiet);
+    expect(loud - quiet).toBeGreaterThan(0.5 * base); // spectrum-like contrast between neighbours
+  });
+  it('a kick lifts every bar, louder bands more; never past the room', () => {
+    const base = 18, room = 24, lv = 0.5;
+    for (const c of [0, 0.5, 1]) expect(barHeight(base, room, c, 1, 1, 1, lv)).toBeGreaterThan(barHeight(base, room, c, 1, 1, 0, lv));
+    const kq = barHeight(base, room, 0.2, 1, 1, 1, lv) - barHeight(base, room, 0.2, 1, 1, 0, lv);
+    const kl = barHeight(base, room, 0.6, 1, 1, 1, lv) - barHeight(base, room, 0.6, 1, 1, 0, lv);
+    expect(kl).toBeGreaterThan(kq);
+    expect(barHeight(base, room, 1, 1, 1.25, 1, lv, 1)).toBeLessThanOrEqual(base + room);
+    // small bars rise in proportion, not to the canvas edge
+    expect(barHeight(4, 40, 1, 1, 1, 1, lv)).toBeLessThanOrEqual(4 + 4 * WAVE_BAR.headGain + WAVE_BAR.headPx);
+  });
+  it('soft (weight ≈0.45) moves noticeably less than strong', () => {
+    const range = (w: number) => barHeight(26, 16, 1, w, 1, 1, 0.5) - barHeight(26, 16, 0, w, 1, 0, 0.5);
+    expect(range(0.45)).toBeLessThan(range(1) * 0.6);
+    expect(range(0.45)).toBeGreaterThan(range(1) * 0.25);
   });
 });

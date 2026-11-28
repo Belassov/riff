@@ -14,6 +14,7 @@
 import { api } from '@/api';
 import type { VizFrame } from '@/api/types';
 import { usePlayer } from '@/store/player';
+import { createLevels, stepLevels } from '@/features/nowplaying/vizMath';
 import { PulseDetector } from './wavePulse';
 
 export interface BeatState {
@@ -25,8 +26,15 @@ export interface BeatState {
   bass: number;
   mid: number;
   high: number;
-  /** The 36 display bands, smoothed (fast attack, ≈120 ms release), 0..1 — for per-element variation. */
+  /** The 36 display bands, smoothed (fast attack, ≈120 ms release), 0..1 — for slow per-element variation. */
   spectrum: Float32Array;
+  /** The 36 display bands with the right-panel spectrum's ballistics (vizMath.ts: ≈8 ms attack, quick gravity
+   *  release), 0..1, stepped per animation frame — for elements that must move as crisply as the spectrum bars. */
+  levels: Float32Array;
+  /** Mean of `levels` (0 = silence / paused: the bars have fallen). */
+  level: number;
+  /** 0..1 beat kick: full strength on the beat's frame, gone in ≈0.15 s (`env` is the long swell). */
+  kick: number;
   /** Beats detected so far (monotonic): a consumer that remembers it sees a new beat when it changes. */
   beats: number;
   /** Seconds since the last beat, and that beat's strength (0.45..1). */
@@ -36,8 +44,18 @@ export interface BeatState {
   live: boolean;
 }
 
-const state: BeatState = { env: 0, breathe: 0, bass: 0, mid: 0, high: 0, spectrum: new Float32Array(36), beats: 0, sinceBeat: 1e9, strength: 0, live: false };
+const BANDS = 36;
+const fast = createLevels(BANDS);
+const state: BeatState = {
+  env: 0, breathe: 0, bass: 0, mid: 0, high: 0, spectrum: new Float32Array(BANDS), levels: fast.lv, level: 0, kick: 0,
+  beats: 0, sinceBeat: 1e9, strength: 0, live: false,
+};
 const detector = new PulseDetector();
+/** Target of the fast levels: the newest frame's bands, the per-band max over a batch that arrived together (a
+ *  transient in a bunched frame is not lost); kept between batches like the spectrum's `vizRef.frame`. */
+const raw = new Float32Array(BANDS);
+let rawLive = false;
+const rawTarget = (i: number) => (rawLive ? raw[i] : 0);
 const queue: VizFrame[] = [];
 const QUEUE_MAX = 30; // ½ s of frames: more means nobody is consuming
 let lastArrival = 0, lastNow = 0;
@@ -80,12 +98,23 @@ export function beatState(now: number): BeatState {
   const k = queue.length;
   if (k) {
     const gap = lastFed ? (lastArrival - lastFed) / 1000 / k : 1 / 60;
-    for (const f of queue) feed(f, gap);
+    raw.fill(0);
+    for (const f of queue) {
+      feed(f, gap);
+      const b = f.bands, n = Math.min(b.length, BANDS);
+      for (let i = 0; i < n; i++) if (b[i] > raw[i]) raw[i] = b[i];
+    }
     queue.length = 0;
     lastFed = lastArrival;
   }
   const live = usePlayer.getState().status === 'playing' && performance.now() - lastArrival < 250;
   detector.step(dt, live);
+  rawLive = live;
+  stepLevels(fast, rawTarget, now / 1000, dt);
+  let sum = 0;
+  for (let i = 0; i < BANDS; i++) sum += fast.lv[i];
+  state.level = sum / BANDS;
+  state.kick = detector.kick;
   if (!live) {
     const s = state.spectrum;
     for (let i = 0; i < s.length; i++) s[i] = smooth(s[i], 0, dt);

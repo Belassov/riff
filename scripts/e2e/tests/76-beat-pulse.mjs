@@ -17,7 +17,8 @@ test('viz frames carry onsets; the shared beat state finds the beat and the wave
   await riff.eval(() => window.__riffTest.api.seek(30));
   await riff.sleep(1000);
   const r = await riff.eval(() => new Promise((done) => {
-    const rec = { frames: 0, withOnset: 0, maxGap: 0, beats: 0, envMax: 0, last: 0 };
+    const rec = { frames: 0, withOnset: 0, maxGap: 0, beats: 0, envMax: 0, kickMax: 0, kickFrames: 0, ticks: 0, levelMax: 0, levelJump: 0, last: 0 };
+    const prevLv = new Float32Array(36);
     const un = window.__riffTest.api.on('player:viz', (f) => {
       const now = performance.now();
       if (rec.last) rec.maxGap = Math.max(rec.maxGap, now - rec.last);
@@ -30,6 +31,10 @@ test('viz frames carry onsets; the shared beat state finds the beat and the wave
       const b = window.riffBeat.beatState(now);
       if (b0 < 0) b0 = b.beats;
       rec.beats = b.beats - b0; rec.envMax = Math.max(rec.envMax, b.env);
+      rec.ticks++; rec.kickMax = Math.max(rec.kickMax, b.kick); if (b.kick > 0) rec.kickFrames++;
+      rec.levelMax = Math.max(rec.levelMax, b.level);
+      // the fast band levels follow the music like the spectrum bars: biggest one-frame rise of any band
+      for (let i = 0; i < 36; i++) { if (rec.ticks > 1) rec.levelJump = Math.max(rec.levelJump, b.levels[i] - prevLv[i]); prevLv[i] = b.levels[i]; }
       if (now - t0 < 6000) requestAnimationFrame(tick); else { un(); done(rec); }
     };
     requestAnimationFrame(tick);
@@ -41,6 +46,11 @@ test('viz frames carry onsets; the shared beat state finds the beat and the wave
   // 6 s of music with a beat: 0.8–5 pulses per second
   assert.ok(r.beats >= 5 && r.beats <= 30, `beats: ${r.beats}`);
   assert.ok(r.envMax > 0.4, `the envelope rose on beats (max ${r.envMax.toFixed(2)})`);
+  // the kick is short: full strength on the beat, gone in ≈0.15 s → up on well under half of the frames
+  assert.ok(r.kickMax > 0.4, `the kick rose on beats (max ${r.kickMax.toFixed(2)})`);
+  assert.ok(r.kickFrames < 0.5 * r.ticks, `the kick is short (${r.kickFrames} of ${r.ticks} frames)`);
+  assert.ok(r.levelMax > 0.2, `fast band levels present (max mean ${r.levelMax.toFixed(2)})`);
+  assert.ok(r.levelJump > 0.1, `fast band levels snap up (max one-frame rise ${r.levelJump.toFixed(2)})`);
   // the waveform repaints with the pulse while playing
   const shot = () => riff.eval(() => document.querySelector('.tr-wave .wf-canvas').toDataURL());
   const a = await shot(); await riff.sleep(120); const b = await shot();

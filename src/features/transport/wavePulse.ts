@@ -10,7 +10,9 @@
  * Beat = strength above an adaptive threshold (running mean + K × running mean-abs-deviation, ≈2 s memory, with a
  * floor), at least `refractory` s after the previous beat, and only after the strength fell back since the last one
  * (re-arm — one long rise is one beat). Each beat sets the envelope target to its strength (0.45..1 by how far above
- * the threshold it was); the envelope attacks in ≈10 ms and decays exponentially (≈220 ms).
+ * the threshold it was); the envelope attacks in ≈10 ms and decays exponentially (≈220 ms). The `kick` is its short,
+ * sharp twin for things that must snap like the spectrum bars: full strength on the beat's frame, then a spectrum-bar
+ * fall (exponential τ 60 ms, never slower than gravity) — gone in ≈0.15 s.
  *
  * Tuned offline (`riff-play --viz-dump` of 13 tracks: nu-metal, metalcore, thrash, groove, IDM, electronic, hip-hop,
  * soft rock, OST, replayed through this class against percussive onsets of a full-rate HPSS analysis); the numbers
@@ -32,6 +34,10 @@ export interface PulseTuning {
   /** Envelope attack / decay time constants (s). */
   attack: number;
   decay: number;
+  /** Kick (the short, sharp twin of the envelope): instant attack, then it falls like a spectrum bar — exponential
+   *  release (τ, s) but never slower than a gravity fall (full-scale units / s²). */
+  kickRelease: number;
+  kickGravity: number;
   /** Continuous RMS follower (s). */
   breatheTau: number;
   /** Fallback when frames carry no `onset`: kick region, weights, threshold K and floor in band-flux units. */
@@ -48,15 +54,63 @@ export const PULSE_TUNING: PulseTuning = {
   rearm: 0.5,
   attack: 0.01,
   decay: 0.22,
+  // a full kick is gone in ≈0.15 s (the envelope's tail lasts ≈0.6 s)
+  kickRelease: 0.06,
+  kickGravity: 25,
   breatheTau: 0.1,
   legacy: { lowBands: 10, lowWeight: 2, rmsWeight: 2, thresholdK: 3, floor: 0.06 },
 };
 
 const WARMUP = 0.4;
 
+/** How a waveform bar near the playhead moves with its spectrum band (`barHeight`; Waveform.tsx draws it, its
+ *  layout / glow / ripple knobs are `WAVE_PULSE` there). Like the spectrum next to the cover: a bar rises with its
+ *  band level and dips when its band is quiet — both ways, so loud masters whose bars already fill the box still
+ *  move — and every beat kicks it up for ≈0.15 s. */
+export const WAVE_BAR = {
+  /** Band level → contrast 0..1 (smoothstep): at or below `lo` = quiet, `hi` and above = full. The display bands
+   *  are auto-gained: median ≈0.6, 5–95 % ≈0.3–0.86 on loud rock. */
+  lo: 0.36,
+  hi: 0.84,
+  /** Rise at full band level / on a full kick, as a share of the bar's headroom. */
+  up: 0.9,
+  kick: 0.6,
+  /** Share of its own height a bar whose band is quiet loses (× how present the music is, so silence = rest). */
+  dip: 0.55,
+  /** Headroom of a bar: min(room to the canvas edge, base × headGain + headPx) — small bars rise proportionally. */
+  headGain: 0.9,
+  headPx: 6,
+  /** Mean band level (`BeatState.level`) that counts as "music fully present" for the dip. */
+  fullLevel: 0.35,
+};
+
+const clamp01 = (t: number) => (t > 0 ? (t < 1 ? t : 1) : 0);
+
+/** Band level 0..1 → contrast 0..1 (`WAVE_BAR.lo/hi`, smoothstep). Pure. */
+export function bandContrast(lv: number, B = WAVE_BAR): number {
+  const t = clamp01((lv - B.lo) / (B.hi - B.lo));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Height (px) of a waveform bar near the playhead. Pure.
+ * `base` = its rest height, `room` = px it may grow to the canvas edge, `c` = its band's `bandContrast`,
+ * `w` = weight (distance falloff × preset intensity; 0 = rest), `jit` = fixed per-bar factor (≈0.75..1.25),
+ * `kick` = `BeatState.kick`, `level` = `BeatState.level`, `extra` = extra rise (ripple) in headroom shares.
+ */
+export function barHeight(base: number, room: number, c: number, w: number, jit: number, kick: number, level: number, extra = 0, B = WAVE_BAR): number {
+  if (w <= 0) return base;
+  const head = Math.max(0, Math.min(room, base * B.headGain + B.headPx));
+  const up = w * (B.up * c * jit + B.kick * kick * (0.35 + 0.65 * c)) + extra;
+  const dip = w * B.dip * clamp01(level / B.fullLevel) * (1 - c);
+  return Math.max(2, base * (1 - Math.min(0.9, dip)) + head * Math.min(1, up));
+}
+
 export class PulseDetector {
   /** 0..1 beat envelope (fast attack, exponential decay). */
   env = 0;
+  /** 0..1 beat kick: jumps to the beat's strength on the frame of the beat, gone in ≈0.15 s (spectrum-bar fall). */
+  kick = 0;
   /** 0..1 smoothed loudness for the continuous "breathing". */
   breathe = 0;
   /** Seconds since the last detected beat. */
@@ -76,6 +130,8 @@ export class PulseDetector {
   /** Seconds of signal seen since (re)warm — no beats during the first WARMUP s. */
   private warm = 0;
   private target = 0;
+  private kickTarget = 0;
+  private kickVel = 0;
 
   private t: PulseTuning;
   /** Use the shared instance (`beatState()` in beat.ts); a private detector only for tests / offline replays. */
@@ -116,6 +172,7 @@ export class PulseDetector {
       // Strength: how far above the threshold, mapped to 0.45..1.
       this.lastStrength = Math.min(1, 0.45 + (0.55 * (o - thr)) / (3 * this.dev + 1e-3));
       this.target = Math.max(this.target, this.lastStrength);
+      this.kickTarget = Math.max(this.kickTarget, this.lastStrength);
     }
     const a = 1 - Math.exp(-dt / t.adaptTau);
     this.mean += (o - this.mean) * a;
@@ -136,7 +193,15 @@ export class PulseDetector {
       this.target = 0;
       this.env *= Math.exp(-dt / t.decay);
     }
+    // kick: the new beat is shown at full strength on this very frame, the fall starts on the next one
+    if (this.kickTarget > this.kick) { this.kick = this.kickTarget; this.kickVel = 0; }
+    else if (this.kick > 0) {
+      this.kickVel += t.kickGravity * dt;
+      this.kick = Math.max(0, this.kick - Math.max(this.kick * (1 - Math.exp(-dt / t.kickRelease)), this.kickVel * dt));
+    }
+    this.kickTarget = 0;
     if (!live) this.breathe *= Math.exp(-dt / 0.15);
+    if (this.kick < 0.003) this.kick = 0;
     if (this.env < 0.003) this.env = 0;
     if (this.breathe < 0.003) this.breathe = 0;
   }
@@ -145,5 +210,5 @@ export class PulseDetector {
    *  first WARMUP s — the jump itself reads as a huge onset. */
   rewarm() { this.warm = 0; this.hasPrev = false; }
 
-  reset() { this.env = 0; this.breathe = 0; this.target = 0; this.hasPrev = false; this.mean = 0; this.dev = 0; this.engine = null; this.warm = 0; this.armed = true; }
+  reset() { this.env = 0; this.kick = 0; this.kickTarget = 0; this.kickVel = 0; this.breathe = 0; this.target = 0; this.hasPrev = false; this.mean = 0; this.dev = 0; this.engine = null; this.warm = 0; this.armed = true; }
 }
