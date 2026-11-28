@@ -1903,7 +1903,8 @@ fn missing_file_skipped_by_next(shuffle: bool, preopen: bool) {
         // the missing track was the last of the context (repeat off): the end
         None => r.wait("the end of the context", |r| r.p.state().status == S::Stopped),
     }
-    assert!(not_found(&r, 99) >= 1, "{:?}", r.error_list());
+    // reported exactly once: a file already found missing ahead of time is stepped over, not opened again
+    assert_eq!(not_found(&r, 99), 1, "preopen {preopen}: {:?}", r.error_list());
     assert!(!r.started().contains(&99), "{:?}", r.started());
 }
 

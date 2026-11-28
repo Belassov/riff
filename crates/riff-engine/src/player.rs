@@ -373,6 +373,7 @@ impl Player {
                     ctl_drops: 0,
                     fault_retries: 0,
                     fail_streak: 0,
+                    preopen_failed: VecDeque::new(),
                 };
                 ctl.publish();
                 // A panic while handling a command / event must not kill the transport: recover
@@ -762,6 +763,10 @@ struct Ctl {
     ctl_drops: u32,
     fault_retries: u32,
     fail_streak: u32,
+    /// Announced next tracks that could not be opened, as (seq of the item they were to follow,
+    /// track): `next` from that item steps over them instead of opening — and reporting — the
+    /// same missing file a second time. A short ring, newest last.
+    preopen_failed: VecDeque<(u64, TrackId)>,
 }
 
 impl Ctl {
@@ -1888,6 +1893,10 @@ impl Ctl {
                     }
                     let base_seq = self.spliced.back().or(self.cur.as_ref()).map(|b| b.seq);
                     let Some(base_seq) = base_seq else { return };
+                    if self.preopen_failed.len() >= 32 {
+                        self.preopen_failed.pop_front();
+                    }
+                    self.preopen_failed.push_back((base_seq, u.track_id));
                     // A remote source failing twice in a row: the network is gone — let the
                     // current track finish instead of burning through the queue.
                     let dead_remote = is_scheme_path(&u.src.path) && self.fail_streak >= 2;
@@ -2163,7 +2172,17 @@ impl Ctl {
             }
             Cmd::Next => {
                 let Some(c) = self.cur.clone() else { return self.command(Cmd::Play) };
-                match self.compute_next(c.origin, Some(c.track_id), 0, false) {
+                let mut next = self.compute_next(c.origin, Some(c.track_id), 0, false);
+                // The announced next track already failed to open (reported then): step over it.
+                for _ in 0..self.preopen_failed.len() {
+                    match next {
+                        Some((t, o)) if self.preopen_failed.contains(&(c.seq, t)) => {
+                            next = self.compute_next(o, Some(t), 0, false).filter(|&(n, _)| n != t);
+                        }
+                        _ => break,
+                    }
+                }
+                match next {
                     Some((t, o)) => self.start(t, o, 0.0, true, true, 0),
                     None => {
                         // Skipped past the last track. With auto-continue the app either is
