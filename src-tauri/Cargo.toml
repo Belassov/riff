@@ -1,0 +1,22 @@
+[package]
+name = "riff"
+version.workspace = true
+edition.workspace = true
+description = "Riff — fast local music player"
+
+[lib]
+name = "riff_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+riff-core.workspace = true
+riff-engine.workspace = true
+riff-library.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+log.workspace = true

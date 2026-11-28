@@ -1,0 +1,67 @@
+/* Global base + shared primitives. Feature-specific styles live next to the feature (features/x/x.css). */
+@import './tokens.css';
+
+*{box-sizing:border-box}
+html,body,#root{margin:0;height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--tx);font-family:var(--fu);font-size:14px;-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent;padding:0}
+input,select,textarea{font:inherit;color:inherit}
+a{color:var(--acc-fg)}a:hover{color:var(--tx)}
+::selection{background:var(--acc);color:var(--acc-ink)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line2);border:3px solid transparent;background-clip:padding-box;border-radius:10px}
+::-webkit-scrollbar-track{background:transparent}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--acc-fg);outline-offset:2px}
+img{-webkit-user-drag:none}
+
+@keyframes riffBars{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+@keyframes riffFlash{0%{box-shadow:inset 0 0 0 2px var(--acc-fg)}100%{box-shadow:inset 0 0 0 2px transparent}}
+
+/* ---- typography ---- */
+.mono{font-family:var(--font-mono)}
+.label{font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu)}
+.display{font-family:var(--fd);font-stretch:var(--fds);font-weight:var(--fdw);text-transform:uppercase}
+.h1{margin:0;font-family:var(--fd);font-stretch:var(--fds);font-weight:var(--fdw);font-size:34px;line-height:1;text-transform:uppercase;letter-spacing:-.005em;text-wrap:balance}
+.ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.muted{color:var(--mu)}
+
+/* ---- buttons ---- */
+.btn{height:36px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);background:transparent;color:var(--tx);border-radius:var(--r);font-weight:600;font-size:13.5px;white-space:nowrap}
+.btn:hover{background:var(--s3)}
+.btn-primary{border-color:var(--btn-bd);background:var(--acc);color:var(--acc-ink);font-weight:700;padding:0 16px 0 12px}
+.btn-primary:hover{background:var(--acc);filter:brightness(1.08)}
+.btn-sm{height:30px;padding:0 10px;font-size:12.5px}
+.btn-danger{color:var(--acc-fg)}
+.icon-btn{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;color:var(--mu);border-radius:var(--r)}
+.icon-btn:hover{background:var(--s3);color:var(--tx)}
+.icon-btn.on{color:var(--acc-fg)}
+
+/* ---- inputs ---- */
+.field{height:36px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--line);background:var(--s2);border-radius:var(--r);color:var(--mu)}
+.field:focus-within{border-color:var(--line2)}
+.field input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--tx);font-size:13px}
+.kbd{font-family:var(--font-mono);font-size:10.5px;padding:2px 6px;border:1px solid var(--line2);border-radius:var(--r);color:var(--mu);white-space:nowrap}
+
+/* ---- tabs (header + right panel) ---- */
+.tab{height:100%;padding:0 12px;color:var(--mu);font-weight:600;font-size:13.5px;box-shadow:inset 0 -2px 0 transparent}
+.tab:hover{color:var(--tx)}
+.tab.active{color:var(--tx);box-shadow:inset 0 -2px 0 var(--acc)}
+
+/* ---- toggle ---- */
+.toggle{width:34px;height:20px;border-radius:999px;background:var(--s3);position:relative;flex:none;transition:background .15s}
+.toggle::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--mu);transition:left .15s,background .15s}
+.toggle.on{background:var(--acc)}
+.toggle.on::after{left:17px;background:var(--acc-ink)}
+
+/* ---- format badge ---- */
+.badge{font-family:var(--font-mono);font-size:11px;font-weight:600;padding:3px 7px;border-radius:var(--r);background:var(--bdg-bg);color:var(--bdg-ink);border:1px solid var(--bdg-bd);white-space:nowrap}
+
+/* ---- playing bars indicator ---- */
+.bars{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
+.bars i{width:3px;height:12px;background:currentColor;transform-origin:bottom;animation:riffBars .9s ease-in-out infinite}
+.bars i:nth-child(2){animation-delay:-.3s}.bars i:nth-child(3){animation-delay:-.6s}
+.bars.paused i{animation-play-state:paused}
+
+/* ---- popover surface (menus, palette, modals) ---- */
+.surface{background:var(--s1);border:1px solid var(--line2);border-radius:var(--r2);box-shadow:0 18px 50px rgba(0,0,0,.35)}

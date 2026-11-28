@@ -1,0 +1,73 @@
+/**
+ * Real backend: thin wrappers over Tauri commands defined in src-tauri/src/commands.rs.
+ * Naming rule: TS method `fooBar(a, b)` → Rust `#[tauri::command] fn foo_bar(a, b)`.
+ * Tauri converts camelCase arg names to snake_case automatically.
+ */
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type { Backend, BackendEvents } from './types';
+
+const call = <T = void>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
+
+export function createTauriBackend(): Backend {
+  return {
+    kind: 'tauri',
+    getLibrary: () => call('get_library'),
+    setLibraryRoots: (roots) => call('set_library_roots', { roots }),
+    rescan: (full = false) => call('rescan', { full }),
+    importPaths: (paths) => call('import_paths', { paths }),
+    getTrackDetails: (id) => call('get_track_details', { id }),
+    setLoved: (id, loved) => call('set_loved', { id, loved }),
+    // Served by the custom `riff` URI scheme registered in src-tauri (Windows form: http://riff.localhost/...).
+    coverUrl: (coverKey, size) => `http://riff.localhost/cover/${encodeURIComponent(coverKey)}?s=${Math.round(size)}`,
+    getWaveform: (id) => call('get_waveform', { id }),
+
+    getPlaylists: () => call('get_playlists'),
+    createPlaylist: (name, trackIds) => call('create_playlist', { name, trackIds }),
+    renamePlaylist: (id, name) => call('rename_playlist', { id, name }),
+    deletePlaylist: (id) => call('delete_playlist', { id }),
+    setPlaylistTracks: (id, trackIds) => call('set_playlist_tracks', { id, trackIds }),
+    setPlaylistOrder: (ids) => call('set_playlist_order', { ids }),
+    setPlaylistEqPreset: (id, preset) => call('set_playlist_eq_preset', { id, preset }),
+    importPlaylistFiles: (paths) => call('import_playlist_files', { paths }),
+    exportPlaylist: (id, path) => call('export_playlist', { id, path }),
+
+    getPlayerState: () => call('get_player_state'),
+    playContext: (ctx) => call('play_context', { ctx }),
+    togglePlay: () => call('toggle_play'),
+    play: () => call('play'),
+    pause: () => call('pause'),
+    stop: () => call('stop'),
+    next: () => call('next'),
+    prev: () => call('prev'),
+    seek: (seconds) => call('seek', { seconds }),
+    setVolume: (volume) => call('set_volume', { volume }),
+    setMuted: (muted) => call('set_muted', { muted }),
+    setShuffle: (on) => call('set_shuffle', { on }),
+    setRepeat: (mode) => call('set_repeat', { mode }),
+    setStopAfterCurrent: (on) => call('set_stop_after_current', { on }),
+    setQueue: (trackIds) => call('set_queue', { trackIds }),
+    playNext: (trackIds) => call('play_next', { trackIds }),
+    enqueue: (trackIds) => call('enqueue', { trackIds }),
+
+    getEq: () => call('get_eq'),
+    setEq: (eq) => call('set_eq', { eq }),
+    getAudioSettings: () => call('get_audio_settings'),
+    setAudioSettings: (settings) => call('set_audio_settings', { settings }),
+    listOutputDevices: () => call('list_output_devices'),
+    setVizEnabled: (on) => call('set_viz_enabled', { on }),
+
+    loadUiState: () => call('load_ui_state'),
+    saveUiState: (state) => call('save_ui_state', { state }),
+    revealInExplorer: (path) => call('reveal_in_explorer', { path }),
+    setWindowChrome: (c) => call('set_window_chrome', { chrome: c }),
+    setMiniMode: (on) => call('set_mini_mode', { on }),
+    pickFolder: () => call('pick_folder'),
+
+    on: (event, cb) => {
+      let un: (() => void) | null = null; let dead = false;
+      listen<BackendEvents[typeof event]>(event, (e) => cb(e.payload)).then((u) => { if (dead) u(); else un = u; });
+      return () => { dead = true; un?.(); };
+    },
+  };
+}

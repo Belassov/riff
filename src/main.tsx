@@ -1,0 +1,62 @@
+/** Boot: fonts → settings/theme → library/playlists/player → render. */
+import { createRoot } from 'react-dom/client';
+import '@fontsource/oswald/cyrillic-600.css';
+import '@fontsource/oswald/latin-600.css';
+import '@fontsource/golos-text/cyrillic-400.css';
+import '@fontsource/golos-text/latin-400.css';
+import '@fontsource/golos-text/cyrillic-600.css';
+import '@fontsource/golos-text/latin-600.css';
+import '@fontsource/golos-text/cyrillic-700.css';
+import '@fontsource/golos-text/latin-700.css';
+import '@fontsource/rubik/cyrillic-800.css';
+import '@fontsource/rubik/latin-800.css';
+import '@fontsource/onest/cyrillic-400.css';
+import '@fontsource/onest/latin-400.css';
+import '@fontsource/onest/cyrillic-600.css';
+import '@fontsource/onest/latin-600.css';
+import '@fontsource/onest/cyrillic-700.css';
+import '@fontsource/onest/latin-700.css';
+import '@fontsource/tektur/cyrillic-700.css';
+import '@fontsource/tektur/latin-700.css';
+import '@fontsource/ibm-plex-sans/cyrillic-400.css';
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/cyrillic-600.css';
+import '@fontsource/ibm-plex-sans/latin-600.css';
+import '@fontsource/ibm-plex-sans/cyrillic-700.css';
+import '@fontsource/ibm-plex-sans/latin-700.css';
+import '@fontsource/jetbrains-mono/cyrillic-400.css';
+import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource/jetbrains-mono/cyrillic-600.css';
+import '@fontsource/jetbrains-mono/latin-600.css';
+import './styles/base.css';
+import { App } from './App';
+import { api } from './api';
+import { installHotkeys, setHotkeyOverrides } from './commands/registry';
+import './commands';
+import { applyTheme } from './lib/theme';
+import { useLibrary } from './store/library';
+import { loadPlayer } from './store/player';
+import { usePlaylists } from './store/playlists';
+import { flushSettings, loadSettings, useSettings } from './store/settings';
+import { useUi } from './store/ui';
+
+async function boot() {
+  await loadSettings();
+  const s = useSettings.getState();
+  applyTheme(s.style, s.mode, s.density);
+  setHotkeyOverrides(s.hotkeys);
+  useSettings.subscribe((n, p) => {
+    if (n.style !== p.style || n.mode !== p.mode || n.density !== p.density) applyTheme(n.style, n.mode, n.density);
+    if (n.hotkeys !== p.hotkeys) setHotkeyOverrides(n.hotkeys);
+  });
+  await Promise.all([useLibrary.getState().load(), usePlaylists.getState().load(), loadPlayer()]);
+  const last = s.lastPlaylistId;
+  if (last && usePlaylists.getState().byId(last)) useUi.setState({ activePlaylistId: last });
+  installHotkeys();
+  window.addEventListener('beforeunload', flushSettings);
+  createRoot(document.getElementById('root')!).render(<App />);
+  // Show the native window only after first paint (no white flash). No-op in browser.
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (api.kind === 'tauri') void import('@tauri-apps/api/window').then((m) => m.getCurrentWindow().show()); }));
+}
+
+void boot();

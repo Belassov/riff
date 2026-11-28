@@ -1,0 +1,10 @@
+[package]
+name = "riff-engine"
+version.workspace = true
+edition.workspace = true
+description = "Audio engine: decoding, DSP (EQ, ReplayGain), WASAPI output, gapless, viz, waveform peaks"
+
+[dependencies]
+riff-core.workspace = true
+anyhow.workspace = true
+log.workspace = true

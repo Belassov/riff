@@ -1,0 +1,214 @@
+/**
+ * In-browser fake backend. Lets the whole UI run with `npm run dev` (no Rust), so humans and
+ * AI agents can iterate, click around and screenshot. Behaviour should mirror the real backend
+ * closely enough that UI code never needs `if (mock)` branches.
+ *
+ * URL flags: ?small=1 → only the 7 demo albums (default generates ~9k tracks for perf testing).
+ */
+import type {
+  Album, AudioSettings, Backend, BackendEvents, EqState, LibrarySnapshot, OutputDevice, PlayContext,
+  Playlist, PlayerState, Track, TrackId, VizFrame,
+} from './types';
+import { EQ_PRESETS as PRESETS } from '@/lib/eq';
+
+type Listener = (p: unknown) => void;
+
+const DEMO: Array<{ title: string; artist: string; year: number; fmt: [string, number, number | null]; tracks: Array<[string, number]> }> = [
+  { title: 'Hybrid Theory', artist: 'Linkin Park', year: 2000, fmt: ['FLAC', 96000, 24], tracks: [['Papercut', 184], ['One Step Closer', 156], ['With You', 203], ['Points of Authority', 200], ['Crawling', 209], ['Runaway', 184], ['By Myself', 189], ['In the End', 216], ['A Place for My Head', 184], ['Forgotten', 194], ['Cure for the Itch', 157], ['Pushing Me Away', 191]] },
+  { title: 'Around the Fur', artist: 'Deftones', year: 1997, fmt: ['FLAC', 44100, 16], tracks: [['My Own Summer (Shove It)', 215], ['Lhabia', 251], ['Mascara', 225], ['Around the Fur', 211], ['Rickets', 162], ['Be Quiet and Drive (Far Away)', 309]] },
+  { title: 'With Teeth', artist: 'Nine Inch Nails', year: 2005, fmt: ['FLAC', 96000, 24], tracks: [['All the Love in the World', 315], ['You Know What You Are?', 222], ['The Collector', 187], ['The Hand That Feeds', 211], ['Love Is Not Enough', 221], ['Every Day Is Exactly the Same', 294], ['Only', 263]] },
+  { title: 'Master of Puppets', artist: 'Metallica', year: 1986, fmt: ['FLAC', 96000, 24], tracks: [['Battery', 312], ['Master of Puppets', 515], ['The Thing That Should Not Be', 396], ['Welcome Home (Sanitarium)', 387]] },
+  { title: 'Clancy', artist: 'Twenty One Pilots', year: 2024, fmt: ['FLAC', 48000, 24], tracks: [['Overcompensate', 236], ['Next Semester', 234], ['Backslide', 180], ['Midwest Indigo', 197], ['Routines in the Night', 202], ['Vignette', 202]] },
+  { title: 'Post Human: Survival Horror', artist: 'Bring Me The Horizon', year: 2020, fmt: ['ALAC', 48000, 24], tracks: [['Dear Diary,', 166], ['Parasite Eve', 290], ['Teardrops', 235], ['Obey', 220], ['Kingslayer', 220], ['Ludens', 275]] },
+  { title: 'Dig Your Own Hole', artist: 'The Chemical Brothers', year: 1997, fmt: ['MP3', 44100, null], tracks: [["Block Rockin' Beats", 313], ['Dig Your Own Hole', 327], ['Elektrobank', 498], ['Piku', 295], ['Setting Sun', 329]] },
+];
+
+const WORDS = ['Black', 'Static', 'Glass', 'Echo', 'Iron', 'Neon', 'Silent', 'Burning', 'Cold', 'Signal', 'Ghost', 'Riot', 'Velvet', 'Hollow', 'Electric', 'Paper', 'Crimson', 'Ashes', 'Wire', 'Satellite', 'Machine', 'Fever', 'Ocean', 'Gravity', 'Мгла', 'Пепел', 'Сигнал', 'Кровь', 'Зима'];
+const ARTISTS = ['Breaking Benjamin', 'Chevelle', 'Disturbed', 'Evanescence', 'Arctic Monkeys', 'Aphex Twin', 'Daft Punk', 'Deftones', 'Coldplay', 'Depeche Mode', 'Bad Omens', 'Alice in Chains', 'Crossfade', 'Celldweller', 'Fatboy Slim', 'Кино', 'Сплин', 'Би-2', 'Ария', 'Florence and the Machine'];
+
+function rng(seed: number) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; }
+
+function buildLibrary(big: boolean): LibrarySnapshot {
+  const tracks: Track[] = [];
+  const albums: Album[] = [];
+  let tid = 1;
+  const addAlbum = (title: string, artist: string, year: number, fmt: [string, number, number | null], list: Array<[string, number]>) => {
+    const id = albums.length + 1;
+    const ids: TrackId[] = [];
+    list.forEach(([t, dur], i) => {
+      const lossless = fmt[0] !== 'MP3' && fmt[0] !== 'AAC';
+      tracks.push({
+        id: tid, path: `E:\\music\\${artist}\\${year} - ${title}\\${String(i + 1).padStart(2, '0')} - ${t}.${fmt[0].toLowerCase()}`,
+        title: t, artist, albumArtist: artist, album: title, albumId: id, trackNo: i + 1, discNo: 1, year, genre: 'Rock',
+        duration: dur, codec: fmt[0], lossless, sampleRate: fmt[1], bitDepth: fmt[2], channels: 2,
+        bitrate: lossless ? Math.round((fmt[1] * (fmt[2] ?? 16) * 2) / 1000 * 0.6) : 320, coverKey: null,
+        rgTrackGain: -8.2, rgAlbumGain: -8.6, rgTrackPeak: 0.99, rgAlbumPeak: 1, playCount: (tid * 7) % 23,
+        lastPlayed: (tid % 5 === 0) ? Date.now() - tid * 3600_000 : null, addedAt: Date.now() - tid * 86400_000 / 10,
+        loved: tid % 17 === 0, missing: tid % 997 === 0,
+      });
+      ids.push(tid++);
+    });
+    albums.push({ id, title, artist, year, coverKey: null, trackIds: ids });
+  };
+  DEMO.forEach((a) => addAlbum(a.title, a.artist, a.year, a.fmt, a.tracks));
+  if (big) {
+    const r = rng(42);
+    const fmts: Array<[string, number, number | null]> = [['FLAC', 44100, 16], ['FLAC', 96000, 24], ['FLAC', 192000, 24], ['ALAC', 44100, 16], ['AAC', 44100, null], ['MP3', 44100, null], ['WavPack', 44100, 16], ['DSD64', 2822400, 1]];
+    for (let a = 0; a < 780; a++) {
+      const artist = ARTISTS[Math.floor(r() * ARTISTS.length)];
+      const title = `${WORDS[Math.floor(r() * WORDS.length)]} ${WORDS[Math.floor(r() * WORDS.length)]}`;
+      const n = 6 + Math.floor(r() * 9);
+      const list: Array<[string, number]> = [];
+      for (let i = 0; i < n; i++) list.push([`${WORDS[Math.floor(r() * WORDS.length)]} ${WORDS[Math.floor(r() * WORDS.length)]}`, 120 + Math.floor(r() * 300)]);
+      addAlbum(title, artist, 1985 + Math.floor(r() * 40), fmts[Math.floor(r() * fmts.length)], list);
+    }
+  }
+  return { tracks, albums, roots: ['E:\\music'] };
+}
+
+export function createMockBackend(): Backend {
+  const big = !new URLSearchParams(location.search).has('small');
+  const lib = buildLibrary(big);
+  const byId = new Map(lib.tracks.map((t) => [t.id, t]));
+  const listeners = new Map<string, Set<Listener>>();
+  const emit = <K extends keyof BackendEvents>(k: K, p: BackendEvents[K]) => listeners.get(k)?.forEach((cb) => cb(p));
+
+  const albumIds = (title: string) => lib.albums.find((a) => a.title === title)?.trackIds ?? [];
+  let playlists: Playlist[] = [
+    { id: 'all', name: 'Все треки', kind: 'auto', rule: 'all', trackIds: [] },
+    { id: 'p-hybrid', name: 'Hybrid Theory', kind: 'normal', trackIds: albumIds('Hybrid Theory'), eqPreset: 'Rock' },
+    { id: 'p-numetal', name: 'Nu-Metal', kind: 'normal', trackIds: [2, 13, 8, 18, 41, 5, 15, 38, 1] },
+    { id: 'p-industrial', name: 'Industrial', kind: 'normal', trackIds: [...albumIds('With Teeth'), 26, 27] },
+    { id: 'p-clancy', name: 'Clancy Era', kind: 'normal', trackIds: [...albumIds('Clancy'), 39, 41] },
+    { id: 'p-bigbeat', name: 'Big Beat', kind: 'normal', trackIds: albumIds('Dig Your Own Hole'), eqPreset: 'Electronic' },
+    { id: 'p-empty', name: 'Пустой', kind: 'normal', trackIds: [] },
+    { id: 'hires', name: 'Hi-Res 24/96', kind: 'auto', rule: 'hires', trackIds: [] },
+    { id: 'recent', name: 'Недавно добавленные', kind: 'auto', rule: 'recent', trackIds: [] },
+    { id: 'most', name: 'Часто играю', kind: 'auto', rule: 'most-played', trackIds: [] },
+  ];
+
+  let eq: EqState = { enabled: true, preamp: 0, bands: [...PRESETS.Flat], preset: 'Flat' };
+  let audio: AudioSettings = { deviceId: null, mode: 'shared', replayGain: 'album', rgPreamp: 0, rgPreventClip: true, gapless: true, crossfadeMs: 0 };
+  const devices: OutputDevice[] = [
+    { id: 'default', name: 'Динамики (Realtek Audio)', isDefault: true, exclusiveRates: [44100, 48000, 96000] },
+    { id: 'k11', name: 'FiiO K11 R2R', isDefault: false, exclusiveRates: [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000] },
+  ];
+
+  const st: PlayerState = {
+    status: 'stopped', trackId: null, position: 0, positionAt: Date.now(), duration: 0, volume: 0.8, muted: false,
+    shuffle: false, repeat: 'off', stopAfterCurrent: false, queue: [], context: null, lastError: null,
+    output: { deviceId: 'default', deviceName: 'Динамики (Realtek Audio)', mode: 'shared', sampleRate: 48000, bitDepth: 32, bitPerfect: false },
+  };
+  const pos = () => (st.status === 'playing' ? st.position + (Date.now() - st.positionAt) / 1000 : st.position);
+  const push = () => { st.positionAt = Date.now(); emit('player:state', structuredClone(st)); };
+  const load = (id: TrackId | null, play = true) => {
+    st.trackId = id; st.position = 0; st.duration = id ? byId.get(id)!.duration : 0;
+    st.status = id ? (play ? 'playing' : 'paused') : 'stopped';
+    if (id) { const t = byId.get(id)!; t.playCount++; t.lastPlayed = Date.now(); }
+    push();
+  };
+  const advance = (manual: boolean) => {
+    if (!manual && st.stopAfterCurrent) { st.stopAfterCurrent = false; st.status = 'stopped'; st.position = 0; push(); return; }
+    if (!manual && st.repeat === 'one' && st.trackId) { load(st.trackId); return; }
+    if (st.queue.length) { load(st.queue.shift()!); return; }
+    const c = st.context; if (!c || !c.trackIds.length) { load(null); return; }
+    let i = st.shuffle ? Math.floor(Math.random() * c.trackIds.length) : c.index + 1;
+    if (i >= c.trackIds.length) { if (st.repeat === 'all') i = 0; else { st.status = 'stopped'; st.position = 0; push(); return; } }
+    c.index = i; load(c.trackIds[i]);
+  };
+  setInterval(() => { if (st.status === 'playing' && st.trackId && pos() >= st.duration) advance(false); }, 250);
+
+  // synthetic viz (same formula as the design prototype)
+  let vizOn = false;
+  const viz = () => {
+    if (vizOn && st.status === 'playing') {
+      const t = performance.now() / 1000; const bands: number[] = [];
+      for (let i = 0; i < 36; i++) {
+        const f = i / 36, env = 0.9 - 0.5 * f, eqg = eq.enabled ? Math.pow(10, eq.bands[Math.min(9, Math.floor(f * 10))] / 30) : 1;
+        const beat = 0.7 + 0.3 * Math.pow(Math.max(0, Math.sin(t * Math.PI * 2.1)), 6) * (f < 0.3 ? 1.4 : 0.5);
+        bands.push(Math.min(1, env * eqg * beat * (0.6 + 0.4 * Math.sin(t * (2.7 + i * 0.41) + i * 1.7) * Math.sin(t * (1.1 + i * 0.13))) * (0.82 + Math.random() * 0.3) * (st.muted ? 0 : 0.35 + 0.65 * st.volume)));
+      }
+      const l = (0.6 + 0.22 * Math.sin(t * 5.3) + 0.12 * Math.random()) * st.volume, r = (0.6 + 0.22 * Math.sin(t * 5.3 + 1.4) + 0.12 * Math.random()) * st.volume;
+      const frame: VizFrame = { bands, peakL: Math.min(1, l * 1.15), peakR: Math.min(1, r * 1.15), rmsL: l, rmsR: r };
+      emit('player:viz', frame);
+    }
+    requestAnimationFrame(viz);
+  };
+  requestAnimationFrame(viz);
+
+  const ok = async () => { };
+  const plChanged = () => emit('playlists:changed', structuredClone(playlists));
+  let uiState: unknown = null;
+  try { uiState = JSON.parse(localStorage.getItem('riff-ui') ?? 'null'); } catch { /* ignore */ }
+
+  return {
+    kind: 'mock',
+    getLibrary: async () => structuredClone(lib),
+    setLibraryRoots: async (roots) => { lib.roots = roots; },
+    rescan: async () => {
+      const total = lib.tracks.length;
+      for (let d = 0; d <= total; d += Math.ceil(total / 20)) { emit('library:scan', { phase: 'reading', done: d, total, currentPath: lib.tracks[Math.min(d, total - 1)].path }); await new Promise((r) => setTimeout(r, 60)); }
+      emit('library:scan', { phase: 'done', done: total, total, currentPath: null });
+    },
+    importPaths: async () => [],
+    getTrackDetails: async (id) => { const t = byId.get(id)!; return { track: t, tags: { ARTIST: [t.artist], TITLE: [t.title], ALBUM: [t.album], DATE: [String(t.year ?? '')] }, fileSize: 31_457_280, modifiedAt: Date.now() }; },
+    setLoved: async (id, loved) => { byId.get(id)!.loved = loved; emit('library:changed', structuredClone(lib)); },
+    coverUrl: () => '',
+    getWaveform: async (id) => { const r = rng(id * 977); let v = 0.5; return Array.from({ length: 800 }, (_, i) => { v += (r() - 0.5) * 0.35; v = Math.max(0.15, Math.min(1, v)); return Math.min(1, v * (0.55 + 0.45 * Math.sin(i / 60) ** 2)); }); },
+
+    getPlaylists: async () => structuredClone(playlists),
+    createPlaylist: async (name, trackIds) => { const p: Playlist = { id: 'p-' + Math.random().toString(36).slice(2, 9), name, kind: 'normal', trackIds }; playlists.push(p); plChanged(); return p; },
+    renamePlaylist: async (id, name) => { const p = playlists.find((x) => x.id === id); if (p) p.name = name; plChanged(); },
+    deletePlaylist: async (id) => { playlists = playlists.filter((x) => x.id !== id); plChanged(); },
+    setPlaylistTracks: async (id, ids) => { const p = playlists.find((x) => x.id === id); if (p) p.trackIds = [...ids]; plChanged(); },
+    setPlaylistOrder: async (ids) => { playlists.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); plChanged(); },
+    setPlaylistEqPreset: async (id, preset) => { const p = playlists.find((x) => x.id === id); if (p) p.eqPreset = preset ?? undefined; plChanged(); },
+    importPlaylistFiles: async () => [],
+    exportPlaylist: ok,
+
+    getPlayerState: async () => ({ ...structuredClone(st), position: pos(), positionAt: Date.now() }),
+    playContext: async (ctx: PlayContext) => { st.context = structuredClone(ctx); load(ctx.trackIds[ctx.index] ?? null); },
+    togglePlay: async () => { if (st.status === 'playing') { st.position = pos(); st.status = 'paused'; push(); } else if (st.trackId) { st.status = 'playing'; push(); } else advance(true); },
+    play: async () => { if (st.trackId) { st.status = 'playing'; push(); } },
+    pause: async () => { st.position = pos(); st.status = 'paused'; push(); },
+    stop: async () => { st.status = 'stopped'; st.position = 0; push(); },
+    next: async () => advance(true),
+    prev: async () => {
+      if (pos() > 3 || !st.context) { st.position = 0; push(); return; }
+      const c = st.context; c.index = Math.max(0, c.index - 1); load(c.trackIds[c.index]);
+    },
+    seek: async (s) => { st.position = Math.max(0, Math.min(st.duration, s)); push(); },
+    setVolume: async (v) => { st.position = pos(); st.volume = Math.max(0, Math.min(1, v)); push(); },
+    setMuted: async (m) => { st.position = pos(); st.muted = m; push(); },
+    setShuffle: async (on) => { st.position = pos(); st.shuffle = on; push(); },
+    setRepeat: async (m) => { st.position = pos(); st.repeat = m; push(); },
+    setStopAfterCurrent: async (on) => { st.position = pos(); st.stopAfterCurrent = on; push(); },
+    setQueue: async (ids) => { st.position = pos(); st.queue = [...ids]; push(); },
+    playNext: async (ids) => { st.position = pos(); st.queue = [...ids, ...st.queue]; push(); },
+    enqueue: async (ids) => { st.position = pos(); st.queue = [...st.queue, ...ids]; push(); },
+
+    getEq: async () => structuredClone(eq),
+    setEq: async (e) => { eq = structuredClone(e); },
+    getAudioSettings: async () => structuredClone(audio),
+    setAudioSettings: async (s) => {
+      audio = structuredClone(s);
+      const d = devices.find((x) => x.id === (s.deviceId ?? 'default')) ?? devices[0];
+      st.output = { deviceId: d.id, deviceName: d.name, mode: s.mode, sampleRate: s.mode === 'exclusive' && st.trackId ? byId.get(st.trackId)!.sampleRate : 48000, bitDepth: s.mode === 'exclusive' ? 24 : 32, bitPerfect: s.mode === 'exclusive' && !eq.enabled && s.replayGain === 'off' };
+      st.position = pos(); push();
+    },
+    listOutputDevices: async () => structuredClone(devices),
+    setVizEnabled: async (on) => { vizOn = on; },
+
+    loadUiState: async () => uiState,
+    saveUiState: async (s) => { try { localStorage.setItem('riff-ui', JSON.stringify(s)); } catch { /* ignore */ } },
+    revealInExplorer: ok,
+    setWindowChrome: ok,
+    setMiniMode: ok,
+    pickFolder: async () => 'E:\\music',
+
+    on: (event, cb) => {
+      let set = listeners.get(event); if (!set) listeners.set(event, (set = new Set()));
+      set.add(cb as Listener); return () => set!.delete(cb as Listener);
+    },
+  };
+}

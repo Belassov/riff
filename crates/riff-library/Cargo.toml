@@ -1,0 +1,10 @@
+[package]
+name = "riff-library"
+version.workspace = true
+edition.workspace = true
+description = "Library: scanner, tags, CUE, SQLite store, playlists, covers, stats"
+
+[dependencies]
+riff-core.workspace = true
+anyhow.workspace = true
+log.workspace = true

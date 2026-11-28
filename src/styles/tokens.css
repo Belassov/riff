@@ -1,0 +1,209 @@
+/* Riff design tokens — 3 styles × 2 modes.
+ * Generated from the original F2K design prototype; edit freely.
+ * Add a theme: add a [data-style="x"] shape block + two [data-style="x"][data-mode="…"] colour blocks,
+ * then register it in src/lib/themes.ts. Never hardcode colours in components — use var(--token). */
+
+:root{
+  --font-mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
+  --row-h:38px;
+}
+:root[data-density="compact"]{--row-h:30px}
+
+:root[data-style="kinetic"]{--r:2px;--r2:4px;--rp:2px;--fd:'Oswald',sans-serif;--fds:100%;--fdw:600;--fu:'Golos Text',system-ui,sans-serif}
+:root[data-style="kinetic"][data-mode="dark"]{
+  color-scheme:dark;
+  --bg:#0d0d0d;
+  --s1:#141414;
+  --s2:#1c1c1c;
+  --s3:#262626;
+  --line:#262626;
+  --line2:#383838;
+  --tx:#f3f0ea;
+  --mu:#9b978f;
+  --acc:#e3242b;
+  --acc-ink:#fff;
+  --acc-fg:#ff4a50;
+  --acc2:#ffd23f;
+  --sel:#2a1718;
+  --bdg-bg:#ffd23f;
+  --bdg-ink:#0d0d0d;
+  --bdg-bd:#ffd23f;
+  --btn-bd:#e3242b;
+  --vu1:#f3f0ea;
+  --vu2:#ffd23f;
+  --vu3:#e3242b;
+  --cv1:#e3242b;
+  --cv1i:#fff;
+  --cv2:#ffd23f;
+  --cv2i:#0d0d0d;
+  --cv3:#f3f0ea;
+  --cv3i:#0d0d0d;
+  --cv4:#2b2b2b;
+  --cv4i:#ffd23f;
+  --ov:rgba(0,0,0,.62);
+}
+:root[data-style="kinetic"][data-mode="light"]{
+  color-scheme:light;
+  --bg:#ebe7de;
+  --s1:#f6f3ec;
+  --s2:#ece8df;
+  --s3:#e0dbd0;
+  --line:#d9d3c6;
+  --line2:#1a1a1a;
+  --tx:#121212;
+  --mu:#5f5b53;
+  --acc:#d71e26;
+  --acc-ink:#fff;
+  --acc-fg:#c3161e;
+  --acc2:#e8a900;
+  --sel:#f2d8d3;
+  --bdg-bg:#ffd23f;
+  --bdg-ink:#121212;
+  --bdg-bd:#121212;
+  --btn-bd:#121212;
+  --vu1:#121212;
+  --vu2:#e8a900;
+  --vu3:#d71e26;
+  --cv1:#d71e26;
+  --cv1i:#fff;
+  --cv2:#ffd23f;
+  --cv2i:#121212;
+  --cv3:#121212;
+  --cv3i:#f6f3ec;
+  --cv4:#cfc8b8;
+  --cv4i:#121212;
+  --ov:rgba(20,18,14,.45);
+}
+
+:root[data-style="riso"]{--r:6px;--r2:10px;--rp:50%;--fd:'Rubik',sans-serif;--fds:100%;--fdw:800;--fu:'Onest',system-ui,sans-serif}
+:root[data-style="riso"][data-mode="dark"]{
+  color-scheme:dark;
+  --bg:#191a14;
+  --s1:#20221a;
+  --s2:#282a20;
+  --s3:#323528;
+  --line:#34372b;
+  --line2:#4a4e3d;
+  --tx:#efe8d2;
+  --mu:#a6a189;
+  --acc:#f0562f;
+  --acc-ink:#1b1b14;
+  --acc-fg:#ff7a55;
+  --acc2:#f2c230;
+  --sel:#363220;
+  --bdg-bg:#f2c230;
+  --bdg-ink:#1b1b14;
+  --bdg-bd:#f2c230;
+  --btn-bd:#f0562f;
+  --vu1:#93a24f;
+  --vu2:#f2c230;
+  --vu3:#f0562f;
+  --cv1:#93a24f;
+  --cv1i:#1b1b14;
+  --cv2:#f0562f;
+  --cv2i:#1b1b14;
+  --cv3:#f2c230;
+  --cv3i:#1b1b14;
+  --cv4:#efe8d2;
+  --cv4i:#1b1b14;
+  --ov:rgba(10,10,6,.6);
+}
+:root[data-style="riso"][data-mode="light"]{
+  color-scheme:light;
+  --bg:#ebe4cf;
+  --s1:#f5efdd;
+  --s2:#ebe4cf;
+  --s3:#e0d8bf;
+  --line:#d5ccb0;
+  --line2:#b5ab8b;
+  --tx:#1d1c15;
+  --mu:#625d4b;
+  --acc:#e44a26;
+  --acc-ink:#fff;
+  --acc-fg:#c23a18;
+  --acc2:#e9b50c;
+  --sel:#f1dcbc;
+  --bdg-bg:#e9b50c;
+  --bdg-ink:#1d1c15;
+  --bdg-bd:#e9b50c;
+  --btn-bd:#e44a26;
+  --vu1:#7d8c38;
+  --vu2:#e9b50c;
+  --vu3:#e44a26;
+  --cv1:#7d8c38;
+  --cv1i:#f5efdd;
+  --cv2:#e44a26;
+  --cv2i:#fff;
+  --cv3:#e9b50c;
+  --cv3i:#1d1c15;
+  --cv4:#1d1c15;
+  --cv4i:#f5efdd;
+  --ov:rgba(40,34,20,.4);
+}
+
+:root[data-style="acid"]{--r:3px;--r2:6px;--rp:3px;--fd:'Tektur',sans-serif;--fds:100%;--fdw:700;--fu:'IBM Plex Sans',system-ui,sans-serif}
+:root[data-style="acid"][data-mode="dark"]{
+  color-scheme:dark;
+  --bg:#090a0a;
+  --s1:#101212;
+  --s2:#171a1a;
+  --s3:#212525;
+  --line:#232828;
+  --line2:#323a3a;
+  --tx:#eef2ec;
+  --mu:#8d9792;
+  --acc:#f2e30c;
+  --acc-ink:#0a0a0a;
+  --acc-fg:#f2e30c;
+  --acc2:#29d0e3;
+  --sel:#0f272b;
+  --bdg-bg:transparent;
+  --bdg-ink:#29d0e3;
+  --bdg-bd:#29d0e3;
+  --btn-bd:#f2e30c;
+  --vu1:#29d0e3;
+  --vu2:#eef2ec;
+  --vu3:#f2e30c;
+  --cv1:#f2e30c;
+  --cv1i:#0a0a0a;
+  --cv2:#29d0e3;
+  --cv2i:#0a0a0a;
+  --cv3:#eef2ec;
+  --cv3i:#0a0a0a;
+  --cv4:#212525;
+  --cv4i:#f2e30c;
+  --ov:rgba(0,0,0,.65);
+}
+:root[data-style="acid"][data-mode="light"]{
+  color-scheme:light;
+  --bg:#eeefe8;
+  --s1:#fafbf5;
+  --s2:#eeefe8;
+  --s3:#e1e3da;
+  --line:#d6d9ce;
+  --line2:#0b0c0c;
+  --tx:#0b0c0c;
+  --mu:#565d59;
+  --acc:#f2e30c;
+  --acc-ink:#0b0c0c;
+  --acc-fg:#08788a;
+  --acc2:#0aa3b5;
+  --sel:#dcf1f3;
+  --bdg-bg:#0b0c0c;
+  --bdg-ink:#f2e30c;
+  --bdg-bd:#0b0c0c;
+  --btn-bd:#0b0c0c;
+  --vu1:#0aa3b5;
+  --vu2:#0b0c0c;
+  --vu3:#e0b800;
+  --cv1:#f2e30c;
+  --cv1i:#0b0c0c;
+  --cv2:#0aa3b5;
+  --cv2i:#fff;
+  --cv3:#0b0c0c;
+  --cv3i:#f2e30c;
+  --cv4:#d6d9ce;
+  --cv4i:#0b0c0c;
+  --ov:rgba(10,12,12,.4);
+}
+

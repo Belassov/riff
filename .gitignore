@@ -1,0 +1,8 @@
+node_modules/
+dist/
+target/
+# portable user data (library db, caches, settings) lives next to the exe / in dev in ./data
+data/
+src-tauri/gen/
+*.log
+.vite/
