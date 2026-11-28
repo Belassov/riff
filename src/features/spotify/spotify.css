@@ -1,0 +1,54 @@
+/* Spotify view (M7): reuses .sb-* (sidebar) and .pl-* / .tt-* (playlist view) primitives. */
+
+/* ---- sidebar ---- */
+.sp-sb .sb-item.on{background:var(--acc);color:var(--acc-ink)}
+.sp-sb .sb-add:disabled{opacity:.5}
+.sp-sb-search{margin:2px 10px 10px 12px;flex:none}
+.sp-sb-search input{min-width:0}
+.sp-sb-label{padding:14px 8px 6px}
+.sp-sb-off{padding:6px 16px;font-size:12.5px;color:var(--mu);line-height:1.45}
+.sp-thumb-icon{display:flex;align-items:center;justify-content:center;background:var(--s3);color:var(--tx)}
+.sb-item.on .sp-thumb-icon{background:rgba(0,0,0,.14);color:inherit}
+
+/* ---- main ---- */
+.sp-view{position:relative}
+.sp-center{margin:auto;color:var(--mu);font-size:13px}
+.sp-empty{padding-top:60px}
+.sp-busy svg{animation:spSpin 1s linear infinite}
+@keyframes spSpin{to{transform:rotate(-360deg)}}
+
+/* connect / account page */
+.sp-page{max-width:620px;padding:40px 32px 48px;overflow-y:auto}
+.sp-title{margin-top:8px}
+.sp-text{margin-top:14px;font-size:14px;line-height:1.55;color:var(--tx)}
+.sp-note{margin-top:10px;font-size:12.5px;line-height:1.5;color:var(--mu)}
+.sp-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px}
+.sp-sec{margin-top:28px}
+.sp-error{display:flex;gap:8px;align-items:flex-start;margin-top:14px;padding:10px 12px;border:1px solid var(--line2);border-radius:var(--r);font-size:13px;line-height:1.45;color:var(--tx);background:var(--s2)}
+.sp-error svg{flex:none;margin-top:2px;color:var(--acc-fg)}
+.sp-kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin-top:16px;font-size:12.5px;color:var(--mu)}
+.sp-kv b{color:var(--tx);font-weight:600}
+.sp-kv .sp-bad{color:var(--acc-fg)}
+.sp-steps{margin:8px 0 0 18px;font-size:12.5px;line-height:1.6;color:var(--tx)}
+.sp-steps code{font-size:12px;padding:1px 5px;border-radius:var(--r);background:var(--s3);user-select:all}
+.sp-cid{width:300px;max-width:100%}
+
+/* albums grid */
+.sp-grid-scroll{flex:1;min-height:0;overflow-y:auto}
+.sp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 18px;padding:20px 24px 32px}
+.sp-card{display:flex;flex-direction:column;gap:4px;text-align:left;color:var(--tx);min-width:0;border-radius:var(--r);transition:transform var(--dur-1) var(--ease-out)}
+.sp-card:active{transform:scale(.98)}
+.sp-card .cover{width:100%;aspect-ratio:1;border-radius:var(--r);margin-bottom:6px}
+.sp-card:hover .cover{box-shadow:0 0 0 2px var(--tx)}
+.sp-card-t{font-weight:600;font-size:13.5px}
+.sp-card-s{font-size:12px;color:var(--mu)}
+
+/* search result strip (artists / albums / playlists) */
+.sp-strip{display:flex;gap:8px;overflow-x:auto;padding:10px 16px 10px 20px;border-bottom:1px solid var(--line);flex:none;scrollbar-width:thin}
+.sp-strip-item{flex:none;display:flex;align-items:center;gap:10px;width:220px;padding:6px 10px 6px 6px;border:1px solid var(--line2);border-radius:var(--r);text-align:left;color:var(--tx);transition:background-color var(--dur-2) var(--ease-out)}
+.sp-strip-item:hover{background:var(--s2)}
+.sp-strip-item .cover{width:40px;height:40px;flex:none;border-radius:var(--r)}
+.sp-strip-item.round .cover{border-radius:50%}
+.sp-strip-text{display:flex;flex-direction:column;min-width:0;gap:2px}
+.sp-strip-t{font-weight:600;font-size:13px}
+.sp-strip-s{font-size:11.5px;color:var(--mu)}

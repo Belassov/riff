@@ -1,0 +1,126 @@
+/**
+ * Spotify store: login status, playlists/albums, loaded lists (track ids per list key) and search.
+ * Track objects themselves go into the library store (`mergeExternalTracks`), so the table rows,
+ * queue, transport and right panel render Spotify tracks like local ones.
+ */
+import { create } from 'zustand';
+import type { TrackId } from '@/api/types';
+import { spotify, type SpAlbum, type SpList, type SpPlaylist, type SpSearch, type SpStatus } from '@/api/spotify';
+import { mergeExternalTracks } from '@/store/library';
+import { toast } from '@/store/ui';
+
+export interface ListState { ids: TrackId[]; loading: boolean; error: string | null; fetchedAt: number; refreshing: boolean }
+
+interface SpotifyStore {
+  status: SpStatus | null;
+  playlists: SpPlaylist[];
+  playlistsLoading: boolean;
+  albums: SpAlbum[];
+  albumsLoading: boolean;
+  lists: Record<string, ListState>;
+  search: { query: string; result: SpSearch | null; loading: boolean; error: string | null };
+  /** Names for album/artist list keys opened from search ('album:<id>' → «In Rainbows»). */
+  titles: Record<string, { kind: 'album' | 'artist' | 'playlist'; name: string; sub?: string }>;
+}
+
+export const useSpotify = create<SpotifyStore>(() => ({
+  status: null, playlists: [], playlistsLoading: false, albums: [], albumsLoading: false, lists: {},
+  search: { query: '', result: null, loading: false, error: null }, titles: {},
+}));
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const S = useSpotify;
+
+export const isSpotifyId = (id: TrackId) => id < 0;
+/** PlayContext.sourceId of a Spotify list. */
+export const spSourceId = (key: string) => `sp:${key}`;
+
+function applyList(l: SpList) {
+  mergeExternalTracks(l.tracks);
+  S.setState((s) => ({ lists: { ...s.lists, [l.key]: { ids: l.trackIds, loading: false, error: null, fetchedAt: l.fetchedAt, refreshing: l.refreshing } } }));
+}
+
+export async function refreshStatus() {
+  try { const status = await spotify.status(); S.setState({ status }); return status; } catch { return null; }
+}
+
+export async function loadPlaylists(force = false) {
+  S.setState({ playlistsLoading: true });
+  try { S.setState({ playlists: await spotify.playlists(force), playlistsLoading: false }); }
+  catch (e) { S.setState({ playlistsLoading: false }); if (force) toast(msg(e)); }
+}
+
+export async function loadAlbums(force = false) {
+  S.setState({ albumsLoading: true });
+  try { S.setState({ albums: await spotify.savedAlbums(force), albumsLoading: false }); }
+  catch (e) { S.setState({ albumsLoading: false }); if (force) toast(msg(e)); }
+}
+
+const inflight = new Map<string, Promise<void>>();
+/** Load a list (cached lists come back instantly; stale ones refresh in the background). */
+export function loadList(key: string, force = false): Promise<void> {
+  const cur = inflight.get(key); if (cur && !force) return cur;
+  S.setState((s) => ({ lists: { ...s.lists, [key]: { ...(s.lists[key] ?? { ids: [], fetchedAt: 0, refreshing: false }), loading: true, error: null } } }));
+  const p = spotify.list(key, force).then(applyList, (e) => {
+    S.setState((s) => ({ lists: { ...s.lists, [key]: { ...(s.lists[key] ?? { ids: [], fetchedAt: 0, refreshing: false }), loading: false, error: msg(e) } } }));
+  }).finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+let searchSeq = 0;
+export async function runSearch(query: string) {
+  const q = query.trim();
+  const seq = ++searchSeq;
+  if (!q) { S.setState({ search: { query: '', result: null, loading: false, error: null } }); return; }
+  S.setState((s) => ({ search: { ...s.search, query: q, loading: true, error: null } }));
+  try {
+    const result = await spotify.search(q);
+    if (seq !== searchSeq) return;
+    mergeExternalTracks(result.tracks);
+    S.setState({ search: { query: q, result, loading: false, error: null } });
+  } catch (e) {
+    if (seq === searchSeq) S.setState((s) => ({ search: { ...s.search, loading: false, error: msg(e) } }));
+  }
+}
+
+export async function login(ownClient = false) {
+  try {
+    const status = await spotify.login(ownClient);
+    S.setState({ status });
+    if (!ownClient) { toast(`Spotify: вход выполнен${status.user ? ` — ${status.user.name}` : ''}`); void afterLogin(); }
+    else toast('Spotify: свой Client ID подключён');
+  } catch (e) {
+    await refreshStatus();
+    const m = msg(e); if (m !== 'вход отменён') toast(m);
+  }
+}
+
+export async function logout() {
+  await spotify.logout();
+  S.setState({ playlists: [], albums: [], lists: {}, search: { query: '', result: null, loading: false, error: null } });
+  await refreshStatus();
+  toast('Spotify: выход выполнен');
+}
+
+async function afterLogin() {
+  void loadPlaylists();
+  void loadAlbums();
+  void loadList('saved');
+  try { mergeExternalTracks(await spotify.knownTracks()); } catch { /* ignore */ }
+}
+
+let started = false;
+/** Boot: status + known tracks (so restored queues render); lists load when the view opens. */
+export async function initSpotify() {
+  if (started) return; started = true;
+  spotify.on((e) => {
+    if (e.kind === 'status') void refreshStatus();
+    else if (e.kind === 'playlists') void loadPlaylists();
+    else if (e.kind === 'albums') void loadAlbums();
+    else if (e.kind === 'list' && S.getState().lists[e.key]) void loadList(e.key);
+  });
+  const st = await refreshStatus();
+  try { const known = await spotify.knownTracks(); if (known.length) mergeExternalTracks(known); } catch { /* ignore */ }
+  if (st?.loggedIn) { void loadPlaylists(); void loadAlbums(); }
+}

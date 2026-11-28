@@ -1,0 +1,100 @@
+/**
+ * Sidebar of the «Spotify» view (replaces the playlists sidebar while the view is open):
+ * search field, «Любимые треки», «Альбомы», then the user's Spotify playlists.
+ * Click → open, double-click → play. Looks exactly like the local playlists sidebar.
+ */
+import { memo, useEffect, useState } from 'react';
+import { Cover } from '@/components/Cover';
+import { Icon, type IconName } from '@/components/Icon';
+import { coverSlot, initials, tracksWord } from '@/lib/format';
+import { usePlayer } from '@/store/player';
+import { useSettings } from '@/store/settings';
+import { loadPlaylists, runSearch, spSourceId, useSpotify } from '@/store/spotify';
+import { Bars } from '@/features/playlist/rows';
+import { isPageKey, openSpotifyList, playSpotifyList } from './actions';
+import './spotify.css';
+
+export function SpotifySidebar() {
+  const loggedIn = useSpotify((s) => !!s.status?.loggedIn);
+  const playlists = useSpotify((s) => s.playlists);
+  const loading = useSpotify((s) => s.playlistsLoading);
+  const active = useSettings((s) => s.spotifyList);
+  const searchQuery = useSpotify((s) => s.search.query);
+  const hasSearch = !!searchQuery;
+  const userName = useSpotify((s) => s.status?.user?.name ?? 'Настройки Spotify');
+  const [q, setQ] = useState(() => useSpotify.getState().search.query);
+  useEffect(() => { if (loggedIn && !useSpotify.getState().playlists.length) void loadPlaylists(); }, [loggedIn]);
+
+  const keyOf = (t: EventTarget | null) => (t instanceof Element ? (t.closest('[data-sp]') as HTMLElement | null)?.dataset.sp : undefined);
+  return (
+    <div className="sb sp-sb">
+      <div className="sb-head">
+        <span className="label">Spotify</span>
+        {loggedIn && (
+          <button className="sb-add" title="Обновить плейлисты" onClick={() => void loadPlaylists(true)} disabled={loading}>
+            <Icon name="undo" size={13} />
+          </button>
+        )}
+      </div>
+      {!loggedIn ? (
+        <div className="sp-sb-off">Не подключено. Войдите в Spotify в основной области.</div>
+      ) : (
+        <>
+          <label className="field sp-sb-search">
+            <Icon name="search" size={14} />
+            <input value={q} placeholder="Поиск в Spotify" spellCheck={false} data-sp-search
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && q.trim()) { e.preventDefault(); void runSearch(q); openSpotifyList('search'); }
+                else if (e.key === 'Escape' && q) { e.preventDefault(); setQ(''); }
+              }} />
+          </label>
+          <div className="sb-list"
+            onClick={(e) => { const k = keyOf(e.target); if (k) openSpotifyList(k); }}
+            onDoubleClick={(e) => { const k = keyOf(e.target); if (k && !isPageKey(k)) void playSpotifyList(k); }}>
+            <FixedItem k="saved" icon="heartFill" name="Любимые треки" meta="Ваша медиатека" on={active === 'saved'} />
+            <FixedItem k="albums" icon="music" name="Альбомы" meta="Сохранённые альбомы" on={active === 'albums' || active.startsWith('album:')} />
+            {hasSearch && <FixedItem k="search" icon="search" name="Поиск" meta={searchQuery} on={active === 'search' || active.startsWith('artist:')} />}
+            <FixedItem k="account" icon="settings" name="Аккаунт" meta={userName} on={active === 'account'} />
+            <div className="label sp-sb-label">Плейлисты{loading && !playlists.length ? ' · загрузка…' : ''}</div>
+            {playlists.map((p) => <PlaylistItem key={p.id} id={p.id} on={active === `playlist:${p.id}`} />)}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function usePlayingFrom(key: string) {
+  return usePlayer((s) => (s.context?.sourceId === spSourceId(key) && s.status !== 'stopped' ? (s.status === 'playing' ? 2 : 1) : 0));
+}
+
+const FixedItem = memo(function FixedItem({ k, icon, name, meta, on }: { k: string; icon: IconName; name: string; meta: string; on: boolean }) {
+  const playing = usePlayingFrom(k);
+  return (
+    <button className={on ? 'sb-item on' : 'sb-item'} data-sp={k} title={name}>
+      <span className="sb-thumb sp-thumb-icon"><Icon name={icon} size={16} /></span>
+      <span className="sb-text"><span className="sb-name ellipsis">{name}</span><span className="sb-meta">{meta}</span></span>
+      {playing ? <Bars paused={playing === 1} /> : null}
+    </button>
+  );
+});
+
+const PlaylistItem = memo(function PlaylistItem({ id, on }: { id: string; on: boolean }) {
+  const p = useSpotify((s) => s.playlists.find((x) => x.id === id));
+  const playing = usePlayingFrom(`playlist:${id}`);
+  if (!p) return null;
+  const slot = coverSlot(p.name);
+  return (
+    <button className={on ? 'sb-item on' : 'sb-item'} data-sp={`playlist:${id}`} title={p.description ? `${p.name} — ${p.description}` : p.name}>
+      {p.coverKey
+        ? <Cover className="sb-thumb" coverKey={p.coverKey} size={34} album={p.name} />
+        : <span className="sb-thumb sb-ph display" style={{ background: `var(--cv${slot})`, color: `var(--cv${slot}i)` }}>{initials(p.name)}</span>}
+      <span className="sb-text">
+        <span className="sb-name ellipsis">{p.name}</span>
+        <span className="sb-meta">{tracksWord(p.total)}{p.own ? '' : ` · ${p.owner}`}</span>
+      </span>
+      {playing ? <Bars paused={playing === 1} /> : null}
+    </button>
+  );
+});

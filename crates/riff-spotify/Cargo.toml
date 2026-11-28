@@ -1,0 +1,37 @@
+[package]
+name = "riff-spotify"
+version.workspace = true
+edition.workspace = true
+description = "Spotify for Riff: OAuth (PKCE), Web API client + cache, librespot-backed riff-engine Decoder"
+
+[dependencies]
+riff-core.workspace = true
+riff-engine.workspace = true
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+
+librespot-core = { version = "0.8.0", default-features = false, features = ["native-tls"] }
+librespot-audio = { version = "0.8.0", default-features = false, features = ["native-tls"] }
+librespot-metadata = { version = "0.8.0", default-features = false, features = ["native-tls"] }
+librespot-oauth = { version = "0.8.0", default-features = false, features = ["native-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "http2", "form"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["vorbis", "ogg", "mp3"] }
+url = "2"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.9"
+open = "5"
+
+[build-dependencies]
+# librespot-core 0.8.0 does not build from crates.io without this pin
+# (https://github.com/librespot-org/librespot/issues/1760). Remove once 0.8.1+ is released.
+vergen = "=9.0.6"
+
+[[bin]]
+name = "riff-spotify"
+path = "src/bin/riff-spotify.rs"
