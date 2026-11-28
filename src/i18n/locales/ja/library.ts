@@ -1,0 +1,53 @@
+/** Namespace `library`. */
+import { p } from '../../types';
+
+export const library = {
+  artists: 'アーティスト',
+  allArtists: 'すべてのアーティスト',
+  noArtist: 'アーティストなし',
+  pickArtist: 'アーティストを選択',
+  title: 'ライブラリ',
+  allAlbums: 'すべてのアルバム',
+  filterPlaceholder: 'アルバムを絞り込み',
+  clear: 'クリア',
+  meta: '{albums} · {tracks}',
+  metaFiltered: '{total} 件中 {n} 件 · {albums} · {tracks}',
+  notFound: '見つかりませんでした',
+  notFoundText: '「{text}」に一致するアルバムはありません。',
+  resetFilter: '絞り込みを解除',
+  album: {
+    back: '戻る (Backspace)',
+    label: 'アルバム',
+    labelYear: 'アルバム · {year}',
+    toQueue: '再生キューに追加',
+    moreTitle: 'その他：次に再生、プレイリストに追加、アルバムの Auto-EQ…',
+    more: 'その他',
+    gridLabel: '「{title}」の曲',
+    disc: 'ディスク {n}',
+  },
+  empty: {
+    scanning: 'ライブラリをスキャン中',
+    phaseWalking: 'ファイルを検索中',
+    phaseReading: 'タグを読み込み中',
+    phaseCovers: 'カバー',
+    progress: '{phase} · {done}',
+    progressOf: '{phase} · {done} / {total}',
+    chooseTitle: '音楽フォルダーを選択',
+    chooseText: 'Riff がフォルダーをインデックス化し、変更を監視します。ディスク上のファイルが書き換えられることはありません。',
+    chooseButton: 'フォルダーを選択',
+    notFound: '音楽が見つかりません',
+    notFoundText: p({
+      other: '{list} に対応する音声ファイルがありません。',
+    }),
+    quoted: '「{s}」',
+    addFolder: 'フォルダーを追加',
+    rescan: '再スキャン',
+  },
+  cmd: {
+    focusFilter: 'アルバムの絞り込み',
+    focusFilterKw: '検索 絞り込み フィルター find search filter',
+    back: 'ライブラリ：戻る',
+    playAlbum: '開いているアルバムを再生',
+    enqueueAlbum: '開いているアルバムを再生キューに追加',
+  },
+};

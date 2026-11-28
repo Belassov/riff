@@ -1,0 +1,66 @@
+/** Namespace `smart`. */
+import { p } from '../../types';
+
+export const smart = {
+  title: { new: 'スマートプレイリスト', rules: 'プレイリストの条件' },
+  name: '名前',
+  namePlaceholder: '例：未再生',
+  templates: 'テンプレート',
+  tpl: { unheard: '未再生：再生回数 0', unheardName: '未再生', hires: 'ハイレゾ', lovedYear: '今年のお気に入り' },
+  conditions: '条件',
+  matchLabel: '条件の組み合わせ方',
+  matchAll: 'すべての条件に一致',
+  matchAny: 'いずれかの条件に一致',
+  noConditionsHint: '条件がない場合、プレイリストにはライブラリ全体が含まれます。「ランダムな 50 曲」などに便利です。',
+  addCondition: '条件',
+  removeCondition: '条件を削除',
+  fieldLabel: '項目',
+  opLabel: '演算子',
+  valueLabel: '値',
+  order: '順序',
+  sortLabel: '並べ替え',
+  dirLabel: '方向',
+  dir: { asc: '↑ 昇順', desc: '↓ 降順' },
+  reshuffle: 'シャッフル',
+  reshuffleTitle: '新しいランダムな順序',
+  limit: '上限',
+  limitNone: 'なし',
+  limitUnit: '上限の単位',
+  unit: { tracks: '曲', minutes: '分' },
+  value: {
+    text: 'テキスト', number: '数値', from: '開始', to: '終了', and: 'から',
+    upper: '上限値', daysLabel: '日数', days: '日',
+  },
+  preview: {
+    matches: p({ other: '曲が一致' }),
+    none: '曲 — 一致するものはありません',
+    incomplete: '未完成の条件は無視されます',
+    more: '… ほか {n} 曲',
+  },
+  create: '作成',
+  toast: {
+    updated: '「{name}」の条件を更新しました · {count}',
+    created: 'スマートプレイリスト「{name}」を作成しました · {count}',
+    saveFailed: '保存できませんでした：{error}',
+  },
+  field: {
+    title: 'タイトル', artist: 'アーティスト', albumArtist: 'アルバムアーティスト', album: 'アルバム', genre: 'ジャンル', codec: 'フォーマット', path: 'ファイルパス',
+    year: '年', duration: '長さ（分）', playCount: '再生回数', bitDepth: 'ビット深度（ビット）', sampleRate: 'サンプリング周波数（kHz）',
+    lastPlayed: '最後に再生', added: '追加日', loved: 'お気に入り', lossless: 'ロスレス', hires: 'ハイレゾ',
+  },
+  op: {
+    contains: '含む', notContains: '含まない', is: '一致する', isNot: '一致しない', startsWith: 'で始まる',
+    gt: 'より大きい', lt: 'より小さい', between: '範囲内', inLast: '過去', notInLast: '過去を除く', true: 'はい', false: 'いいえ',
+  },
+  sort: {
+    library: 'ライブラリの順序',
+    artist: 'アーティスト', album: 'アルバム', title: 'タイトル', year: '年', duration: '長さ',
+    playCount: '再生回数', lastPlayed: '最後に再生', added: '追加日', random: 'ランダム',
+  },
+  cmd: {
+    new: '新しいスマートプレイリスト…',
+    newKw: 'スマート 条件 自動 フィルター smart rules conditions auto filter builder',
+    editRules: 'スマートプレイリストの条件を編集…',
+    editRulesKw: 'スマート 条件 smart conditions builder',
+  },
+};

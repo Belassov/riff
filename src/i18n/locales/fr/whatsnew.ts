@@ -1,0 +1,28 @@
+/** Namespace `whatsnew`. */
+export const whatsnew = {
+  title: 'Nouveautés',
+  hint: 'Cette liste reste toujours disponible dans Paramètres → À propos.',
+  ok: 'Compris',
+  openItem: 'Ouvrir\u00A0: {title}',
+  cmd: {
+    open: 'Nouveautés de Riff',
+    openKw: 'mise à jour changements journal actualités version notes de version update changes changelog news release notes',
+  },
+  v020: {
+    date: '28 novembre 2026',
+    items: {
+      styles: { title: 'Cinq nouveaux thèmes', text: 'Swiss, Phantom, Vinyl, Midnight et Mono — chacun en variante sombre et claire.' },
+      headphones: { title: 'Correction du casque', text: 'Des profils AutoEQ pour ton modèle, DT 770 PRO intégré. Comparaison A/B — Ctrl B. Le crossfeed est là aussi.' },
+      autoEq: { title: 'Auto-EQ par album', text: 'Riff égalise l’équilibre tonal de chaque album\u00A0; l’intensité et les exceptions sont réglables.' },
+      radio: { title: 'Radio du titre', text: 'Menu du titre → Radio du titre\u00A0: 50 titres similaires de ta bibliothèque. Elle peut aussi prolonger une playlist toute seule à sa fin.' },
+      smart: { title: 'Playlists intelligentes', text: 'Créées à partir de règles\u00A0: format, année, lectures, ♥ — et elles se mettent à jour toutes seules. Utilise\u00A0«\u00A0+\u00A0» dans la liste des playlists.' },
+      stats: { title: 'Statistiques d’écoute', text: 'Top des artistes, albums et titres, temps d’écoute et séries. Le lien est en bas de la liste des playlists.' },
+      fullscreen: { title: 'Lecture en cours — plein écran', text: 'Grande pochette, spectre et forme d’onde. F11 ou double-clic sur la pochette.' },
+      mini: { title: 'Nouveau mini lecteur', text: 'Pochette, spectre, forme d’onde et À suivre dans une fenêtre toujours au premier plan.' },
+      live: { title: 'Une apparence vivante', text: 'La forme d’onde pulse en rythme, l’accent vient de la pochette, les animations sont rapides. Tout se règle dans Apparence.' },
+      system: { title: 'Zone de notification et raccourcis globaux', text: 'Fermer dans la zone de notification, raccourcis valables dans toutes les applications, boutons et progression dans la barre des tâches, démarrage avec Windows — tout est facultatif.' },
+      sleep: { title: 'Minuteur de veille', text: 'Baisse le son en douceur puis met en pause\u00A0: Paramètres → Son, ou clic droit sur le temps.' },
+      library: { title: 'Bibliothèque', text: 'Le volume sonore (ReplayGain) est mesuré pour tous les titres\u00A0; un outil trouve les doublons et les fichiers manquants.' },
+    },
+  },
+};

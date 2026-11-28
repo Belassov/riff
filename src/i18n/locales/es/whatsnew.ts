@@ -1,0 +1,29 @@
+import type { whatsnew as En } from '../en/whatsnew';
+
+export const whatsnew: typeof En = {
+  title: 'Novedades',
+  hint: 'Esta lista siempre está disponible en Ajustes → Acerca de.',
+  ok: 'Entendido',
+  openItem: 'Abrir: {title}',
+  cmd: {
+    open: 'Novedades de Riff',
+    openKw: 'actualización cambios registro de cambios noticias versión notas de la versión update changes changelog news version release notes',
+  },
+  v020: {
+    date: '28 de noviembre de 2026',
+    items: {
+      styles: { title: 'Cinco temas nuevos', text: 'Swiss, Phantom, Vinyl, Midnight y Mono, cada uno en variante oscura y clara.' },
+      headphones: { title: 'Corrección de auriculares', text: 'Perfiles de AutoEQ para tu modelo, con el DT 770 PRO integrado. Comparación A/B con Ctrl B. También hay Crossfeed.' },
+      autoEq: { title: 'Auto-EQ por álbum', text: 'Riff iguala el balance tonal de cada álbum; la intensidad y las excepciones se pueden ajustar.' },
+      radio: { title: 'Radio de la pista', text: 'Menú de la pista → Radio de la pista: 50 pistas similares de tu biblioteca. También puede continuar una lista por sí sola cuando termina.' },
+      smart: { title: 'Listas inteligentes', text: 'Se crean con reglas: formato, año, reproducciones, ♥, y se actualizan solas. Usa «+» en el panel de listas.' },
+      stats: { title: 'Estadísticas de reproducción', text: 'Top de artistas, álbumes y pistas, tiempo escuchado y rachas. El enlace está al final del panel de listas.' },
+      fullscreen: { title: 'Ahora suena a pantalla completa', text: 'Carátula grande, espectro y forma de onda. F11 o doble clic en la carátula.' },
+      mini: { title: 'Nuevo minirreproductor', text: 'Carátula, espectro, forma de onda y «A continuación» en una ventana siempre visible.' },
+      live: { title: 'Apariencia con vida', text: 'La forma de onda pulsa con el ritmo, el acento sale de la carátula y las animaciones son rápidas. Todo se puede cambiar en Apariencia.' },
+      system: { title: 'Bandeja y atajos globales', text: 'Cerrar a la bandeja, atajos que funcionan en cualquier aplicación, botones y progreso en la barra de tareas, inicio con Windows: todo opcional.' },
+      sleep: { title: 'Temporizador de apagado', text: 'Baja el volumen poco a poco y pausa: Ajustes → Sonido, o clic derecho en el tiempo.' },
+      library: { title: 'Biblioteca', text: 'El volumen (ReplayGain) se mide en todas las pistas; hay buscadores de duplicados y de archivos perdidos.' },
+    },
+  },
+};

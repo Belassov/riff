@@ -1,0 +1,30 @@
+/** 命名空间 whatsnew。 */
+import type { whatsnew as En } from '../en/whatsnew';
+
+export const whatsnew: typeof En = {
+  title: '新功能',
+  hint: '此列表始终可在“设置 → 关于”中查看。',
+  ok: '知道了',
+  openItem: '打开：{title}',
+  cmd: {
+    open: 'Riff 的新功能',
+    openKw: '更新 更改 更新日志 新闻 版本 发行说明 update changes changelog news version release notes',
+  },
+  v020: {
+    date: '2026 年 11 月 28 日',
+    items: {
+      styles: { title: '五种新主题', text: 'Swiss、Phantom、Vinyl、Midnight 和 Mono，每种都有深色和浅色两个版本。' },
+      headphones: { title: '耳机校正', text: '提供适用于你的耳机型号的 AutoEQ 配置文件，并内置 DT 770 PRO。A/B 对比：Ctrl B。同时还有 Crossfeed。' },
+      autoEq: { title: '按专辑自动均衡', text: 'Riff 会平衡每张专辑的音色；强度和例外情况均可调整。' },
+      radio: { title: '曲目电台', text: '曲目菜单 → 曲目电台：从你的音乐库中挑选 50 首相似曲目。播放列表播完后，它也可以自动接着播放。' },
+      smart: { title: '智能播放列表', text: '按规则生成：格式、年份、播放次数、♥，并且会自动更新。点击播放列表栏中的“+”即可创建。' },
+      stats: { title: '收听统计', text: '热门艺人、专辑和曲目，收听时长和连续天数。入口在播放列表栏底部。' },
+      fullscreen: { title: '“正在播放”全屏', text: '大封面、频谱和波形。按 F11 或双击封面。' },
+      mini: { title: '全新的迷你播放器', text: '在置顶窗口中显示封面、频谱、波形和“接下来播放”。' },
+      live: { title: '灵动的外观', text: '波形随节拍脉动，强调色取自封面，动画迅捷。这些都可以在“外观”中开关。' },
+      system: { title: '托盘和全局快捷键', text: '关闭时最小化到托盘、在任何应用中都可用的快捷键、任务栏按钮和进度、开机启动，均为可选项。' },
+      sleep: { title: '睡眠定时器', text: '平滑渐弱后暂停：设置 → 声音，或右键单击时间。' },
+      library: { title: '音乐库', text: '所有曲目的响度 (ReplayGain) 都会被测量；还提供了查找重复项和丢失文件的工具。' },
+    },
+  },
+};

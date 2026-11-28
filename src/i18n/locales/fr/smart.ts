@@ -1,0 +1,66 @@
+/** Namespace `smart` — smart playlist builder. */
+import { p } from '../../types';
+
+export const smart = {
+  title: { new: 'Playlist intelligente', rules: 'Règles de la playlist' },
+  name: 'Nom',
+  namePlaceholder: 'Par exemple\u00A0: Jamais écoutés',
+  templates: 'Modèles',
+  tpl: { unheard: 'Jamais écoutés\u00A0: 0 lecture', unheardName: 'Jamais écoutés', hires: 'Hi-Res', lovedYear: 'Favoris de cette année' },
+  conditions: 'Conditions',
+  matchLabel: 'Comment combiner les conditions',
+  matchAll: 'Toutes les conditions',
+  matchAny: 'N’importe quelle condition',
+  noConditionsHint: 'Sans condition, la playlist contient toute la bibliothèque, pratique pour\u00A0«\u00A050 titres au hasard\u00A0».',
+  addCondition: 'Condition',
+  removeCondition: 'Retirer la condition',
+  fieldLabel: 'Champ',
+  opLabel: 'Opérateur',
+  valueLabel: 'Valeur',
+  order: 'Ordre',
+  sortLabel: 'Trier par',
+  dirLabel: 'Sens',
+  dir: { asc: '↑ croissant', desc: '↓ décroissant' },
+  reshuffle: 'Mélanger',
+  reshuffleTitle: 'Nouvel ordre aléatoire',
+  limit: 'Limite',
+  limitNone: 'aucune',
+  limitUnit: 'Unité de la limite',
+  unit: { tracks: 'titres', minutes: 'minutes' },
+  value: {
+    text: 'texte', number: 'nombre', from: 'de', to: 'à', and: 'et',
+    upper: 'Borne supérieure', daysLabel: 'Jours', days: 'jours',
+  },
+  preview: {
+    matches: p({ one: 'titre correspond', many: 'titres correspondent', other: 'titres correspondent' }),
+    none: 'titres — aucune correspondance',
+    incomplete: 'les conditions incomplètes sont ignorées',
+    more: '… et {n} de plus',
+  },
+  create: 'Créer',
+  toast: {
+    updated: 'Règles de\u00A0«\u00A0{name}\u00A0» mises à jour\u00A0· {count}',
+    created: 'Playlist intelligente\u00A0«\u00A0{name}\u00A0» créée\u00A0· {count}',
+    saveFailed: 'Impossible d’enregistrer\u00A0: {error}',
+  },
+  field: {
+    title: 'Titre', artist: 'Artiste', albumArtist: 'Artiste de l’album', album: 'Album', genre: 'Genre', codec: 'Format', path: 'Chemin du fichier',
+    year: 'Année', duration: 'Durée, min', playCount: 'Nombre de lectures', bitDepth: 'Profondeur de bits, bits', sampleRate: 'Fréquence d’échantillonnage, kHz',
+    lastPlayed: 'Dernière lecture', added: 'Ajouté', loved: 'Favori', lossless: 'Sans perte', hires: 'Hi-Res',
+  },
+  op: {
+    contains: 'contient', notContains: 'ne contient pas', is: 'est', isNot: 'n’est pas', startsWith: 'commence par',
+    gt: 'supérieur à', lt: 'inférieur à', between: 'entre', inLast: 'dans les derniers', notInLast: 'pas dans les derniers', true: 'oui', false: 'non',
+  },
+  sort: {
+    library: 'Comme dans la bibliothèque',
+    artist: 'Artiste', album: 'Album', title: 'Titre', year: 'Année', duration: 'Durée',
+    playCount: 'Nombre de lectures', lastPlayed: 'Dernière lecture', added: 'Date d’ajout', random: 'Aléatoire',
+  },
+  cmd: {
+    new: 'Nouvelle playlist intelligente…',
+    newKw: 'intelligente règles conditions auto filtre constructeur smart rules builder',
+    editRules: 'Modifier les règles de la playlist intelligente…',
+    editRulesKw: 'intelligente conditions constructeur smart builder',
+  },
+};

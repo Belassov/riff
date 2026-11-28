@@ -31,7 +31,8 @@ import { formatTech, formatTime } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
-import { useUi } from '@/store/ui';
+import { toast, useUi } from '@/store/ui';
+import { addCurrentToPlaylist } from '@/features/listening/actions';
 import { Viz } from '@/features/nowplaying/Viz';
 import { PlayControls } from '@/features/transport/Controls';
 import { TimeText } from '@/features/transport/TimeText';
@@ -51,6 +52,8 @@ const BG_LABEL = { live: 'player.npfull.bgLive', cover: 'player.npfull.bgCover',
 export function NowPlayingFull() {
   const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
+  const osdRef = useRef<HTMLDivElement>(null);
+  const tRef = useRef(t); tRef.current = t; // the key / wheel handlers live in a mount-once effect
   const trackId = usePlayer((s) => s.trackId);
   const trk = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
   const coverBg = useSettings((s) => s.npCoverBg);
@@ -69,22 +72,50 @@ export function NowPlayingFull() {
     const sleep = () => { if (usePlayer.getState().status === 'playing' && !useUi.getState().overlay) el.classList.add('idle'); else arm(); };
     const arm = () => { clearTimeout(timer); timer = setTimeout(sleep, IDLE_MS); };
     const wake = () => { el.classList.remove('idle'); arm(); };
+    // Volume from anywhere in this view (user request): wheel over the background, ↑ / ↓ keys; a short readout.
+    let osdTimer: ReturnType<typeof setTimeout> | undefined;
+    const showVolume = (v: number) => {
+      const osd = osdRef.current; if (!osd) return;
+      osd.textContent = tRef.current('player.volume.label', { v: tRef.current('common.unit.percent', { v: String(Math.round(v * 100)) }) });
+      osd.classList.add('on'); clearTimeout(osdTimer); osdTimer = setTimeout(() => osd.classList.remove('on'), 1100);
+    };
+    const nudge = (d: number) => {
+      const v = Math.max(0, Math.min(1, Math.round((usePlayer.getState().volume + d) * 100) / 100));
+      void api.setVolume(v); showVolume(v);
+    };
     const onKey = (e: KeyboardEvent) => {
       wake();
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.defaultPrevented) return;
       const u = useUi.getState();
-      if (u.menu || u.modal || u.overlay) return; // app.escape closes that layer first
+      if (u.menu || u.modal || u.overlay) return; // app.escape / the layer's own keys first
+      if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+        const tgt = e.target as HTMLElement | null;
+        if (tgt?.closest('input, textarea, [role="slider"], select')) return; // the volume slider handles its own arrows
+        e.preventDefault(); e.stopPropagation();
+        nudge(e.key === 'ArrowUp' ? 0.05 : -0.05);
+        return;
+      }
+      if (e.key !== 'Escape') return;
       e.preventDefault(); e.stopPropagation();
       closeNpFull();
     };
+    const onWheel = (e: WheelEvent) => {
+      if (!e.deltaY || e.ctrlKey) return;
+      // the seekbar (wheel = seek), the volume slider and «Далее» keep their own wheel
+      if ((e.target as HTMLElement | null)?.closest('.npf-wave, .tr-vol, .tr-vol-pop, .npf-next')) return;
+      e.preventDefault();
+      nudge(e.deltaY < 0 ? 0.05 : -0.05);
+    };
     window.addEventListener('keydown', onKey, true);
+    el.addEventListener('wheel', onWheel, { passive: false });
     for (const ev of ['pointermove', 'pointerdown', 'wheel'] as const) el.addEventListener(ev, wake, { passive: true });
     const unPlayer = usePlayer.subscribe((n, p) => { if (n.status !== p.status) wake(); });
     el.focus({ preventScroll: true });
     arm();
     return () => {
-      clearTimeout(timer); unPlayer();
+      clearTimeout(timer); clearTimeout(osdTimer); unPlayer();
       window.removeEventListener('keydown', onKey, true);
+      el.removeEventListener('wheel', onWheel);
       for (const ev of ['pointermove', 'pointerdown', 'wheel'] as const) el.removeEventListener(ev, wake);
     };
   }, []);
@@ -92,6 +123,7 @@ export function NowPlayingFull() {
   const set = useSettings.getState().set;
   return (
     <div className="npf" ref={rootRef} tabIndex={-1} role="region" aria-label={t('player.npfull.region')}>
+      <div ref={osdRef} className="npf-osd mono" aria-live="polite" />
       {bg === 'live' && !glFailed ? (
         <div className="npf-bg live" aria-hidden><LiveBackdrop coverKey={trk?.coverKey ?? null} onFail={onGlFail} /></div>
       ) : bg !== 'theme' && <Backdrop coverKey={trk?.coverKey ?? null} />}
@@ -132,13 +164,35 @@ export function NowPlayingFull() {
           <span className="npf-time mono"><TimeText kind="duration" /></span>
         </div>
         <div className="npf-row">
-          <div className="npf-fade npf-ctl"><PlayControls /><Volume compact={narrow} /></div>
+          <div className="npf-fade npf-ctl"><PlayControls /><TrackActions /><Volume compact={narrow} /></div>
           <UpNext />
         </div>
       </div>
     </div>
   );
 }
+
+/** ♥ and «Добавить в плейлист» for the playing track (user request: both reachable without leaving fullscreen). */
+const TrackActions = memo(function TrackActions() {
+  const t = useT();
+  const id = usePlayer((s) => s.trackId);
+  const loved = useLibrary((s) => (id != null ? !!s.tracks.get(id)?.loved : false));
+  if (id == null || id < 0) return null; // nothing playing / Spotify track (no library row)
+  const love = () => {
+    void api.setLoved(id, !loved).then(() => toast(loved ? t('overlays.menu.unloved') : t('overlays.menu.lovedOne')));
+  };
+  return (
+    <div className="npf-acts">
+      <button className={`icon-btn npf-love ${loved ? 'on' : ''}`} aria-pressed={loved} title={loved ? t('overlays.menu.unlove') : t('overlays.menu.love')} onClick={love}>
+        <Icon name={loved ? 'heartFill' : 'heart'} />
+      </button>
+      <button className="icon-btn" title={t('overlays.menu.addToPlaylist')} aria-label={t('overlays.menu.addToPlaylist')}
+        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); addCurrentToPlaylist({ x: r.left, y: r.top }); }}>
+        <Icon name="plus" />
+      </button>
+    </div>
+  );
+});
 
 /** Keeps the previous value mounted for one crossfade (`done` is called by the entering layer's animationend). */
 function useCrossfade<T>(value: T, keyOf: (v: T) => string) {

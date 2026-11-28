@@ -82,6 +82,8 @@ describe('dictionaries', () => {
     expect(t('common.count.tracksGen', { n: 21 })).toBe('21 трека');
     const de = await loadLocale('de');
     setActive('de', de);
+    expect(t('common.count.tracks', { n: 1 })).not.toBe('common.count.tracks'); // the German file loads and resolves
+    setActive('de', {} as Tree); // a dictionary without the key
     expect(t('common.count.tracks', { n: 1 })).toBe('1 track'); // English fallback, English plural rules
     expect(t('nope.key' as never)).toBe('nope.key');
     setActive('ru', ru as unknown as Tree);

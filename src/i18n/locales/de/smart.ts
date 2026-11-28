@@ -1,0 +1,66 @@
+/** Deutsch — Namespace `smart`. */
+import { p } from '../../types';
+
+export const smart = {
+  title: { new: 'Smarte Playlist', rules: 'Playlist-Regeln' },
+  name: 'Name',
+  namePlaceholder: 'Zum Beispiel: Ungehört',
+  templates: 'Vorlagen',
+  tpl: { unheard: 'Ungehört: 0 Wiedergaben', unheardName: 'Ungehört', hires: 'Hi-Res', lovedYear: 'Favoriten dieses Jahres' },
+  conditions: 'Bedingungen',
+  matchLabel: 'Wie die Bedingungen verknüpft werden',
+  matchAll: 'Alle Bedingungen',
+  matchAny: 'Eine beliebige Bedingung',
+  noConditionsHint: 'Ohne Bedingungen enthält die Playlist die ganze Bibliothek – praktisch für „50 zufällige Titel“.',
+  addCondition: 'Bedingung',
+  removeCondition: 'Bedingung entfernen',
+  fieldLabel: 'Feld',
+  opLabel: 'Operator',
+  valueLabel: 'Wert',
+  order: 'Reihenfolge',
+  sortLabel: 'Sortieren nach',
+  dirLabel: 'Richtung',
+  dir: { asc: '↑ aufsteigend', desc: '↓ absteigend' },
+  reshuffle: 'Mischen',
+  reshuffleTitle: 'Neue zufällige Reihenfolge',
+  limit: 'Limit',
+  limitNone: 'keins',
+  limitUnit: 'Einheit des Limits',
+  unit: { tracks: 'Titel', minutes: 'Minuten' },
+  value: {
+    text: 'Text', number: 'Zahl', from: 'von', to: 'bis', and: 'und',
+    upper: 'Obergrenze', daysLabel: 'Tage', days: 'Tage',
+  },
+  preview: {
+    matches: p({ one: 'Titel passt', other: 'Titel passen' }),
+    none: 'Titel – nichts passt',
+    incomplete: 'unvollständige Bedingungen werden ignoriert',
+    more: '… und {n} weitere',
+  },
+  create: 'Erstellen',
+  toast: {
+    updated: 'Regeln von „{name}“ aktualisiert · {count}',
+    created: 'Smarte Playlist „{name}“ erstellt · {count}',
+    saveFailed: 'Speichern fehlgeschlagen: {error}',
+  },
+  field: {
+    title: 'Titel', artist: 'Interpret', albumArtist: 'Albuminterpret', album: 'Album', genre: 'Genre', codec: 'Format', path: 'Dateipfad',
+    year: 'Jahr', duration: 'Dauer, Min.', playCount: 'Wiedergaben', bitDepth: 'Bittiefe, Bit', sampleRate: 'Abtastrate, kHz',
+    lastPlayed: 'Zuletzt gespielt', added: 'Hinzugefügt', loved: 'Favorit', lossless: 'Verlustfrei', hires: 'Hi-Res',
+  },
+  op: {
+    contains: 'enthält', notContains: 'enthält nicht', is: 'ist', isNot: 'ist nicht', startsWith: 'beginnt mit',
+    gt: 'größer als', lt: 'kleiner als', between: 'zwischen', inLast: 'in den letzten', notInLast: 'nicht in den letzten', true: 'ja', false: 'nein',
+  },
+  sort: {
+    library: 'Wie in der Bibliothek',
+    artist: 'Interpret', album: 'Album', title: 'Titel', year: 'Jahr', duration: 'Dauer',
+    playCount: 'Wiedergaben', lastPlayed: 'Zuletzt gespielt', added: 'Hinzugefügt am', random: 'Zufällig',
+  },
+  cmd: {
+    new: 'Neue smarte Playlist …',
+    newKw: 'smart regeln bedingungen auto filter builder rules conditions',
+    editRules: 'Regeln der smarten Playlist bearbeiten …',
+    editRulesKw: 'smart bedingungen builder conditions',
+  },
+};

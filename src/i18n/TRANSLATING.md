@@ -37,8 +37,9 @@ language uses (CLDR / `Intl.PluralRules`); `other` is always required:
 
 | Language | Forms |
 |---|---|
-| en, de, es | `one`, `other` |
-| fr, pt-BR | `one` (0 and 1), `other` |
+| en, de | `one`, `other` |
+| es | `one`, `many` (1 000 000 …, same text as `other`), `other` |
+| fr, pt-BR | `one` (0 and 1), `many` (1 000 000 …, same text as `other`), `other` |
 | ru, uk | `one` (1, 21, 31 …), `few` (2–4, 22–24 …), `many` (0, 5–20, 25 …), `other` (fractions) |
 | zh-CN, ja | `other` only |
 

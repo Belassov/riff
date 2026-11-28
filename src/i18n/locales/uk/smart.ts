@@ -1,0 +1,66 @@
+import { p } from '../../types';
+import type { smart as En } from '../en/smart';
+
+export const smart: typeof En = {
+  title: { new: 'Розумний плейлист', rules: 'Правила плейлиста' },
+  name: 'Назва',
+  namePlaceholder: 'Наприклад: Непрослухані',
+  templates: 'Шаблони',
+  tpl: { unheard: 'Непрослухані: 0 відтворень', unheardName: 'Непрослухані', hires: 'Hi-Res', lovedYear: 'Улюблені цього року' },
+  conditions: 'Умови',
+  matchLabel: 'Як поєднувати умови',
+  matchAll: 'Усі умови',
+  matchAny: 'Будь-яка умова',
+  noConditionsHint: 'Без умов у плейлисті буде вся бібліотека — зручно для «50 випадкових треків».',
+  addCondition: 'Умова',
+  removeCondition: 'Прибрати умову',
+  fieldLabel: 'Поле',
+  opLabel: 'Оператор',
+  valueLabel: 'Значення',
+  order: 'Порядок',
+  sortLabel: 'Сортувати за',
+  dirLabel: 'Напрямок',
+  dir: { asc: '↑ за зростанням', desc: '↓ за спаданням' },
+  reshuffle: 'Перемішати',
+  reshuffleTitle: 'Новий випадковий порядок',
+  limit: 'Ліміт',
+  limitNone: 'без ліміту',
+  limitUnit: 'Одиниця ліміту',
+  unit: { tracks: 'треків', minutes: 'хвилин' },
+  value: {
+    text: 'текст', number: 'число', from: 'від', to: 'до', and: 'і',
+    upper: 'Верхня межа', daysLabel: 'Дні', days: 'днів',
+  },
+  preview: {
+    matches: p({ one: 'трек підходить', few: 'треки підходять', many: 'треків підходить', other: 'треку підходить' }),
+    none: 'треків — нічого не підходить',
+    incomplete: 'неповні умови ігноруються',
+    more: '… і ще {n}',
+  },
+  create: 'Створити',
+  toast: {
+    updated: 'Правила «{name}» оновлено · {count}',
+    created: 'Розумний плейлист «{name}» створено · {count}',
+    saveFailed: 'Не вдалося зберегти: {error}',
+  },
+  field: {
+    title: 'Назва', artist: 'Виконавець', albumArtist: 'Виконавець альбому', album: 'Альбом', genre: 'Жанр', codec: 'Формат', path: 'Шлях до файлу',
+    year: 'Рік', duration: 'Тривалість, хв', playCount: 'Кількість відтворень', bitDepth: 'Розрядність, біт', sampleRate: 'Частота дискретизації, кГц',
+    lastPlayed: 'Востаннє відтворено', added: 'Додано', loved: 'Улюблені', lossless: 'Без втрат', hires: 'Hi-Res',
+  },
+  op: {
+    contains: 'містить', notContains: 'не містить', is: 'дорівнює', isNot: 'не дорівнює', startsWith: 'починається з',
+    gt: 'більше за', lt: 'менше за', between: 'між', inLast: 'за останні', notInLast: 'не за останні', true: 'так', false: 'ні',
+  },
+  sort: {
+    library: 'Як у бібліотеці',
+    artist: 'Виконавець', album: 'Альбом', title: 'Назва', year: 'Рік', duration: 'Тривалість',
+    playCount: 'Кількість відтворень', lastPlayed: 'Востаннє відтворено', added: 'Дата додавання', random: 'Випадково',
+  },
+  cmd: {
+    new: 'Новий розумний плейлист…',
+    newKw: 'розумний правила умови авто фільтр конструктор smart rules conditions auto filter builder',
+    editRules: 'Змінити правила розумного плейлиста…',
+    editRulesKw: 'розумний умови конструктор smart conditions builder',
+  },
+};

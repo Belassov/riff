@@ -67,6 +67,14 @@
 .npf-row{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;min-height:62px}
 .npf-ctl{display:flex;align-items:center;gap:clamp(14px,2vw,28px)}
 .npf-ctl .tr-vol-slider{width:120px}
+/* volume readout (wheel / ↑↓ anywhere in the view) */
+.npf-osd{position:absolute;z-index:5;left:50%;top:22px;transform:translate(-50%,-6px);padding:6px 14px;border-radius:var(--rp);background:color-mix(in srgb,var(--bg) 70%,transparent);color:var(--tx);font-size:13px;letter-spacing:.04em;opacity:0;pointer-events:none;transition:opacity var(--dur-3) var(--ease-out),transform var(--dur-3) var(--ease-out)}
+.npf-osd:empty{display:none}
+.npf-osd.on{opacity:1;transform:translate(-50%,0)}
+.npf-acts{display:flex;gap:2px}
+.npf-acts .icon-btn{color:var(--npf-mu)}
+.npf-acts .icon-btn:hover{color:var(--tx)}
+.npf-acts .npf-love.on{color:var(--acc-fg)}
 .npf-ctl .tr-mute{color:var(--npf-mu)}
 .npf-ctl .tr-mute:hover{color:var(--tx)}
 .npf-row .tr-controls{gap:6px}

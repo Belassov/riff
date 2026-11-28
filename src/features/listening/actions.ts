@@ -48,14 +48,14 @@ export async function saveQueueAsPlaylist() {
 }
 
 /** «Добавить текущий трек в плейлист…»: a small picker (the user's playlists + «Новый плейлист…») in the middle of the window. */
-export function addCurrentToPlaylist() {
+export function addCurrentToPlaylist(anchor?: { x: number; y: number }) {
   const id = currentTrackId();
   const tr = id != null ? getTrack(id) : undefined;
   if (!tr) { toast(t('listening.toast.nothingPlaying')); return; }
   const normals = usePlaylists.getState().list.filter((p) => p.kind === 'normal');
   useUi.setState({
     menu: {
-      kind: 'custom', x: Math.round(window.innerWidth / 2 - 125), y: Math.round(window.innerHeight * 0.28),
+      kind: 'custom', x: anchor ? Math.round(anchor.x) : Math.round(window.innerWidth / 2 - 125), y: anchor ? Math.round(anchor.y) : Math.round(window.innerHeight * 0.28),
       title: `${tr.artist} — ${tr.title}`,
       items: [
         ...normals.map((p) => ({ label: p.name, hint: p.trackIds.includes(tr.id) ? '✓' : undefined, run: () => void addToPlaylist(p.id, [tr.id]) })),
