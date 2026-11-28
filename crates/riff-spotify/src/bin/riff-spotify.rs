@@ -51,7 +51,10 @@ fn opt<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 
 fn run(args: &[String]) -> anyhow::Result<()> {
     let dir = data_dir();
-    let sp = Spotify::init(&dir)?;
+    let sp = Spotify::init(&dir);
+    // The app keeps Spotify inert until the UI switches it on; the CLI is an explicit use. This
+    // does not touch the app's persisted switch.
+    sp.activate();
     let cmd = args.first().map(String::as_str).unwrap_or("status");
     match cmd {
         "status" => println!("{}", serde_json::to_string_pretty(&sp.status())?),

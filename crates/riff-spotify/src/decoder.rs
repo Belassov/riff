@@ -8,9 +8,17 @@
 //!
 //! The normalisation block of the Spotify header (offset 144) is stored per track and surfaces as the
 //! track's ReplayGain values from the next resolve on (the engine resolves RG before opening).
+//!
+//! **Time bounds.** The engine opens decoders on its own threads, so an open must never hang:
+//! [`open`] answers within [`OPEN_TIMEOUT`] whatever the network does (the work runs on a helper
+//! thread; a late result is dropped, which closes the stream). While a track plays, a stalled
+//! download is waited out for a bounded time ([`RetryRead`]) instead of failing the track at once.
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context};
 use librespot_audio::{AudioDecrypt, AudioFile, StreamLoaderController};
@@ -21,7 +29,15 @@ use riff_engine::decode::symph::SymphoniaDecoder;
 use riff_engine::{Decoder, SourceInfo};
 
 use crate::store::Norm;
-use crate::Spotify;
+use crate::{SpError, Spotify};
+
+/// Upper bound for opening a track: session (if not connected yet), metadata, key, first bytes,
+/// container probe. After it the engine gets an error and moves on.
+pub const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// A playing track tolerates this many consecutive read timeouts (librespot gives up a read
+/// after ~8 s without data) before the error reaches the engine: ≈ 32 s of stalled network.
+pub const STALL_RETRIES: u32 = 3;
 
 /// Spotify prefixes its OGG files with a custom page of this length.
 pub const SPOTIFY_OGG_HEADER_END: u64 = 0xa7;
@@ -104,6 +120,46 @@ impl<T: Read + Seek + Send + Sync> symphonia::core::io::MediaSource for Subfile<
     }
 }
 
+/// Retries reads that time out, while `patient` is set.
+///
+/// librespot fails a read after ~8 s without data. The engine treats a read error as a broken
+/// track and starts the next one — which fails the same way, so a ten-second Wi-Fi drop used to
+/// walk through the whole queue. With the retries the track simply waits (bounded by
+/// [`STALL_RETRIES`]) and continues when the data arrives. Off while a track is being opened: the
+/// open has its own, shorter deadline.
+pub struct RetryRead<T> {
+    inner: T,
+    patient: Arc<AtomicBool>,
+}
+
+impl<T> RetryRead<T> {
+    pub fn new(inner: T, patient: Arc<AtomicBool>) -> Self {
+        RetryRead { inner, patient }
+    }
+}
+
+impl<T: Read> Read for RetryRead<T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut retries = 0;
+        loop {
+            match self.inner.read(buf) {
+                // A timed-out read consumed nothing (librespot waits for the range, then copies).
+                Err(e) if e.kind() == io::ErrorKind::TimedOut && retries < STALL_RETRIES && self.patient.load(Ordering::Relaxed) => {
+                    retries += 1;
+                    log::debug!("spotify: download stalled, waiting ({retries}/{STALL_RETRIES})");
+                }
+                r => return r,
+            }
+        }
+    }
+}
+
+impl<T: Seek> Seek for RetryRead<T> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
 /// librespot's file + loader handle after the async part of opening.
 pub(crate) struct Opened {
     pub file: AudioFile,
@@ -162,19 +218,46 @@ impl Drop for SpotifyDecoder {
     }
 }
 
-/// Factory registered with riff-engine for the `spotify:` scheme.
+/// Factory registered with riff-engine for the `spotify:` scheme. Returns within [`OPEN_TIMEOUT`].
 pub fn open(sp: &Arc<Spotify>, uri: &str, start: f64, end: Option<f64>) -> anyhow::Result<Box<dyn Decoder>> {
     if !uri.starts_with("spotify:track:") {
         bail!("unsupported Spotify uri {uri}");
     }
-    if !sp.is_logged_in() {
-        bail!("Spotify: вход не выполнен");
+    if !sp.is_enabled() {
+        return Err(SpError::Disabled.into());
     }
+    if !sp.is_logged_in() {
+        return Err(SpError::NotLoggedIn.into());
+    }
+    // The caller is an engine thread (transport or the gapless pre-open): it must get an answer in
+    // bounded time. The open runs on a helper thread; if it is late, its result is dropped there
+    // (dropping the decoder closes the stream) and the caller reports a timeout.
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let (sp2, uri2) = (sp.clone(), uri.to_string());
+    std::thread::Builder::new()
+        .name("riff-spotify-open".into())
+        .spawn(move || {
+            let _ = tx.send(open_blocking(&sp2, &uri2, start, end));
+        })
+        .context("Spotify: не удалось запустить поток открытия")?;
+    match rx.recv_timeout(OPEN_TIMEOUT) {
+        Ok(r) => r,
+        Err(RecvTimeoutError::Timeout) => bail!("Spotify не ответил за {} с — трек не открыт", OPEN_TIMEOUT.as_secs()),
+        Err(RecvTimeoutError::Disconnected) => bail!("Spotify: открытие трека прервано"),
+    }
+}
+
+fn open_blocking(sp: &Arc<Spotify>, uri: &str, start: f64, end: Option<f64>) -> anyhow::Result<Box<dyn Decoder>> {
     let bitrate = sp.config().bitrate();
     let me = sp.clone();
     let u = uri.to_string();
     let t0 = std::time::Instant::now();
-    let o = sp.run(async move { me.open_stream(u, bitrate).await })?;
+    let o = sp.run(async move {
+        match tokio::time::timeout(OPEN_TIMEOUT, me.open_stream(u, bitrate)).await {
+            Ok(r) => r,
+            Err(_) => Err(anyhow!("Spotify не ответил за {} с", OPEN_TIMEOUT.as_secs())),
+        }
+    })?;
     let Opened { file, key, format, duration_ms, ctl, played_uri } = o;
     let total = ctl.len() as u64;
     ctl.set_random_access_mode();
@@ -196,21 +279,20 @@ pub fn open(sp: &Arc<Spotify>, uri: &str, start: f64, end: Option<f64>) -> anyho
             bail!("поток не расшифрован (ключ отклонён Spotify)");
         }
     }
-    let src = Subfile::new(dec, offset, total).context("seek")?;
+    // Stalls are waited out only once the track is open (see `RetryRead`).
+    let patient = Arc::new(AtomicBool::new(false));
+    let src = Subfile::new(RetryRead::new(dec, patient.clone()), offset, total).context("seek")?;
     let inner = SymphoniaDecoder::open_source(Box::new(src), ext, start, end)?;
+    patient.store(true, Ordering::Relaxed);
     ctl.set_stream_mode();
     let mut info = inner.info().clone();
     info.codec = format!("{} {}", if is_ogg { "Vorbis" } else { "MP3" }, kbps_of(format));
     if info.duration.is_none() && duration_ms > 0 {
         info.duration = Some((duration_ms as f64 / 1000.0 - start).max(0.0));
     }
-    log::info!(
-        "spotify: opened {} ({}) in {} ms{}",
-        uri,
-        info.codec,
-        t0.elapsed().as_millis(),
-        if played_uri != uri { format!(" via alternative {played_uri}") } else { String::new() }
-    );
+    // Which track was played is nobody's business in riff.log: codec and latency only.
+    log::info!("spotify: opened a track ({}) in {} ms{}", info.codec, t0.elapsed().as_millis(), if played_uri != uri { " via an alternative" } else { "" });
+    log::debug!("spotify: opened {uri}");
     Ok(Box::new(SpotifyDecoder { inner, info, ctl }))
 }
 
@@ -262,6 +344,53 @@ mod tests {
         assert_eq!(b[0], 255);
         assert_eq!(s.seek(SeekFrom::Current(-2)).unwrap(), 256 - 0xa7 - 2);
         assert_eq!(symphonia::core::io::MediaSource::byte_len(&s), Some(256 - 0xa7));
+    }
+
+    /// Times out `fail` times, then serves the data.
+    struct Flaky {
+        fail: u32,
+        calls: u32,
+        data: Cursor<Vec<u8>>,
+    }
+
+    impl Read for Flaky {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.calls += 1;
+            if self.fail > 0 {
+                self.fail -= 1;
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "stalled"));
+            }
+            self.data.read(buf)
+        }
+    }
+
+    #[test]
+    fn stalled_reads_are_retried_only_while_playing() {
+        let flaky = |fail| Flaky { fail, calls: 0, data: Cursor::new(vec![7u8; 4]) };
+        let patient = Arc::new(AtomicBool::new(true));
+        let mut b = [0u8; 4];
+        // A stall shorter than the budget is invisible to the decoder.
+        let mut r = RetryRead::new(flaky(STALL_RETRIES), patient.clone());
+        assert_eq!(r.read(&mut b).unwrap(), 4);
+        assert_eq!((b, r.inner.calls), ([7; 4], STALL_RETRIES + 1));
+        // A longer one surfaces as the timeout it is — bounded, never an endless wait.
+        let mut r = RetryRead::new(flaky(STALL_RETRIES + 1), patient.clone());
+        assert_eq!(r.read(&mut b).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(r.inner.calls, STALL_RETRIES + 1);
+        // While opening (not patient) the first timeout is final: the open has its own deadline.
+        patient.store(false, Ordering::Relaxed);
+        let mut r = RetryRead::new(flaky(1), patient);
+        assert_eq!(r.read(&mut b).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(r.inner.calls, 1);
+        // Other errors are never retried.
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "x"))
+            }
+        }
+        let mut r = RetryRead::new(Broken, Arc::new(AtomicBool::new(true)));
+        assert_eq!(r.read(&mut b).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     }
 
     #[test]

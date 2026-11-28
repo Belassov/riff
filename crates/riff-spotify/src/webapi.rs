@@ -9,11 +9,16 @@ use crate::store::IdMap;
 
 pub const API: &str = "https://api.spotify.com/v1";
 
-pub fn api_url(path_or_url: &str) -> String {
-    if path_or_url.starts_with("http") {
-        path_or_url.to_string()
+/// Absolute URL for an API path (`/me/tracks?…`) or for a paging `next` link. `next` links come
+/// from response bodies, and the request carries the bearer token — so a full URL is accepted only
+/// when it points back at the API itself (`base`), never at another host.
+pub fn api_url(base: &str, path_or_url: &str) -> Option<String> {
+    if path_or_url.starts_with('/') {
+        Some(format!("{base}{path_or_url}"))
+    } else if path_or_url.strip_prefix(base).is_some_and(|rest| rest.starts_with('/')) {
+        Some(path_or_url.to_string())
     } else {
-        format!("{API}{path_or_url}")
+        None
     }
 }
 
@@ -505,5 +510,12 @@ mod tests {
         assert_eq!(iso_to_ms("1970-01-01T00:00:01Z"), Some(1000));
         assert_eq!(year_of(Some("1999")), Some(1999));
         assert_eq!(encode_query("a b&c"), "a+b%26c");
+        // The bearer token only ever goes to the API host.
+        assert_eq!(api_url(API, "/me").as_deref(), Some("https://api.spotify.com/v1/me"));
+        assert_eq!(api_url(API, "https://api.spotify.com/v1/me/tracks?offset=50").as_deref(), Some("https://api.spotify.com/v1/me/tracks?offset=50"));
+        assert_eq!(api_url(API, "https://evil.example/v1/me"), None);
+        assert_eq!(api_url(API, "https://api.spotify.com.evil.example/v1/me"), None);
+        assert_eq!(api_url(API, "https://api.spotify.com/v1evil"), None);
+        assert_eq!(api_url(API, "http://api.spotify.com/v1/me"), None);
     }
 }

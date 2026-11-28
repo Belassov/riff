@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import type { TrackId } from '@/api/types';
 import { spotify, type SpAlbum, type SpList, type SpPlaylist, type SpSearch, type SpStatus } from '@/api/spotify';
 import { mergeExternalTracks } from '@/store/library';
+import { useSettings } from '@/store/settings';
 import { toast } from '@/store/ui';
 
 export interface ListState { ids: TrackId[]; loading: boolean; error: string | null; fetchedAt: number; refreshing: boolean }
@@ -110,17 +111,44 @@ async function afterLogin() {
   try { mergeExternalTracks(await spotify.knownTracks()); } catch { /* ignore */ }
 }
 
+/**
+ * The backend follows `settings.spotifyEnabled`: it stays completely inert (no token read, no
+ * session, no network) until told the switch is on. Reported once the settings are loaded — also
+ * when it is OFF, so a backend that remembers «on» from an earlier run is corrected — and on
+ * every toggle. Calls are chained, so the backend always ends up with the latest value.
+ */
 let started = false;
-/** Boot: status + known tracks (so restored queues render); lists load when the view opens. */
+let reported: boolean | null = null;
+let reporting: Promise<void> = Promise.resolve();
+function syncEnabled(): Promise<void> {
+  const { loaded, spotifyEnabled: on } = useSettings.getState();
+  if (loaded && on !== reported) {
+    reported = on;
+    reporting = reporting.then(() => spotify.setEnabled(on)).catch(() => { reported = null; });
+    if (!on) S.setState({ status: null });
+    else if (started) void reporting.then(loadEnabled); // switched back on in this run
+  }
+  return reporting;
+}
+useSettings.subscribe(() => { void syncEnabled(); });
+
+/** Status + known tracks (so restored queues render); lists load when the view opens. */
+async function loadEnabled() {
+  const st = await refreshStatus();
+  try { const known = await spotify.knownTracks(); if (known.length) mergeExternalTracks(known); } catch { /* ignore */ }
+  if (st?.loggedIn) { void loadPlaylists(); void loadAlbums(); }
+}
+
+/** Called when Spotify mode is on (boot or first toggle): enable the backend, subscribe, load. */
 export async function initSpotify() {
   if (started) return; started = true;
   spotify.on((e) => {
+    if (!useSettings.getState().spotifyEnabled) return;
     if (e.kind === 'status') void refreshStatus();
     else if (e.kind === 'playlists') void loadPlaylists();
     else if (e.kind === 'albums') void loadAlbums();
     else if (e.kind === 'list' && S.getState().lists[e.key]) void loadList(e.key);
   });
-  const st = await refreshStatus();
-  try { const known = await spotify.knownTracks(); if (known.length) mergeExternalTracks(known); } catch { /* ignore */ }
-  if (st?.loggedIn) { void loadPlaylists(); void loadAlbums(); }
+  await syncEnabled(); // the backend must be switched on before anything else is asked of it
+  await loadEnabled();
 }

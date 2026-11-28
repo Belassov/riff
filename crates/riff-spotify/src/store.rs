@@ -5,7 +5,8 @@
 //!   token.json          keymaster OAuth token (access + refresh)      — secret, never logged
 //!   token_webapi.json   token of the user's own Client ID (optional)   — secret
 //!   credentials.json    librespot reusable credentials (auth blob)     — secret
-//!   config.json         { clientId, quality }
+//!   config.json         { enabled, clientId, bitrate } — `enabled` mirrors the UI's «Spotify» switch
+//!   connecting          crash guard: number of session connects that never came back (see lib.rs)
 //!   ids.json            URI ↔ negative TrackId/AlbumId map (append-only → stable across sessions)
 //!   tracks.json         synthesized `Track` objects of every Spotify track seen (instant startup)
 //!   norm.json           normalisation gains learned from file headers (→ ReplayGain fields)
@@ -60,6 +61,11 @@ impl IdMap {
         let m: IdMap = read_json(path).unwrap_or_default();
         let covers = m.covers;
         IdMap { covers, ..Self::from_uris(m.uris) }
+    }
+
+    /// Every stored image URL of a cover key (largest first).
+    pub fn cover_urls(&self, key: &str) -> Vec<String> {
+        self.covers.get(key).map(|v| v.iter().map(|(_, u)| u.clone()).collect()).unwrap_or_default()
     }
 
     /// Register cover images and return their short key.
@@ -165,6 +171,13 @@ impl Paths {
     pub fn device_id(&self) -> PathBuf {
         self.root.join("device_id")
     }
+    /// Crash guard marker (see `Spotify::connect`).
+    pub fn connecting(&self) -> PathBuf {
+        self.root.join("connecting")
+    }
+    pub fn lists_dir(&self) -> PathBuf {
+        self.root.join("lists")
+    }
     pub fn files(&self) -> PathBuf {
         self.root.join("files")
     }
@@ -177,6 +190,9 @@ impl Paths {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
+    /// The UI's «Spotify» switch as last reported (`Spotify::set_enabled`). While false the backend
+    /// does nothing Spotify-related; at boot it only decides whether negative track ids resolve.
+    pub enabled: bool,
     /// User's own Spotify Developer app Client ID (Web API only). None = keymaster.
     pub client_id: Option<String>,
     /// Preferred stream bitrate: 320 | 160 | 96.
@@ -203,10 +219,20 @@ impl TrackStore {
         let v: Vec<Track> = read_json(path).unwrap_or_default();
         TrackStore { map: v.into_iter().map(|t| (t.id, t)).collect() }
     }
-    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+    pub fn to_json(&self) -> anyhow::Result<Vec<u8>> {
         let mut v: Vec<&Track> = self.map.values().collect();
         v.sort_by_key(|t| -t.id);
-        write_json(path, &v)
+        Ok(serde_json::to_vec(&v)?)
+    }
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        write_atomic(path, &self.to_json()?)
+    }
+    /// Drop tracks whose id does not map to their own URI any more (the id map was lost or is
+    /// older than the track store) — they would otherwise play another track. Returns how many.
+    pub fn retain_consistent(&mut self, ids: &IdMap) -> usize {
+        let before = self.map.len();
+        self.map.retain(|id, t| ids.uri(*id) == Some(t.path.as_str()));
+        before - self.map.len()
     }
 }
 
@@ -227,6 +253,29 @@ mod tests {
         assert_eq!(m2.uri(-1), Some("spotify:track:a"));
         assert_eq!(m2.uri(5), None);
         assert_eq!(m2.uri(-3), None);
+    }
+
+    #[test]
+    fn stale_tracks_are_dropped() {
+        let mut ids = IdMap::default();
+        ids.id_for("spotify:track:a");
+        let mk = |id: i64, uri: &str| {
+            let mut t: Track = serde_json::from_value(serde_json::json!({
+                "id": id, "path": uri, "cueStart": null, "cueEnd": null, "title": "", "artist": "", "albumArtist": "", "album": "", "albumId": id,
+                "trackNo": null, "discNo": null, "year": null, "genre": "", "duration": 1.0, "codec": "Spotify", "lossless": false, "sampleRate": 44100,
+                "bitDepth": null, "channels": 2, "bitrate": 320, "coverKey": null, "rgTrackGain": null, "rgAlbumGain": null, "rgTrackPeak": null,
+                "rgAlbumPeak": null, "playCount": 0, "lastPlayed": null, "addedAt": 0, "loved": false, "missing": false
+            }))
+            .unwrap();
+            t.id = id;
+            t
+        };
+        let mut st = TrackStore::default();
+        st.map.insert(-1, mk(-1, "spotify:track:a"));
+        st.map.insert(-2, mk(-2, "spotify:track:gone")); // id never allocated in this map
+        st.map.insert(-1 - 5, mk(-6, "spotify:track:b"));
+        assert_eq!(st.retain_consistent(&ids), 2);
+        assert_eq!(st.map.keys().copied().collect::<Vec<_>>(), vec![-1]);
     }
 
     #[test]

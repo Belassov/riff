@@ -27,11 +27,6 @@ base64 = "0.22"
 rand = "0.9"
 open = "5"
 
-[build-dependencies]
-# librespot-core 0.8.0 does not build from crates.io without this pin
-# (https://github.com/librespot-org/librespot/issues/1760). Remove once 0.8.1+ is released.
-vergen = "=9.0.6"
-
 [[bin]]
 name = "riff-spotify"
 path = "src/bin/riff-spotify.rs"

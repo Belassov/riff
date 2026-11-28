@@ -41,7 +41,7 @@ pub const SCOPES: &[&str] = &[
 ];
 
 const AUTH_URL: &str = "https://accounts.spotify.com/authorize";
-const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
+pub const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -146,13 +146,52 @@ pub fn parse_callback(target: &str, path: &str, state: &str) -> Result<Option<St
         return Ok(None); // favicon or anything else — keep waiting
     }
     let q: std::collections::HashMap<String, String> = u.query_pairs().into_owned().collect();
+    // Only the redirect of OUR authorize request knows the state. Anything else that hits the
+    // loopback port (another local program, a stale browser tab, a forged `error=`) is ignored
+    // and the login keeps waiting — it must not be able to abort or hijack it.
+    if q.get("state").map(String::as_str) != Some(state) {
+        return Ok(None);
+    }
     if let Some(e) = q.get("error") {
         return Err(if e == "access_denied" { "Доступ не разрешён в браузере".into() } else { format!("Spotify: {e}") });
     }
-    if q.get("state").map(String::as_str) != Some(state) {
-        return Err("неверный state в ответе авторизации".into());
-    }
     q.get("code").cloned().map(Some).ok_or_else(|| "в ответе нет кода авторизации".into())
+}
+
+/// First line of an HTTP request, or None when the client is too slow / sends garbage. Bounded in
+/// time (`budget` in total, however slowly the bytes trickle in) and size, so a stuck local client
+/// cannot stall the login loop past its timeout or its cancel flag.
+fn read_request_line(stream: &TcpStream, budget: Duration) -> Option<String> {
+    const MAX: usize = 8192;
+    let t0 = Instant::now();
+    let mut r = BufReader::new(stream);
+    let mut line = Vec::new();
+    loop {
+        let left = budget.checked_sub(t0.elapsed()).filter(|d| !d.is_zero())?;
+        stream.set_read_timeout(Some(left)).ok()?; // a timeout ends the budget → None on the next turn
+        let (used, done) = match r.fill_buf() {
+            Ok([]) => return None, // closed before a full line
+            Ok(buf) => match buf.iter().position(|b| *b == b'\n') {
+                Some(i) => {
+                    line.extend_from_slice(&buf[..i]);
+                    (i + 1, true)
+                }
+                None => {
+                    line.extend_from_slice(buf);
+                    (buf.len(), false)
+                }
+            },
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
+            Err(_) => return None,
+        };
+        r.consume(used);
+        if done {
+            return String::from_utf8(line).ok();
+        }
+        if line.len() > MAX {
+            return None;
+        }
+    }
 }
 
 /// Listen on the loopback redirect until the browser comes back with `?code=`.
@@ -170,11 +209,7 @@ pub fn wait_for_code(listener: &TcpListener, path: &str, state: &str, cancel: &A
         match listener.accept() {
             Ok((stream, _)) => {
                 stream.set_nonblocking(false)?;
-                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_err() {
-                    continue;
-                }
+                let Some(line) = read_request_line(&stream, Duration::from_secs(3)) else { continue };
                 let target = line.split_whitespace().nth(1).unwrap_or("/");
                 match parse_callback(target, path, state) {
                     Ok(Some(code)) => {
@@ -213,27 +248,75 @@ struct TokenErr {
     error_description: String,
 }
 
-async fn token_request(http: &reqwest::Client, client_id: &str, form: &[(&str, &str)], old_refresh: Option<&str>) -> anyhow::Result<StoredToken> {
-    let resp = http.post(TOKEN_URL).form(form).send().await.context("token endpoint unreachable")?;
-    let status = resp.status();
-    let body = resp.bytes().await?;
-    if !status.is_success() {
-        let e: TokenErr = serde_json::from_slice(&body).unwrap_or(TokenErr { error: status.to_string(), error_description: String::new() });
-        bail!(AuthError::Rejected(format!("{} {}", e.error, e.error_description).trim().to_string()));
+/// Why a token request failed. Only [`AuthError::Rejected`] means the stored refresh token is dead.
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum AuthError {
+    /// `invalid_grant`: the refresh token / authorization code is revoked or expired → re-login.
+    #[error("Spotify отклонил авторизацию: {0}")]
+    Rejected(String),
+    /// The token endpoint could not answer properly right now (network error, 429, 5xx, garbage).
+    /// The stored token is NOT affected — try again later (`retry_after` seconds when the server said so).
+    #[error("сервер авторизации Spotify недоступен ({reason})")]
+    Unavailable { reason: String, retry_after: Option<u64>, rate_limited: bool },
+    /// Any other refusal (wrong client id / redirect, bad request …): a configuration problem,
+    /// not a dead token — nothing is deleted.
+    #[error("Spotify отказал в авторизации: {0}")]
+    Refused(String),
+}
+
+/// Map a non-2xx answer of the token endpoint to an [`AuthError`].
+///
+/// Spotify answers `400 {"error":"invalid_grant"}` for a revoked/expired refresh token (and for a
+/// used authorization code). Everything else — 429, 5xx, an HTML error page from a proxy, a 400
+/// with another error code — must not log the user out.
+pub fn classify_token_error(status: u16, body: &[u8], retry_after: Option<&str>) -> AuthError {
+    let e: Option<TokenErr> = serde_json::from_slice(body).ok();
+    let (code, desc) = e.map(|e| (e.error, e.error_description)).unwrap_or_default();
+    let text = format!("{code} {desc}").trim().to_string();
+    let retry_after = retry_after.and_then(|s| s.trim().parse::<u64>().ok());
+    match status {
+        400 | 401 if code == "invalid_grant" => AuthError::Rejected(text),
+        429 => AuthError::Unavailable { reason: "429".into(), retry_after, rate_limited: true },
+        500..=599 => AuthError::Unavailable { reason: status.to_string(), retry_after, rate_limited: false },
+        _ if text.is_empty() => AuthError::Refused(format!("HTTP {status}")),
+        _ => AuthError::Refused(text),
     }
-    let t: TokenResponse = serde_json::from_slice(&body).context("bad token response")?;
+}
+
+fn unavailable(reason: &str) -> anyhow::Error {
+    AuthError::Unavailable { reason: reason.into(), retry_after: None, rate_limited: false }.into()
+}
+
+async fn token_request(http: &reqwest::Client, token_url: &str, client_id: &str, form: &[(&str, &str)], old_refresh: Option<&str>) -> anyhow::Result<StoredToken> {
+    // `without_url`: never put request details into an error that may be logged.
+    let resp = http.post(token_url).form(form).send().await.map_err(|e| {
+        log::debug!("spotify: token endpoint: {}", e.without_url());
+        unavailable("нет сети")
+    })?;
+    let status = resp.status();
+    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let body = resp.bytes().await.map_err(|_| unavailable("обрыв связи"))?;
+    if !status.is_success() {
+        bail!(classify_token_error(status.as_u16(), &body, retry_after.as_deref()));
+    }
+    // A 200 that is not a token (captive portal, proxy page) is a transient problem too.
+    let t: TokenResponse = serde_json::from_slice(&body).map_err(|_| unavailable("неожиданный ответ"))?;
+    if t.access_token.is_empty() {
+        return Err(unavailable("пустой токен"));
+    }
     Ok(StoredToken {
         client_id: client_id.to_string(),
         access_token: t.access_token,
-        refresh_token: t.refresh_token.or_else(|| old_refresh.map(str::to_string)).unwrap_or_default(),
+        refresh_token: t.refresh_token.filter(|r| !r.is_empty()).or_else(|| old_refresh.map(str::to_string)).unwrap_or_default(),
         expires_at: now_unix() + t.expires_in.unwrap_or(3600),
         scopes: t.scope.map(|s| s.split(' ').map(str::to_string).collect()).unwrap_or_default(),
     })
 }
 
-pub async fn exchange_code(http: &reqwest::Client, client_id: &str, code: &str, redirect: &str, verifier: &str) -> anyhow::Result<StoredToken> {
+pub async fn exchange_code(http: &reqwest::Client, token_url: &str, client_id: &str, code: &str, redirect: &str, verifier: &str) -> anyhow::Result<StoredToken> {
     token_request(
         http,
+        token_url,
         client_id,
         &[
             ("grant_type", "authorization_code"),
@@ -247,12 +330,14 @@ pub async fn exchange_code(http: &reqwest::Client, client_id: &str, code: &str, 
     .await
 }
 
-pub async fn refresh(http: &reqwest::Client, tok: &StoredToken) -> anyhow::Result<StoredToken> {
+/// New access token from the refresh token. Errors are [`AuthError`]s (downcast to decide what to do).
+pub async fn refresh(http: &reqwest::Client, token_url: &str, tok: &StoredToken) -> anyhow::Result<StoredToken> {
     if tok.refresh_token.is_empty() {
         bail!(AuthError::Rejected("no refresh token".into()));
     }
     token_request(
         http,
+        token_url,
         &tok.client_id,
         &[("grant_type", "refresh_token"), ("refresh_token", &tok.refresh_token), ("client_id", &tok.client_id)],
         Some(&tok.refresh_token),
@@ -260,11 +345,13 @@ pub async fn refresh(http: &reqwest::Client, tok: &StoredToken) -> anyhow::Resul
     .await
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum AuthError {
-    /// The token endpoint refused (revoked refresh token, wrong client id/redirect …) → re-login.
-    #[error("Spotify отклонил авторизацию: {0}")]
-    Rejected(String),
+/// Delay before the next token-endpoint attempt after `failures` consecutive transient failures
+/// (5 s, 15 s, 30 s, 60 s, 2 min, then 5 min), or the server's `Retry-After` when it is longer
+/// (capped at 10 min).
+pub fn refresh_backoff_secs(failures: u32, retry_after: Option<u64>) -> u64 {
+    const STEPS: [u64; 6] = [5, 15, 30, 60, 120, 300];
+    let base = STEPS[(failures.saturating_sub(1) as usize).min(STEPS.len() - 1)];
+    base.max(retry_after.unwrap_or(0)).min(600)
 }
 
 #[cfg(test)]
@@ -297,8 +384,12 @@ mod tests {
     fn callback_parsing() {
         assert_eq!(parse_callback("/login?code=abc&state=s1", "/login", "s1"), Ok(Some("abc".into())));
         assert_eq!(parse_callback("/favicon.ico", "/login", "s1"), Ok(None));
-        assert!(parse_callback("/login?code=abc&state=bad", "/login", "s1").is_err());
+        // A request without OUR state is not our redirect: ignored, the login keeps waiting.
+        assert_eq!(parse_callback("/login?code=abc&state=bad", "/login", "s1"), Ok(None));
+        assert_eq!(parse_callback("/login?error=access_denied", "/login", "s1"), Ok(None));
+        assert_eq!(parse_callback("/login?error=access_denied&state=nope", "/login", "s1"), Ok(None));
         assert!(parse_callback("/login?error=access_denied&state=s1", "/login", "s1").is_err());
+        assert!(parse_callback("/login?state=s1", "/login", "s1").is_err());
         assert_eq!(redirect_parts(CUSTOM_REDIRECT).unwrap(), ("127.0.0.1:43219".into(), "/callback".into()));
     }
 
@@ -321,6 +412,56 @@ mod tests {
         let code = wait_for_code(&l, "/cb", "st", &cancel, Duration::from_secs(10)).unwrap();
         assert_eq!(code, "XYZ");
         assert!(h.join().unwrap().starts_with("HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn slow_or_stray_clients_do_not_stall_or_abort_the_login() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let h = std::thread::spawn(move || {
+            // 1) connects and never sends a full line; 2) forged error without the state; 3) the real redirect.
+            let mut stuck = TcpStream::connect(addr).unwrap();
+            stuck.write_all(b"GET /cb?co").unwrap();
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.write_all(b"GET /cb?error=access_denied HTTP/1.1\r\n\r\n").unwrap();
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.write_all(b"GET /cb?code=OK&state=st HTTP/1.1\r\n\r\n").unwrap();
+            let mut out = String::new();
+            let _ = std::io::Read::read_to_string(&mut s, &mut out);
+            drop(stuck);
+            out
+        });
+        let cancel = AtomicBool::new(false);
+        let t0 = Instant::now();
+        let code = wait_for_code(&l, "/cb", "st", &cancel, Duration::from_secs(20)).unwrap();
+        assert_eq!(code, "OK");
+        assert!(t0.elapsed() < Duration::from_secs(10), "the stuck client is dropped after its 3 s budget");
+        assert!(h.join().unwrap().starts_with("HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn token_errors_are_classified() {
+        use AuthError::*;
+        // Only invalid_grant kills the stored token.
+        assert!(matches!(classify_token_error(400, br#"{"error":"invalid_grant","error_description":"Refresh token revoked"}"#, None), Rejected(m) if m.contains("revoked")));
+        // Rate limit / server trouble / proxies: transient, token untouched.
+        assert_eq!(classify_token_error(429, b"", Some("17")), Unavailable { reason: "429".into(), retry_after: Some(17), rate_limited: true });
+        for st in [500, 502, 503, 504] {
+            assert!(matches!(classify_token_error(st, b"<html>Bad gateway</html>", None), Unavailable { rate_limited: false, .. }), "{st}");
+        }
+        // invalid_grant in a 5xx body is still a server problem.
+        assert!(matches!(classify_token_error(503, br#"{"error":"invalid_grant"}"#, None), Unavailable { .. }));
+        // Other refusals: a config problem, not a dead token.
+        assert_eq!(classify_token_error(400, br#"{"error":"invalid_client","error_description":"Invalid client"}"#, None), Refused("invalid_client Invalid client".into()));
+        assert_eq!(classify_token_error(403, b"nope", None), Refused("HTTP 403".into()));
+    }
+
+    #[test]
+    fn backoff_grows_and_respects_retry_after() {
+        assert_eq!([1, 2, 3, 4, 5, 6, 60].map(|n| refresh_backoff_secs(n, None)), [5, 15, 30, 60, 120, 300, 300]);
+        assert_eq!(refresh_backoff_secs(0, None), 5);
+        assert_eq!(refresh_backoff_secs(1, Some(40)), 40);
+        assert_eq!(refresh_backoff_secs(1, Some(100_000)), 600);
     }
 
     #[test]

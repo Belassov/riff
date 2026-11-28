@@ -11,7 +11,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Track, TrackId, Unsubscribe } from './types';
-import { mockExtraTracks } from './mock';
+import { mockExtraTracks } from './mockExtra';
 
 export interface SpUser { id: string; name: string; product: string | null; country: string | null; coverKey: string | null }
 
@@ -59,6 +59,12 @@ export type SpEvent = { kind: 'status' } | { kind: 'playlists' } | { kind: 'albu
 export const SPOTIFY_CUSTOM_REDIRECT = 'http://127.0.0.1:43219/callback';
 
 export interface SpotifyBackend {
+  /**
+   * Report `settings.spotifyEnabled` to the backend (at boot and on every toggle). The backend does
+   * nothing Spotify-related — no token read, no session, no network — until this was called with
+   * `true`; every other method rejects with «Spotify отключён» before that.
+   */
+  setEnabled(on: boolean): Promise<void>;
   status(): Promise<SpStatus>;
   /** Opens the system browser; resolves after the redirect (or rejects: cancelled / timeout / denied). */
   login(ownClient?: boolean): Promise<SpStatus>;
@@ -81,6 +87,7 @@ const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 function createTauriSpotify(): SpotifyBackend {
   const call = <T = void>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
   return {
+    setEnabled: (on) => call('spotify_set_enabled', { on }),
     status: () => call('spotify_status'),
     login: (ownClient = false) => call('spotify_login', { ownClient }),
     cancelLogin: () => call('spotify_cancel_login'),
@@ -161,6 +168,7 @@ function createMockSpotify(): SpotifyBackend {
   const lower = (s: string) => s.toLocaleLowerCase('ru');
 
   return {
+    setEnabled: async () => {},
     status: async () => structuredClone(st),
     login: async (ownClient = false) => {
       st.loggingIn = true; st.error = null; emit({ kind: 'status' });
@@ -205,4 +213,5 @@ function createMockSpotify(): SpotifyBackend {
   };
 }
 
-export const spotify: SpotifyBackend = isTauri ? createTauriSpotify() : createMockSpotify();
+// Build-time condition (see api/index.ts): production bundles carry no Spotify mock either.
+export const spotify: SpotifyBackend = !isTauri && (import.meta.env.DEV || import.meta.env.VITE_RIFF_MOCK === '1') ? createMockSpotify() : createTauriSpotify();
