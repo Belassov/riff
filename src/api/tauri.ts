@@ -23,7 +23,7 @@ export function createTauriBackend(): Backend {
     setLoved: (id, loved) => call('set_loved', { id, loved }),
     // Served by the custom `riff` URI scheme registered in src-tauri (Windows form: http://riff.localhost/...).
     coverUrl: (coverKey, size) => `http://riff.localhost/cover/${encodeURIComponent(coverKey)}?s=${Math.round(size)}`,
-    getWaveform: (id) => call('get_waveform', { id }),
+    getWaveform: (id, prefetch) => call('get_waveform', { id, prefetch: prefetch ?? false }),
     setCustomCovers: (on) => call('set_custom_covers', { on }),
     analyzeLoudness: (full = false) => call('analyze_loudness', { full }),
     getAnalyzeProgress: () => call('get_analyze_progress'),

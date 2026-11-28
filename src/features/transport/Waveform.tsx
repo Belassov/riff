@@ -35,7 +35,7 @@ import { useSettings } from '@/store/settings';
 import { useVizStream } from '@/features/nowplaying/vizStream';
 import { beatState, type BeatState } from './beat';
 import { bandContrast, barHeight } from './wavePulse';
-import { BAR_STEP, BAR_W, barCount, cachedWaveform, fracAt, loadWaveform, resamplePeaks, setScrub } from './waveData';
+import { BAR_STEP, BAR_W, barCount, cachedWaveform, fracAt, loadWaveform, prefetchWaveform, resamplePeaks, setScrub } from './waveData';
 
 // ------------------------------------------------------------------ tuning (all the knobs in one place)
 // (beat detection itself: `PULSE_TUNING` in wavePulse.ts)
@@ -73,6 +73,12 @@ const WAVE_PULSE = {
 };
 
 /** Fixed pseudo-random 0..1 per bar index (same bar → same value on every frame and redraw). */
+/** Peaks loading: the sweep shows after this long (a cached / quick load never flashes it), one pass takes LOAD_SWEEP_MS. */
+const LOAD_SHOW_MS = 300, LOAD_SWEEP_MS = 1600;
+/** Failed peak requests are asked again this many times (1.2 s, 2.4 s, 3.6 s later) before the bars stay flat. */
+const LOAD_RETRIES = 3;
+/** The next track's peaks are computed this long after the current one's are on screen. */
+const PREFETCH_DELAY_MS = 2500;
 const hash = (i: number, salt: number) => { const v = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453; return v - Math.floor(v); };
 
 // The user's explicit «Пульсация дорожки» choice wins over the OS reduced-motion hint (Windows reports it
@@ -98,6 +104,9 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
 
     let trackId: TrackId | null = null;
     let peaks: Float32Array | null = null;
+    // peaks requested, not here yet: the bars show a slow sweep (after LOAD_SHOW_MS) instead of a dead flat line
+    let loadingSince = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined, prefetchTimer: ReturnType<typeof setTimeout> | undefined;
     let bars: Float32Array | null = null;
     let layersDirty = true, dirty = true;
     let hoverX = -1, dragX = -1;
@@ -174,7 +183,7 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
       // pulsing while the band levels / a kick / a ripple are up; one more frame after that draws the bars at rest
       const wasPulse = pulseOn;
       pulseOn = k > 0 && bs != null && (bs.level > 0 || bs.kick > 0 || ripples.length > 0);
-      if (!dirty && !pulseOn && !wasPulse && px === lastPx && hv === lastHover && hoverA === lastHoverA) return;
+      if (!dirty && !pulseOn && !wasPulse && !loadingShown() && px === lastPx && hv === lastHover && hoverA === lastHoverA) return;
       dirty = false; lastPx = px; lastHover = hv; lastHoverA = hoverA;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
@@ -184,10 +193,25 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
       if (px < cw) ctx.drawImage(rest, px, 0, cw - px, ch, px, 0, cw - px, ch);
       if (px > 0) ctx.drawImage(played, 0, 0, Math.min(px, cw), ch, 0, 0, Math.min(px, cw), ch);
       if (pulseOn && bars && bs) drawPulse(P, x, px, k, bs);
+      if (!bars && loadingShown()) drawLoading(P);
       const ph = Math.max(2, Math.round(2 * dpr));
       ctx.fillStyle = P.tx;
       ctx.fillRect(Math.max(o, Math.min(cw - o - ph, px - (ph >> 1))), o, ph, ch - 2 * o);
       if (hv >= 0) { ctx.globalAlpha = 0.5 * hoverA; ctx.fillRect(hv, o, Math.max(1, Math.round(dpr)), ch - 2 * o); ctx.globalAlpha = 1; }
+    };
+
+    /** Peaks on their way: a soft highlight sweeps along the flat bars (only after LOAD_SHOW_MS, so a quick load
+     *  never flashes it). Painted onto the bars only (`source-atop`). */
+    const drawLoading = (P: Palette) => {
+      const t = performance.now() - loadingSince;
+      if (t < LOAD_SHOW_MS) return;
+      const { dpr } = size, cw = canvas.width, ch = canvas.height, band = 140 * dpr;
+      const c = (((t - LOAD_SHOW_MS) / LOAD_SWEEP_MS) % 1) * (cw + 2 * band) - band;
+      const g = ctx.createLinearGradient(c - band, 0, c + band, 0);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, P.tx); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalCompositeOperation = 'source-atop'; ctx.globalAlpha = light ? 0.35 : 0.45; ctx.fillStyle = g;
+      ctx.fillRect(Math.max(0, c - band), 0, 2 * band, ch);
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     };
 
     /** Spectrum-like motion of the bars around the playhead (each follows its own band: rise / dip, kicked up on a
@@ -280,18 +304,40 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
       if (Math.abs(want - hoverA) < 0.03) hoverA = want;
     };
 
-    const needLoop = () => usePlayer.getState().status === 'playing' || hoverX >= 0 || dragX >= 0 || pulseOn || hoverA > 0;
+    const loadingShown = () => loadingSince > 0 && motionOn();
+    const needLoop = () => usePlayer.getState().status === 'playing' || hoverX >= 0 || dragX >= 0 || pulseOn || hoverA > 0 || loadingShown();
     const tick = (now: number) => { step(now); draw(); if (!needLoop() && removeTick) { removeTick(); removeTick = null; lastT = 0; } };
     const kick = () => { if (!removeTick) removeTick = addTick(tick); };
     const invalidate = (layers = false) => { dirty = true; if (layers) layersDirty = true; kick(); };
 
+    /** While this track plays, compute the next one's peaks ahead of time (the backend does it only when idle). */
+    const schedulePrefetch = () => {
+      clearTimeout(prefetchTimer);
+      prefetchTimer = setTimeout(() => {
+        const next = usePlayer.getState().upNext[0];
+        if (next != null && next !== trackId) prefetchWaveform(next);
+      }, PREFETCH_DELAY_MS);
+    };
+    // A failed request is asked again a few times (the backend drops the work for a track it thinks was skipped,
+    // and a busy disk can time out); only then the bars stay flat.
+    const fetchPeaks = (id: TrackId, attempt: number) => {
+      loadWaveform(id).then(
+        (p) => { if (trackId !== id) return; peaks = p; loadingSince = 0; invalidate(true); schedulePrefetch(); },
+        () => {
+          if (trackId !== id) return;
+          if (attempt < LOAD_RETRIES) retryTimer = setTimeout(() => { if (trackId === id) fetchPeaks(id, attempt + 1); }, 1200 * (attempt + 1));
+          else { loadingSince = 0; invalidate(true); }
+        },
+      );
+    };
     const setTrack = (id: TrackId | null) => {
       trackId = id;
+      clearTimeout(retryTimer); clearTimeout(prefetchTimer);
       peaks = id != null ? cachedWaveform(id) ?? null : null;
+      loadingSince = id != null && !peaks ? performance.now() : 0;
       invalidate(true);
-      if (id != null && !peaks) {
-        loadWaveform(id).then((p) => { if (trackId === id) { peaks = p; invalidate(true); } }, () => { /* no peaks: flat bars */ });
-      }
+      if (id == null) return;
+      if (peaks) schedulePrefetch(); else fetchPeaks(id, 0);
     };
 
     // ---- pointer (on the wrapper = the seekbar box; the canvas overhangs it and ignores pointers) ----
@@ -366,6 +412,7 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
 
     return () => {
       unfit(); unTheme(); unPlayer(); unSettings(); removeTick?.();
+      clearTimeout(retryTimer); clearTimeout(prefetchTimer);
       if (dragX >= 0) setScrub(false);
       wrap.removeEventListener('pointermove', onMove);
       wrap.removeEventListener('pointerdown', onDown);

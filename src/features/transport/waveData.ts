@@ -25,6 +25,14 @@ export class Lru<K, V> {
 
 const cache = new Lru<TrackId, Float32Array>(48);
 const inflight = new Map<TrackId, Promise<Float32Array>>();
+/** Requests in `inflight` that are only prefetches (they may give way to other work: never share their failure). */
+const prefetching = new Set<TrackId>();
+
+const toPeaks = (id: TrackId) => (peaks: number[]) => {
+  const a = Float32Array.from(peaks, (v) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0));
+  cache.set(id, a);
+  return a;
+};
 
 /** Synchronous cache hit (no fetch). */
 export const cachedWaveform = (id: TrackId) => cache.get(id);
@@ -32,14 +40,25 @@ export const cachedWaveform = (id: TrackId) => cache.get(id);
 /** Peaks for a track (0..1). Cached per track; concurrent calls share one request. */
 export function loadWaveform(id: TrackId): Promise<Float32Array> {
   const hit = cache.get(id); if (hit) return Promise.resolve(hit);
-  let p = inflight.get(id);
-  if (!p) {
-    p = api.getWaveform(id).then(
-      (peaks) => { const a = Float32Array.from(peaks, (v) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0)); cache.set(id, a); return a; },
-    ).finally(() => inflight.delete(id));
-    inflight.set(id, p);
-  }
+  const ahead = inflight.get(id);
+  // A prefetch of this track is running: use it if it finishes, ask for real if it gave way.
+  if (ahead && prefetching.has(id)) return ahead.catch(() => loadWaveform(id));
+  if (ahead) return ahead;
+  const p = api.getWaveform(id).then(toPeaks(id)).finally(() => inflight.delete(id));
+  inflight.set(id, p);
   return p;
+}
+
+/**
+ * Compute the next track's peaks ahead of time (the backend only does it while it is idle and drops it for any
+ * real request), so the seekbar of the next track is drawn at once instead of as a flat line while it decodes.
+ */
+export function prefetchWaveform(id: TrackId) {
+  if (id < 0 || cache.has(id) || inflight.has(id)) return;
+  const p = api.getWaveform(id, true).then(toPeaks(id)).finally(() => { inflight.delete(id); prefetching.delete(id); });
+  p.catch(() => { /* busy / gave way: the track will ask for real when it plays */ });
+  prefetching.add(id);
+  inflight.set(id, p);
 }
 
 /** Number of bars that fit in `width` CSS px. */

@@ -91,20 +91,45 @@ fn normalize(mut v: Vec<f32>) -> Vec<f32> {
 
 /// Compute `n` waveform peaks for the range `[start, end)` (absolute seconds; `end = None` → EOF).
 pub fn compute_peaks(path: &Path, start: f64, end: Option<f64>, n: usize) -> anyhow::Result<Vec<f32>> {
+    compute_peaks_cancellable(path, start, end, n, &|| false)
+}
+
+/// The error a cancelled [`compute_peaks_cancellable`] returns.
+#[derive(Debug)]
+pub struct PeaksCancelled;
+impl std::fmt::Display for PeaksCancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("waveform computation cancelled")
+    }
+}
+impl std::error::Error for PeaksCancelled {}
+
+/// [`compute_peaks`] that gives up (error [`PeaksCancelled`]) soon after `cancel()` turns true — checked
+/// between decoded buffers and before every ffmpeg slice. The app uses it to drop the work for a track the user
+/// has already skipped, so the waveform of the track now playing is not stuck behind it.
+pub fn compute_peaks_cancellable(path: &Path, start: f64, end: Option<f64>, n: usize, cancel: &(dyn Fn() -> bool + Sync)) -> anyhow::Result<Vec<f32>> {
     let n = n.max(1);
     if let Some(h) = dsf_header(path) {
-        return peaks_dsf(path, &h, start, end, n);
+        return peaks_dsf(path, &h, start, end, n, cancel);
     }
     if crate::decode::prefers_ffmpeg(path) {
-        return peaks_ffmpeg(path, start, end, n);
+        return peaks_ffmpeg(path, start, end, n, cancel);
     }
     match SymphoniaDecoder::open(path, start, end) {
-        Ok(d) => peaks_symphonia(path, d, start, end, n),
-        Err(_) => peaks_ffmpeg(path, start, end, n),
+        Ok(d) => peaks_symphonia(path, d, start, end, n, cancel),
+        Err(_) => peaks_ffmpeg(path, start, end, n, cancel),
     }
 }
 
-fn peaks_symphonia(path: &Path, first: SymphoniaDecoder, start: f64, end: Option<f64>, n: usize) -> anyhow::Result<Vec<f32>> {
+fn check(cancel: &(dyn Fn() -> bool + Sync)) -> anyhow::Result<()> {
+    if cancel() {
+        Err(PeaksCancelled.into())
+    } else {
+        Ok(())
+    }
+}
+
+fn peaks_symphonia(path: &Path, first: SymphoniaDecoder, start: f64, end: Option<f64>, n: usize, cancel: &(dyn Fn() -> bool + Sync)) -> anyhow::Result<Vec<f32>> {
     let info = first.info().clone();
     let rate = info.sample_rate;
     let ch = info.channels;
@@ -114,6 +139,7 @@ fn peaks_symphonia(path: &Path, first: SymphoniaDecoder, start: f64, end: Option
         let mut all = Vec::new();
         let mut buf = Vec::new();
         while { buf.clear(); d.read(&mut buf)? } {
+            check(cancel)?;
             all.extend(buf.chunks_exact(ch).map(|f| f.iter().fold(0f32, |a, &x| a.max(x.abs()))));
         }
         let total = all.len().max(1) as u64;
@@ -144,6 +170,7 @@ fn peaks_symphonia(path: &Path, first: SymphoniaDecoder, start: f64, end: Option
                     let mut buf = Vec::with_capacity(1 << 16);
                     let mut pos = first_frame;
                     loop {
+                        check(cancel)?;
                         buf.clear();
                         if !d.read(&mut buf)? {
                             break;
@@ -267,7 +294,7 @@ fn parse_dsf_header(b: &[u8; 92]) -> Option<DsfHeader> {
     ok.then_some(DsfHeader { channels, rate, frames, block, data_off: 92 })
 }
 
-fn peaks_dsf(path: &Path, h: &DsfHeader, start: f64, end: Option<f64>, n: usize) -> anyhow::Result<Vec<f32>> {
+fn peaks_dsf(path: &Path, h: &DsfHeader, start: f64, end: Option<f64>, n: usize, cancel: &(dyn Fn() -> bool + Sync)) -> anyhow::Result<Vec<f32>> {
     // Window: ~5.5 kHz worth of bits (64 bytes at DSD64, 128 at DSD128); must divide the block.
     let mut w = 64usize;
     while w * 2 * 8 <= (h.rate / 5512) as usize && h.block.is_multiple_of(w * 2) {
@@ -300,6 +327,7 @@ fn peaks_dsf(path: &Path, h: &DsfHeader, start: f64, end: Option<f64>, n: usize)
                     let mut prev = vec![0f32; h.channels];
                     let mut g = ga;
                     while g < gb {
+                        check(cancel)?;
                         let want = ((gb - g) as usize).min(16) * group;
                         let got = read_full(&mut f, &mut buf[..want])? / group;
                         if got == 0 {
@@ -382,7 +410,7 @@ fn ffmpeg_mono(ff: &Path, path: &Path, start: f64, len: Option<f64>) -> anyhow::
 
 /// ffmpeg path: probe the duration, then decode time slices in parallel ffmpeg processes
 /// (DSD→PCM and 192 kHz WavPack are CPU-heavy, so this scales well).
-fn peaks_ffmpeg(path: &Path, start: f64, end: Option<f64>, n: usize) -> anyhow::Result<Vec<f32>> {
+fn peaks_ffmpeg(path: &Path, start: f64, end: Option<f64>, n: usize, cancel: &(dyn Fn() -> bool + Sync)) -> anyhow::Result<Vec<f32>> {
     let ff = ffmpeg_path().ok_or_else(|| anyhow!("ffmpeg not found"))?;
     let file_dur = wavpack_duration(path).or_else(|| crate::decode::ffmpeg::probe_duration(path));
     let dur = match (end, file_dur) {
@@ -410,6 +438,7 @@ fn peaks_ffmpeg(path: &Path, start: f64, end: Option<f64>, n: usize) -> anyhow::
                 let len = if i + 1 == k { end.map(|_| dur - a) } else { Some(dur / k as f64) };
                 s.spawn(move || {
                     let _slot = Slot::take(); // also caps the ffmpeg processes alive at once
+                    check(cancel)?;
                     let first = (a * FF_RATE as f64).round() as u64;
                     ffmpeg_mono(ff, path, start + a, len).map(|v| (first, v))
                 })
@@ -432,6 +461,25 @@ fn peaks_ffmpeg(path: &Path, start: f64, end: Option<f64>, n: usize) -> anyhow::
 
 #[cfg(test)]
 mod tests {
+    /// Timing probe on a real file: `RIFF_PEAKS_FILE=<flac> RIFF_PEAKS_START=<s> RIFF_PEAKS_END=<s>
+    /// cargo test -p riff-engine --release peaks_timing -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn peaks_timing() {
+        let Ok(f) = std::env::var("RIFF_PEAKS_FILE") else { return };
+        let start: f64 = std::env::var("RIFF_PEAKS_START").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        let end: Option<f64> = std::env::var("RIFF_PEAKS_END").ok().and_then(|s| s.parse().ok());
+        let p = std::path::Path::new(&f);
+        let t = std::time::Instant::now();
+        let d0 = super::SymphoniaDecoder::open(p, 0.0, None).unwrap();
+        println!("open at 0 (probe only): {:?} (duration {:?})", t.elapsed(), d0.info().duration);
+        let t = std::time::Instant::now();
+        let d = super::SymphoniaDecoder::open(p, start, end).unwrap();
+        println!("open+seek: {:?} (duration {:?})", t.elapsed(), d.info().duration);
+        let t = std::time::Instant::now();
+        let v = super::compute_peaks(p, start, end, 1024).unwrap();
+        println!("peaks: {:?} ({} values)", t.elapsed(), v.len());
+    }
     use super::*;
     use crate::decode::tests::{temp_dir, write_test_wav};
 
@@ -528,5 +576,15 @@ mod tests {
         assert_eq!(v.len(), 100);
         assert!((v[10] - 0.125).abs() < 0.01, "{}", v[10]);
         assert!((v[90] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn peaks_can_be_cancelled() {
+        let dir = temp_dir("peaks-cancel");
+        let p = write_test_wav(&dir, "pk.wav", 8000, 2, 8000 * 40, |i, _| (i % 100) as f32 / 100.0);
+        let err = compute_peaks_cancellable(&p, 0.0, None, 100, &|| true).unwrap_err();
+        assert!(err.downcast_ref::<PeaksCancelled>().is_some(), "{err:#}");
+        // a probe that never fires changes nothing
+        assert_eq!(compute_peaks_cancellable(&p, 0.0, None, 100, &|| false).unwrap(), compute_peaks(&p, 0.0, None, 100).unwrap());
     }
 }

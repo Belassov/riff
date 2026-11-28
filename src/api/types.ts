@@ -529,8 +529,9 @@ export interface Backend {
   setLoved(id: TrackId, loved: boolean): Promise<void>;
   /** URL usable in <img src>. size = target px (backend serves a cached thumbnail ≥ size). */
   coverUrl(coverKey: string, size: number): string;
-  /** Peaks 0..1, fixed length (backend decides, ≥ 512). Cached. */
-  getWaveform(id: TrackId): Promise<number[]>;
+  /** Peaks 0..1, fixed length (backend decides, ≥ 512). Cached. `prefetch` = the next track, asked ahead of time:
+   *  computed only while nothing else is, yields to normal requests (it rejects then — not an error to show). */
+  getWaveform(id: TrackId, prefetch?: boolean): Promise<number[]>;
   /** Prefer stylized custom covers (custom_covers/) — changes cover keys → emits library:changed. */
   setCustomCovers(on: boolean): Promise<void>;
   /** Start the loudness analysis pass now (full=true forgets computed values and redoes all). */

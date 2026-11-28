@@ -64,4 +64,4 @@ pub use loudness::{
 pub use analysis::{
     analyze_album_full_with, analyze_spectrum, spectrum_centers, AlbumAnalysis, AnalysisItem, Spectrum, SPECTRUM_BANDS, SPECTRUM_VERSION,
 };
-pub use waveform::compute_peaks;
+pub use waveform::{compute_peaks, compute_peaks_cancellable, PeaksCancelled};

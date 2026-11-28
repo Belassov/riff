@@ -112,38 +112,56 @@ pub async fn set_custom_covers(st: S<'_>, on: bool) -> R<()> {
 }
 
 /// Seekbar peaks: DB cache first, otherwise decode (fast, off the main thread) and cache.
+///
+/// One decode at a time: each one already fans out over the cores (or starts a dozen ffmpeg processes).
+/// - A normal request (the waveform of the track being shown) waits for the gate; once the track is no longer the
+///   current one — the user skipped on — it gives up, also in the middle of its decode, so the waveform of the
+///   track now playing is never stuck behind it (it used to keep the seekbar a flat line for seconds).
+/// - `prefetch` (the next track, asked while the current one plays): only when nothing else is decoding, and it
+///   yields as soon as a normal request is waiting. Its result lands in the DB cache like any other.
 #[tauri::command]
-pub async fn get_waveform(st: S<'_>, id: TrackId) -> R<Vec<f32>> {
+pub async fn get_waveform(st: S<'_>, id: TrackId, prefetch: Option<bool>) -> R<Vec<f32>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     if id < 0 {
         // Spotify: peaks would need a second full download of the stream → flat bar seekbar.
         return Ok(vec![0.35; 512]);
     }
+    let prefetch = prefetch.unwrap_or(false);
     let s = st.inner().clone();
     blocking(move || {
+        static GATE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        /// Normal requests waiting for the gate (a running prefetch yields to them).
+        static WAITING: AtomicUsize = AtomicUsize::new(0);
         let lib = &s.lib;
         if let Some(p) = lib.get_waveform(id).map_err(e)? {
             return Ok(p);
         }
-        // One decode at a time: each one already fans out over the cores (or starts a dozen
-        // ffmpeg processes). Requests that had to queue — the user is skipping through tracks —
-        // are dropped once their track is no longer the current one (the UI asks again when it
-        // comes back), and served from the cache if the job ahead computed the same track.
-        static GATE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-        let _gate = match GATE.try_lock() {
-            Some(g) => g,
-            None => {
-                let g = GATE.lock();
-                if let Some(p) = lib.get_waveform(id).map_err(e)? {
-                    return Ok(p);
-                }
-                if s.last.lock().track_id.is_some_and(|cur| cur != id) {
-                    return Err("waveform: the track is no longer current".into());
-                }
-                g
-            }
+        let skipped = || s.last.lock().track_id.is_some_and(|cur| cur != id);
+        let _gate = if prefetch {
+            GATE.try_lock().ok_or("waveform: busy, prefetch skipped")?
+        } else {
+            WAITING.fetch_add(1, Ordering::SeqCst);
+            let g = GATE.lock();
+            WAITING.fetch_sub(1, Ordering::SeqCst);
+            g
         };
+        // the job ahead may have computed this very track
+        if let Some(p) = lib.get_waveform(id).map_err(e)? {
+            return Ok(p);
+        }
+        if !prefetch && skipped() {
+            return Err("waveform: the track is no longer current".into());
+        }
         let src = lib.resolve_source(id).map_err(e)?.ok_or("track not found")?;
-        let peaks = riff_engine::compute_peaks(&src.path, src.cue_start.unwrap_or(0.0), src.cue_end, 1024).map_err(e)?;
+        let slow = crate::testmode::peaks_slowdown(); // test mode: RIFF_TEST_PEAKS_SLOW_MS
+        let cancel = || {
+            if let Some(d) = slow {
+                std::thread::sleep(d);
+            }
+            if prefetch { WAITING.load(Ordering::SeqCst) > 0 } else { skipped() }
+        };
+        let peaks = riff_engine::compute_peaks_cancellable(&src.path, src.cue_start.unwrap_or(0.0), src.cue_end, 1024, &cancel)
+            .map_err(|err| if err.downcast_ref::<riff_engine::PeaksCancelled>().is_some() { "waveform: cancelled".to_string() } else { e(err) })?;
         let _ = lib.put_waveform(id, &peaks);
         Ok(peaks)
     })

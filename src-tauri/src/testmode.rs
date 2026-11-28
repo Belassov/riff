@@ -17,6 +17,8 @@
 //!   RIFF_TEST_ALLOW=…    opt back into Windows integration features (system.rs).
 //!   RIFF_TEST_SLOW_DIR_MS=<ms>    every directory listing of a library scan takes this long and
 //!                        cannot be interrupted (a scan thread stuck in a read on a busy disk).
+//!   RIFF_TEST_PEAKS_SLOW_MS=<ms>  every decoded buffer of a seekbar-peaks computation takes this
+//!                        much longer (a busy disk / CPU): the work for skipped tracks must be dropped.
 //!   RIFF_TEST_EXIT_STALL_MS=<ms>  after the orderly shutdown the main thread stalls this long
 //!                        (window / WebView2 teardown hanging) — the exit watchdog must cut it short.
 
@@ -81,6 +83,12 @@ pub fn slow_scan_io() -> Option<std::sync::Arc<dyn riff_library::ScanIo>> {
     let d = millis("RIFF_TEST_SLOW_DIR_MS")?;
     log::info!("test mode: every directory listing of a scan takes {} ms", d.as_millis());
     Some(std::sync::Arc::new(SlowDirs(d)))
+}
+
+/// `RIFF_TEST_PEAKS_SLOW_MS`: extra time per decoded buffer of a peaks computation (test mode only).
+pub fn peaks_slowdown() -> Option<std::time::Duration> {
+    static D: OnceLock<Option<std::time::Duration>> = OnceLock::new();
+    *D.get_or_init(|| millis("RIFF_TEST_PEAKS_SLOW_MS"))
 }
 
 /// `RIFF_TEST_EXIT_STALL_MS`: called on the main thread after the orderly shutdown
