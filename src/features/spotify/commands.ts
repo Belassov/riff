@@ -10,7 +10,7 @@ const inSpotify = () => useSettings.getState().view === 'spotify';
 
 registerCommands([
   {
-    id: 'view.toggleSpotify', title: 'Показать / скрыть вкладку Spotify', group: 'Вид', keywords: 'spotify спотифай включить',
+    id: 'view.toggleSpotify', title: 'Раздел Spotify вкл/выкл', group: 'Вид', keywords: 'spotify спотифай включить вкладка показать скрыть',
     run: () => { const s = useSettings.getState(); const on = !s.spotifyEnabled; s.set({ spotifyEnabled: on, ...(on ? {} : s.view === 'spotify' ? { view: 'playlist' as const } : {}) }); },
   },
   {

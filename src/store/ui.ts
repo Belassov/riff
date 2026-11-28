@@ -2,11 +2,29 @@
 import { create } from 'zustand';
 import type { AlbumId, PlaylistId, TrackId } from '@/api/types';
 
-export type Overlay = 'palette' | 'eq' | 'layout' | 'hotkeys' | 'settings' | 'details' | 'albumEq' | null;
+export type Overlay = 'palette' | 'eq' | 'layout' | 'hotkeys' | 'settings' | 'details' | 'albumEq' | 'smart' | 'duplicates' | 'missing' | null;
+
+/** Entry of a 'custom' menu. Plain `{ label, run }` is an item; `t: 'sep' | 'label'` adds structure, `sub` a submenu. */
+export interface MenuItem {
+  t?: 'item' | 'sep' | 'label';
+  label?: string; hint?: string;
+  /** ✓ or another right-side mark. */
+  mark?: string;
+  tone?: 'accent' | 'muted';
+  disabled?: boolean;
+  run?: () => void;
+  sub?: MenuItem[];
+  /** Part of a scrolling block (long lists, max 240 px): consecutive `scroll` items share one scroller. */
+  scroll?: boolean;
+}
 
 export interface MenuRequest {
-  kind: 'tracks' | 'playlist' | 'album';
+  /** 'custom' = a small static menu given by `items` (e.g. the sidebar «+»). */
+  kind: 'tracks' | 'playlist' | 'album' | 'custom';
   x: number; y: number;
+  /** kind 'custom': menu title + entries. */
+  title?: string;
+  items?: MenuItem[];
   trackIds?: TrackId[];
   playlistId?: PlaylistId;
   albumId?: AlbumId;
@@ -16,7 +34,7 @@ export interface MenuRequest {
   fromIndices?: number[];
 }
 
-export interface Toast { id: number; text: string; action?: { label: string; run: () => void }; }
+export interface Toast { id: number; text: string; action?: { label: string; run: () => void }; /** Playing the exit animation. */ leaving?: boolean; }
 
 export interface ModalRequest {
   kind: 'input' | 'confirm';
@@ -51,11 +69,55 @@ export const useUi = create<UiStore>(() => ({
   overlay: null, detailsTrackId: null, albumEqId: null, menu: null, modal: null, toasts: [], mini: false, filter: {}, reveal: null,
 }));
 
+/** Toast lifetimes: plain 2.8 s; with an action («Отменить», «Вернуть», «Открыть») 5 s — time to read and reach it. */
+export const TOAST_MS = 2800, TOAST_ACTION_MS = 5000;
+/** Exit animation (`.toast.out`, overlays.css) and the minimum time left after the pointer leaves a held toast. */
+const TOAST_EXIT_MS = 160, TOAST_RELEASE_MS = 1200;
 let toastId = 0;
-export function toast(text: string, action?: Toast['action']) {
+/** Per-toast clock: `timer` runs until `ends`; while held (hover / focus) there is no timer and `left` ms remain. */
+interface ToastClock { timer?: ReturnType<typeof setTimeout>; ends: number; held: boolean; left: number }
+const toastClocks = new Map<number, ToastClock>();
+const setLeaving = (id: number, leaving: boolean) => useUi.setState((s) => (
+  s.toasts.some((x) => x.id === id && !!x.leaving !== leaving) ? { toasts: s.toasts.map((x) => (x.id === id ? { ...x, leaving } : x)) } : s
+));
+
+function armToast(id: number, ms: number) {
+  const c = toastClocks.get(id) ?? { ends: 0, held: false, left: 0 };
+  clearTimeout(c.timer);
+  c.held = false; c.ends = Date.now() + ms;
+  c.timer = setTimeout(() => {
+    setLeaving(id, true);
+    c.ends = 0;
+    c.timer = setTimeout(() => dismissToast(id), TOAST_EXIT_MS);
+  }, ms);
+  toastClocks.set(id, c);
+}
+
+/** `ms` overrides the lifetime (a hint that should stay readable a little longer). */
+export function toast(text: string, action?: Toast['action'], ms?: number) {
   const t: Toast = { id: ++toastId, text, action };
-  useUi.setState((s) => ({ toasts: [...s.toasts.slice(-2), t] }));
-  setTimeout(() => useUi.setState((s) => ({ toasts: s.toasts.filter((x) => x.id !== t.id) })), 2800);
+  useUi.setState((s) => {
+    for (const old of s.toasts.slice(0, -2)) { clearTimeout(toastClocks.get(old.id)?.timer); toastClocks.delete(old.id); }
+    return { toasts: [...s.toasts.slice(-2), t] };
+  });
+  armToast(t.id, ms ?? (action ? TOAST_ACTION_MS : TOAST_MS));
+}
+/** Remove a toast now (its action was used). */
+export function dismissToast(id: number) {
+  clearTimeout(toastClocks.get(id)?.timer); toastClocks.delete(id);
+  useUi.setState((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) }));
+}
+/** Pointer over / keyboard focus inside a toast: stop its clock (and bring it back if it was already fading). */
+export function holdToast(id: number) {
+  const c = toastClocks.get(id); if (!c || c.held) return;
+  clearTimeout(c.timer); c.timer = undefined;
+  c.held = true; c.left = Math.max(0, c.ends - Date.now());
+  setLeaving(id, false);
+}
+/** Pointer / focus left: the clock continues with what was left, but never less than a moment to come back. */
+export function releaseToast(id: number) {
+  const c = toastClocks.get(id); if (!c || !c.held) return;
+  armToast(id, Math.max(TOAST_RELEASE_MS, c.left));
 }
 
 export const openOverlay = (overlay: Overlay) => useUi.setState({ overlay, menu: null });

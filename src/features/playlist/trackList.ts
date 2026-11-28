@@ -44,7 +44,12 @@ export interface ListController {
   setPending(keys: number[]): void;
   /** Visible index of the cursor row, -1 when none / hidden. */
   cursorIndex(): number;
+  /** Select the row at visible index `i` and scroll it into view (F3 / find next). */
+  reveal(i: number): void;
 }
+
+/** «Find next / previous match» of the mounted playlist pane (F3 / Shift+F3); null when no pane is mounted. */
+export const finder: { current: ((dir: 1 | -1) => void) | null } = { current: null };
 
 // ---- reveal (search jump / go to playing): one-shot requests from useUi().reveal ----
 let handledRevealAt = 0;
@@ -147,6 +152,22 @@ export function useTrackList(opts: TrackListOptions) {
       cur().scrollToIndex(next);
     };
 
+    /** Open the tracks menu next to the cursor row (keyboard). False when there is nothing to open it for. */
+    const menuAtCursor = () => {
+      const { order } = cur();
+      let i = posOf(sel.cursorKey);
+      if (i < 0) { const keys = selectedKeys(); i = keys.length ? posOf(keys[0]) : -1; }
+      if (i < 0 || i >= order.length) return false;
+      ensureSelected(i);
+      cur().scrollToIndex(i);
+      const box = cur().containerRef.current?.getBoundingClientRect();
+      const row = cur().containerRef.current?.querySelector(`[data-i="${i}"]`)?.getBoundingClientRect();
+      // (a virtualized row scrolled into view this very moment is not rendered yet → the list's own corner)
+      const x = Math.round((row?.left ?? box?.left ?? 0) + 48), y = Math.round(row ? row.bottom - 4 : (box?.top ?? 0) + 48);
+      openMenu(x, y);
+      return true;
+    };
+
     const controller: ListController = {
       el: () => cur().containerRef.current,
       selectAll: () => { const { order } = cur(); sel.set(order); if (order.length) { sel.anchorKey = order[0]; sel.cursorKey = order[order.length - 1]; } },
@@ -174,6 +195,7 @@ export function useTrackList(opts: TrackListOptions) {
       selectIndex: (i) => { const k = cur().order[i]; if (k === undefined) return; sel.set([k]); sel.anchorKey = sel.cursorKey = k; },
       setPending: (keys) => { pending.current = keys; },
       cursorIndex: () => posOf(sel.cursorKey),
+      reveal: (i) => { const k = cur().order[i]; if (k === undefined) return; sel.set([k]); sel.anchorKey = sel.cursorKey = k; cur().scrollToIndex(i); },
     };
 
     const handlers = {
@@ -221,11 +243,17 @@ export function useTrackList(opts: TrackListOptions) {
         play(h.i);
       },
       onContextMenu: (e: React.MouseEvent) => {
-        const h = hit(cur().containerRef.current, e.target); if (!h) return;
+        const h = hit(cur().containerRef.current, e.target);
+        // Menu key / Shift+F10: the event comes from the focused list itself, not from a row → the cursor row's menu.
+        if (!h) { if (e.target === e.currentTarget && menuAtCursor()) e.preventDefault(); return; }
         e.preventDefault();
         ensureSelected(h.i);
         focus();
         openMenu(e.clientX, e.clientY);
+      },
+      /** Menu key / Shift+F10 (some keyboards / drivers send no `contextmenu` for them). */
+      onKeyDown: (e: React.KeyboardEvent) => {
+        if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && !e.ctrlKey && !e.altKey && menuAtCursor()) { e.preventDefault(); e.stopPropagation(); }
       },
     };
     return { controller, handlers };
@@ -235,6 +263,15 @@ export function useTrackList(opts: TrackListOptions) {
     active = api.controller;
     return () => { if (active === api.controller) active = null; };
   }, [api]);
+
+  // Keyboard navigation hides the hover outline (it would read as a second cursor); the mouse brings it back.
+  useEffect(() => {
+    const el = opts.containerRef.current; if (!el) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End' || e.key.startsWith('Page')) el.dataset.kb = ''; };
+    const onMove = () => { if (el.dataset.kb !== undefined) delete el.dataset.kb; };
+    el.addEventListener('keydown', onKey); el.addEventListener('pointermove', onMove, { passive: true });
+    return () => { el.removeEventListener('keydown', onKey); el.removeEventListener('pointermove', onMove); };
+  }, [opts.containerRef]);
 
   return { sel, controller: api.controller, handlers: api.handlers };
 }

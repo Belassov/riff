@@ -1,5 +1,5 @@
 // Test data dirs: Riff/.e2e/data-<n>/. The live data dir (release/Riff/data) is only read.
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertSafeDataDir, E2E_DIR, isInside, LIVE_DATA } from './paths.mjs';
 
@@ -10,6 +10,52 @@ export function allocDir(prefix) {
   for (let n = Math.max(0, ...used) + 1; ; n++) {
     const dir = join(E2E_DIR, `${prefix}-${n}`);
     try { mkdirSync(dir); return dir; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+}
+
+const alive = (pid) => { if (!Number.isInteger(pid) || pid <= 0) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+/** Chromium keeps `<user data>/lockfile` (delete-on-close) for as long as the browser process runs. */
+const profileBusyFile = (dir) => join(dir, 'EBWebView', 'lockfile');
+function waitGone(file, ms) {
+  const end = Date.now() + ms;
+  while (existsSync(file)) {
+    if (Date.now() > end) return false;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); // sync sleep
+  }
+  return true;
+}
+
+/**
+ * WebView2 user-data folder for one test instance, from a pool of reusable profiles
+ * (.e2e/webview/profile-<k>). A brand-new profile costs 1–6 s of WebView2 start-up; a reused one
+ * starts like the user's real install. One instance per profile at a time: `profile-<k>.lock`
+ * holds the PIDs using it (harness + app) and is ignored once both are gone.
+ * State that survives in a profile: HTTP cache (cover thumbnails) and localStorage (only the
+ * transport's "remaining time" choice) — use `fresh: true` for a throw-away profile.
+ */
+export function acquireWebviewProfile({ fresh = false } = {}) {
+  if (fresh) { const dir = allocDir('webview-fresh'); return { dir, setAppPid() {}, release() { try { removeOwnedDir(dir); } catch { /* WebView2 may still hold it; scratch */ } } }; }
+  const root = join(E2E_DIR, 'webview');
+  mkdirSync(root, { recursive: true });
+  for (let k = 1; ; k++) {
+    const dir = join(root, `profile-${k}`), lock = `${dir}.lock`;
+    const take = () => { try { writeFileSync(lock, String(process.pid), { flag: 'wx' }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } };
+    if (!take()) {
+      let pids = [];
+      try { pids = readFileSync(lock, 'utf8').split(/\s+/).map(Number); } catch { /* released meanwhile */ }
+      if (pids.some(alive)) continue;
+      rmSync(lock, { force: true }); // stale: its harness and app are gone
+      if (!take()) continue;
+    }
+    mkdirSync(dir, { recursive: true });
+    // the previous instance's WebView2 browser process may still be exiting; it holds this file while it lives
+    if (!waitGone(profileBusyFile(dir), 8000)) { rmSync(lock, { force: true }); continue; }
+    return {
+      dir,
+      setAppPid(pid) { try { writeFileSync(lock, `${process.pid} ${pid}`); } catch { /* lock is advisory */ } },
+      release() { waitGone(profileBusyFile(dir), 5000); rmSync(lock, { force: true }); },
+    };
   }
 }
 

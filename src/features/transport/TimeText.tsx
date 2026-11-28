@@ -3,24 +3,16 @@
  * rAF ticker while playing (or while a seekbar is being dragged — then it shows the target time).
  *
  * The duration readout can show the remaining time instead («−1:23»): click it (or the `view.timeRemaining`
- * command). The choice is remembered per machine (localStorage) and shared by every duration readout.
+ * command). The choice is a persisted setting shared by every duration readout (see timeMode.ts).
  */
 import { memo, useEffect, useRef } from 'react';
 import { addTick } from '@/lib/canvas';
 import { formatTime } from '@/lib/format';
 import { getPosition, usePlayer } from '@/store/player';
+import { isRemaining, onTimeMode, toggleRemaining } from './timeMode';
 import { onScrub, scrub } from './waveData';
 
 type Kind = 'position' | 'duration';
-
-const KEY = 'riff-time-remaining';
-let remaining = (() => { try { return localStorage.getItem(KEY) === '1'; } catch { return false; } })();
-const modeListeners = new Set<() => void>();
-export function toggleRemaining() {
-  remaining = !remaining;
-  try { localStorage.setItem(KEY, remaining ? '1' : '0'); } catch { /* private mode */ }
-  for (const f of modeListeners) f();
-}
 
 export const TimeText = memo(function TimeText({ kind = 'position', className }: { kind?: Kind; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -28,14 +20,14 @@ export const TimeText = memo(function TimeText({ kind = 'position', className }:
     const el = ref.current!;
     let last = '';
     let removeTick: (() => void) | null = null;
-    const ticking = () => kind === 'position' || remaining;
+    const ticking = () => kind === 'position' || isRemaining();
     const write = () => {
       const s = usePlayer.getState();
       const pos = scrub.active ? scrub.time : getPosition();
       let txt: string;
       if (s.trackId == null) txt = '0:00';
       else if (kind === 'position') txt = formatTime(pos);
-      else txt = remaining ? `−${formatTime(Math.max(0, s.duration - pos))}` : formatTime(s.duration);
+      else txt = isRemaining() ? `−${formatTime(Math.max(0, s.duration - pos))}` : formatTime(s.duration);
       if (txt !== last) { el.textContent = txt; last = txt; }
     };
     const tick = () => {
@@ -46,8 +38,8 @@ export const TimeText = memo(function TimeText({ kind = 'position', className }:
     kick();
     const unP = usePlayer.subscribe(kick);
     const unS = onScrub(kick);
-    if (kind === 'duration') modeListeners.add(kick);
-    return () => { unP(); unS(); modeListeners.delete(kick); removeTick?.(); };
+    const unM = kind === 'duration' ? onTimeMode(kick) : undefined;
+    return () => { unP(); unS(); unM?.(); removeTick?.(); };
   }, [kind]);
   if (kind === 'duration') {
     return (

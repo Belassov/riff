@@ -11,7 +11,7 @@ import { useSettings } from '@/store/settings';
 import { useEq } from '@/store/eq';
 import { askConfirm, askInput, toast, useUi } from '@/store/ui';
 import { EQ_PRESETS } from '@/lib/eq';
-import { tracksWord } from '@/lib/format';
+import { tracksDone, tracksWord } from '@/lib/format';
 import { computeOrder } from '@/lib/search';
 
 /** Play `ids` starting at `index`; `sourceId` = playlist id / 'album:<id>' / 'search'. Applies Auto-EQ. */
@@ -25,7 +25,7 @@ export async function playTracks(ids: TrackId[], index: number, sourceId: string
       const next = { ...eq, preset: pl.eqPreset, bands: [...EQ_PRESETS[pl.eqPreset]] };
       await api.setEq(next);
       useEq.setState({ eq: next, loaded: true }); // keep the shared EQ store (panel + modal) in sync
-      toast(`Auto-EQ: ${pl.eqPreset}`);
+      toast(`Авто-EQ: пресет ${pl.eqPreset}`);
     }
   }
 }
@@ -42,7 +42,11 @@ export async function playPlaylist(id: PlaylistId, shuffle?: boolean) {
   const base = resolvePlaylistIds(p); if (!base.length) return;
   const sort = useSettings.getState().sorts[id];
   const ids = sort ? computeOrder(base, '', sort, getTrack).map((k) => base[k]) : base;
-  if (shuffle !== undefined && shuffle !== usePlayer.getState().shuffle) await api.setShuffle(shuffle);
+  if (shuffle !== undefined && shuffle !== usePlayer.getState().shuffle) {
+    await api.setShuffle(shuffle);
+    // The mode stays on for whatever is played next — say so, with a way back.
+    if (shuffle) toast('Перемешивание включено', { label: 'Выключить', run: () => void api.setShuffle(false) });
+  }
   await playTracks(ids, startIndex(ids.length, shuffle), p.id, p.name);
 }
 
@@ -56,8 +60,8 @@ export async function toggleQueue(id: TrackId) {
   if (q.includes(id)) await api.setQueue(q.filter((x) => x !== id));
   else { await api.enqueue([id]); }
 }
-export async function playNext(ids: TrackId[]) { await api.playNext(ids); toast(ids.length === 1 ? 'Сыграет следующим' : `${tracksWord(ids.length)} сыграют следующими`); }
-export async function enqueue(ids: TrackId[]) { await api.enqueue(ids); toast(ids.length === 1 ? 'Добавлено в очередь' : `${tracksWord(ids.length)} → очередь`); }
+export async function playNext(ids: TrackId[]) { await api.playNext(ids); toast(ids.length === 1 ? 'Сыграет следующим' : tracksDone(ids.length, 'сыграет следующим', 'сыграют следующими')); }
+export async function enqueue(ids: TrackId[]) { await api.enqueue(ids); toast(ids.length === 1 ? 'Добавлено в очередь' : `${tracksDone(ids.length, 'добавлен', 'добавлено')} в очередь`); }
 
 export function openPlaylist(id: PlaylistId) {
   useUi.setState({ activePlaylistId: id });
@@ -70,7 +74,7 @@ export async function addToPlaylist(id: PlaylistId, ids: TrackId[]) {
   if (!add.length) { toast(`Уже в «${p.name}»`); return; }
   await usePlaylists.getState().edit(id, [...p.trackIds, ...add], `Добавление в «${p.name}»`);
   const t = add.length === 1 ? getTrack(add[0]) : null;
-  toast(t ? `${t.title} → «${p.name}»` : `${tracksWord(add.length)} → «${p.name}»`, { label: 'Открыть', run: () => openPlaylist(id) });
+  toast(t ? `«${t.title}» добавлен в «${p.name}»` : `${tracksDone(add.length, 'добавлен', 'добавлено')} в «${p.name}»`, { label: 'Открыть', run: () => openPlaylist(id) });
 }
 
 /** Remove by row indices (handles duplicates correctly). */
@@ -78,7 +82,7 @@ export async function removeFromPlaylist(id: PlaylistId, indices: number[]) {
   const p = usePlaylists.getState().byId(id); if (!p || p.kind !== 'normal') return;
   const drop = new Set(indices);
   await usePlaylists.getState().edit(id, p.trackIds.filter((_, i) => !drop.has(i)), `Удаление из «${p.name}»`);
-  toast(`${tracksWord(indices.length)} убрано из «${p.name}»`, { label: 'Отменить', run: () => void import('@/store/playlists').then((m) => m.undoPlaylistEdit()) });
+  toast(`${tracksDone(indices.length, 'убран', 'убрано')} из «${p.name}»`, { label: 'Отменить', run: () => void import('@/store/playlists').then((m) => m.undoPlaylistEdit()) });
 }
 
 export async function createPlaylist(ids: TrackId[] = []) {
@@ -87,7 +91,7 @@ export async function createPlaylist(ids: TrackId[] = []) {
   const p = await api.createPlaylist(name.trim(), ids);
   await usePlaylists.getState().load();
   openPlaylist(p.id);
-  toast(ids.length ? `${tracksWord(ids.length)} → «${p.name}»` : `Плейлист «${p.name}» создан`);
+  toast(ids.length ? `Плейлист «${p.name}» создан: ${tracksWord(ids.length)}` : `Плейлист «${p.name}» создан`);
 }
 
 export async function renamePlaylist(id: PlaylistId) {
@@ -138,7 +142,8 @@ export async function addLibraryFolder() {
   const roots = useLibrary.getState().roots;
   if (roots.some((r) => r.toLowerCase() === folder.toLowerCase())) { toast('Эта папка уже в библиотеке'); return; }
   const next = [...roots, folder];
-  await api.setLibraryRoots(next);
+  // the backend refuses Riff's own data / cover folders (and says why)
+  try { await api.setLibraryRoots(next); } catch (e) { toast(String(e instanceof Error ? e.message : e)); return; }
   useLibrary.setState({ roots: next });
   toast('Папка добавлена — сканирую');
 }

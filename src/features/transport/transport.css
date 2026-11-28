@@ -28,9 +28,10 @@
 @keyframes trFadeScale{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
 @keyframes trTitleIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 .tr-cover .cover{width:46px;height:46px}
-.tr-center{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+/* the centre column is a size container: chips fold to icons by ITS width (window width says little — panels vary) */
+.tr-center{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;container:trc/inline-size}
 .tr-line{position:relative;z-index:1;display:flex;align-items:baseline;gap:12px;min-width:0}
-.tr-title{flex:1;min-width:0;text-align:left;font-size:13px;line-height:18px;display:block;animation:trTitleIn var(--dur-3) var(--ease-out) both}
+.tr-title{flex:1 1 0;min-width:0;text-align:left;font-size:13px;line-height:18px;display:block;animation:trTitleIn var(--dur-3) var(--ease-out) both}
 button.tr-title:hover .tr-name{text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
 .tr-name{font-weight:700}
 .tr-time{flex:none;font-size:11.5px;color:var(--mu);white-space:nowrap}
@@ -73,5 +74,27 @@ button.tr-title:hover .tr-name{text-decoration:underline;text-decoration-color:v
 .tr-vol-slider:hover .tr-vol-knob,.tr-vol-slider:active .tr-vol-knob,.tr-vol-slider:focus-visible .tr-vol-knob{transform:scale(1.3)}
 .tr-vol-slider.is-muted .tr-vol-fill,.tr-vol-slider.is-muted .tr-vol-knob{background:var(--mu)}
 
-@media (max-width:700px){.tr-stopafter-text{display:none}.tr-stopafter{padding:0 4px}}
+/* narrow centre column: the title keeps its room — chips become icons, then the «/ duration» half goes */
+@container trc (max-width:460px){.tr-line{gap:8px}.tr-stopafter-text,.tr-sleep-left{display:none}.tr-stopafter,.tr-sleep{padding:0 4px}.tr-center .hp-chip{padding:0 4px;letter-spacing:0}}
+@container trc (max-width:300px){.tr-dur,.tr-center .hp-chip{display:none}}
+/* compact volume (< 700px): speaker icon + popover */
+.tr-vol-anchor{position:relative;display:flex}
+.tr-vol-pop{position:absolute;right:-4px;bottom:calc(100% + 12px);z-index:30;display:flex;align-items:center;gap:8px;padding:8px 12px 8px 8px;animation:riffFadeIn var(--dur-2) var(--ease-out) both}
+.tr-vol-pop .tr-vol-slider{width:120px}
+.tr-vol-pct{min-width:34px;text-align:right;font-size:11.5px;color:var(--mu)}
 @media (max-width:560px){.tr{gap:12px;padding:0 12px}}
+
+/* ---- output-device error bar (PlayerErrorBar.tsx): sits on the transport's top edge, non-modal ---- */
+.tr{position:relative}
+.tr-alert{position:absolute;left:0;right:0;bottom:100%;z-index:5;display:flex;align-items:center;gap:8px;min-height:38px;padding:5px 8px 5px 16px;background:var(--tx);color:var(--bg);font-size:13px;font-weight:600;animation:riffFadeIn var(--dur-3) var(--ease-out) both}
+.tr-alert>svg{flex:none}
+.tr-alert-text{flex:1}
+.tr-alert-btn{flex:none;height:26px;padding:0 10px;border:1px solid var(--bg);border-radius:var(--r);color:var(--bg);font-size:12px;font-weight:700;white-space:nowrap}
+.tr-alert-btn:hover{background:var(--bg);color:var(--tx)}
+.tr-alert-link{border-color:transparent;text-decoration:underline;text-underline-offset:3px}
+.tr-alert-x{flex:none;width:26px;height:26px;display:flex;align-items:center;justify-content:center;border-radius:var(--r);color:var(--bg);opacity:.8}
+.tr-alert-x:hover{opacity:1;background:var(--bg);color:var(--tx)}
+.tr-alert :focus-visible{outline-color:var(--bg)}
+/* toasts sit above the bar while it is shown */
+.app:has(.tr-alert) .toasts:not(.mini){bottom:128px}
+@media (max-width:620px){.tr-alert{flex-wrap:wrap;padding:6px 8px 6px 12px}.tr-alert-text{flex:1 1 100%;white-space:normal}.tr-alert-link{display:none}}

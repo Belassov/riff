@@ -10,6 +10,7 @@ import type { AlbumAutoEq, AlbumId, AutoEqCurve, AutoEqOverride } from '@/api/ty
 import { getTrack } from './library';
 import { usePlayer } from './player';
 import { useSettings } from './settings';
+import { toast } from './ui';
 
 interface AutoEqStore {
   byAlbum: Record<AlbumId, AlbumAutoEq>;
@@ -70,13 +71,16 @@ export function effectiveCurve(info: AlbumAutoEq | null, strength: number): Auto
   return scaleCurve(info.auto, strength);
 }
 
+/** The backend words its reasons with «dB»; the UI writes «дБ» everywhere. */
+export const ruDb = (s: string) => s.replace(/(\d)\s*dB/g, '$1 дБ');
+
 /** One-line explanation for tooltips. */
 export function explainLine(info: AlbumAutoEq | null): string {
   if (!info) return '';
   if (info.override?.kind === 'off') return 'Авто-EQ отключён для этого альбома';
   if (info.override?.kind === 'curve') return 'Свой пресет для альбома';
   if (!info.auto) return info.tracksTotal ? `Альбом ещё анализируется (${info.tracksAnalyzed} из ${info.tracksTotal})` : 'Нет данных анализа';
-  return `${info.reasons.join(', ')} · эталон: ${info.reference}`;
+  return `${ruDb(info.reasons.join(', '))} · эталон: ${info.reference}`;
 }
 
 /** Album of the playing track + its Auto-EQ, only while mode is 'album' (else nulls). */
@@ -94,4 +98,11 @@ export function useActiveAutoEq(): { albumId: AlbumId | null; albumTitle: string
 export async function setAlbumOverride(albumId: AlbumId, value: AutoEqOverride | null) {
   await api.setAlbumAutoEqOverride(albumId, value);
   await loadAlbumAutoEq(albumId);
+}
+
+/** Settings → Библиотека → «Дополнительно»: rebuild the album curves (full = re-measure every file in the background). */
+export async function recomputeCurves(full: boolean) {
+  await api.recomputeAutoEq(full);
+  invalidateAutoEq();
+  toast(full ? 'Спектры будут измерены заново в фоне' : 'Кривые Авто-EQ пересчитаны');
 }

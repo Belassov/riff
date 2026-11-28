@@ -32,7 +32,7 @@ import { PulseDetector } from './wavePulse';
 import { BAR_STEP, BAR_W, barCount, cachedWaveform, fracAt, loadWaveform, resamplePeaks, setScrub } from './waveData';
 
 // ------------------------------------------------------------------ tuning (all the knobs in one place)
-export const WAVE_PULSE = {
+const WAVE_PULSE = {
   // --- beat detection (replayed on real `riff-play --viz-dump` CSVs: metal / Aphex / acoustic / electro / hip-hop
   //     → 80–116 beats/min, envelope > 0.3 for 26–49 % of the time)
   detect: {

@@ -17,13 +17,20 @@
 .lib-head-l{flex:1;min-width:200px}
 .lib-filter{width:200px}
 .lib-h1{margin:6px 0 4px}
-.lib-meta{font-size:13px;color:var(--mu)}
+.lib-meta{font-size:13px;line-height:18px;color:var(--mu)}
+.lib-head .label,.alb-info .label,.lib-artists-l{line-height:14px}
+.lib-artist{line-height:18px}
 
 /* album grid (virtualized by rows) */
 .lib-grid{position:relative;width:100%}
 .lib-grid-row{position:absolute;left:0;right:0;top:0;display:grid;column-gap:18px;align-items:start}
 .lib-card{display:flex;flex-direction:column;gap:0;padding:0;text-align:left;min-width:0;color:var(--tx);transition:transform var(--dur-2) var(--ease-out)}
 .lib-card:hover{transform:translateY(-2px)}
+/* keyboard cursor card — only while the grid (one tab stop) has focus */
+.lib-gridwrap{outline:none}
+.lib-card-art{outline:2px solid transparent;outline-offset:2px;transition:outline-color var(--dur-1) var(--ease-out)}
+.lib-gridwrap:focus .lib-card.cur .lib-card-art,.lib-card.cur:focus .lib-card-art{outline-color:var(--acc-fg)}
+.lib-gridwrap:focus .lib-card.cur .lib-card-t{text-decoration:underline;text-decoration-color:var(--acc-fg);text-underline-offset:3px}
 .lib-card:active{transform:translateY(-1px) scale(.985)}
 /* cover zooms inside its clip on hover */
 .lib-card-art{display:block;width:100%;overflow:hidden;border-radius:var(--r);margin-bottom:8px}
@@ -50,3 +57,24 @@
 .lib-empty-n{font-size:12px}
 .lib-empty-path{max-width:min(520px,90%);font-size:11px;opacity:.8}
 .lib-empty-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+
+/* artists picker in the grid header (main < 640 px: the artists column is hidden) */
+.lib-artist-pick{display:inline-flex;align-items:center;gap:4px;padding:2px 6px 2px 0;border-radius:var(--r);cursor:pointer;color:var(--tx);transition:color var(--dur-1) var(--ease-out)}
+.lib-artist-pick:hover{color:var(--acc-fg)}
+/* album page «⋯» (play next / add to playlist / Авто-EQ альбома… live in the album menu) */
+.alb-more{width:36px;padding:0;justify-content:center}
+
+/* short windows: the grid header gives its room to the albums */
+@media (max-height:560px){
+  .lib-main{padding-top:10px}
+  .lib-head{padding-bottom:10px;align-items:center}
+  .lib-head .label:not(.lib-artist-pick){display:none}
+  .lib-h1{margin:0;font-size:20px}
+  .lib-head .lib-meta{display:none}
+  .lib-back{margin-bottom:10px}
+  .alb-cover{width:96px;height:96px}
+  .alb-cover .cover{zoom:.5715}
+  .alb-head{margin-bottom:12px;gap:14px}
+  .alb-head .h1{font-size:22px}
+  .lib-artists-l{top:8px}
+}

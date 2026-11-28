@@ -3,7 +3,7 @@ import { memo } from 'react';
 import type { OutputInfo, Track } from '@/api/types';
 import { Icon } from '@/components/Icon';
 import { formatBadge } from '@/lib/format';
-import { ruName } from '@/features/headphones/HeadphonesTab';
+import { ruName } from '@/features/headphones/HpChip';
 import { hpActive, useHeadphones } from '@/store/headphones';
 import { usePlayer } from '@/store/player';
 import { useUi } from '@/store/ui';
@@ -13,7 +13,7 @@ const khz = (sr: number) => `${(sr / 1000).toLocaleString('ru-RU', { maximumFrac
 export function outputLines(o: OutputInfo): Array<[string, string]> {
   return [
     ['Устройство', o.deviceName],
-    ['Режим', o.mode === 'exclusive' ? 'WASAPI монопольный' : 'WASAPI общий (микшер Windows)'],
+    ['Режим', o.mode === 'exclusive' ? 'WASAPI эксклюзивный' : 'WASAPI общий (микшер Windows)'],
     ['Вывод', `${khz(o.sampleRate)} · ${o.bitDepth} бит`],
   ];
 }

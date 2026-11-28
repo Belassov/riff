@@ -15,7 +15,9 @@ function targetId(): string | null {
   if (focused && sidebarFocused()) return focused;
   return useSettings.getState().view === 'playlist' ? useUi.getState().activePlaylistId : null;
 }
-const exists = (id: string | null) => !!id && !!usePlaylists.getState().byId(id);
+/** Built-in auto playlists can be neither renamed nor deleted (the context menu doesn't offer it either). */
+const BUILTIN_RULES = new Set(['all', 'hires', 'recent', 'most-played', 'loved', 'forgotten']);
+const editable = (id: string | null) => { const p = id ? usePlaylists.getState().byId(id) : undefined; return !!p && (p.kind === 'normal' || !BUILTIN_RULES.has(p.rule ?? '')); };
 const noLayer = () => { const u = useUi.getState(); return !u.menu && !u.modal && !u.overlay; };
 
 /** Open the playlist `delta` steps away from the focused one and move focus onto its item. */
@@ -31,17 +33,17 @@ function step(delta: number) {
 registerCommands([
   {
     id: 'playlist.rename', title: 'Переименовать плейлист', group: 'Плейлист', keys: ['F2'],
-    enabled: () => exists(targetId()), run: () => { const id = targetId(); if (id) void renamePlaylist(id); },
+    enabled: () => editable(targetId()), run: () => { const id = targetId(); if (id) void renamePlaylist(id); },
   },
   {
     id: 'playlist.delete', title: 'Удалить плейлист', group: 'Плейлист',
-    enabled: () => { const id = targetId(); return exists(id) && id !== 'all'; },
+    enabled: () => editable(targetId()),
     run: () => { const id = targetId(); if (id) void deletePlaylist(id); },
   },
   {
     // Delete key only when the sidebar has focus (in the table Delete removes tracks instead).
     id: 'playlist.deleteKey', title: 'Удалить плейлист (в списке плейлистов)', group: 'Плейлист', keys: ['Delete'], hidden: true,
-    enabled: () => { const id = targetId(); return sidebarFocused() && exists(id) && id !== 'all'; },
+    enabled: () => sidebarFocused() && editable(targetId()),
     run: () => { const id = targetId(); if (id) void deletePlaylist(id); },
   },
   { id: 'sidebar.next', title: 'Следующий плейлист', group: 'Плейлист', keys: ['ArrowDown'], hidden: true, enabled: () => noLayer() && sidebarFocused(), run: () => step(1) },

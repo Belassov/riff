@@ -38,7 +38,14 @@ export function createTauriBackend(): Backend {
     setPlaylistOrder: (ids) => call('set_playlist_order', { ids }),
     setPlaylistEqPreset: (id, preset) => call('set_playlist_eq_preset', { id, preset }),
     importPlaylistFiles: (paths) => call('import_playlist_files', { paths }),
-    exportPlaylist: (id, path) => call('export_playlist', { id, path }),
+    exportPlaylist: (id, path, trackIds) => call('export_playlist', { id, path, trackIds: trackIds ?? null }),
+    createSmartPlaylist: (name, rule) => call('create_smart_playlist', { name, rule }),
+    setPlaylistRule: (id, rule) => call('set_playlist_rule', { id, rule }),
+    historyStats: (range) => call('history_stats', { range }),
+    setHistoryEnabled: (on) => call('set_history_enabled', { on }),
+    clearHistory: () => call('clear_history'),
+    findDuplicates: (sameAlbum) => call('find_duplicates', { sameAlbum }),
+    removeMissingTracks: (ids) => call('remove_missing_tracks', { ids }),
 
     getPlayerState: () => call('get_player_state'),
     playContext: (ctx) => call('play_context', { ctx }),
@@ -64,6 +71,7 @@ export function createTauriBackend(): Backend {
     setAudioSettings: (settings) => call('set_audio_settings', { settings }),
     listOutputDevices: () => call('list_output_devices'),
     setVizEnabled: (on) => call('set_viz_enabled', { on }),
+    similarTracks: (seedIds, n, exclude = []) => call('similar_tracks', { seedIds, n, exclude }),
 
     getHeadphoneSettings: () => call('get_headphone_settings'),
     setHeadphoneSettings: (settings) => call('set_headphone_settings', { settings }),
@@ -78,6 +86,21 @@ export function createTauriBackend(): Backend {
     setWindowChrome: (c) => call('set_window_chrome', { chrome: c }),
     setMiniMode: (on, size) => call('set_mini_mode', { on, width: size?.width ?? null, height: size?.height ?? null }),
     pickFolder: () => call('pick_folder'),
+    pickSavePath: (defaultName) => call('pick_save_path', { defaultName }),
+
+    getStartupError: () => call('get_startup_error'),
+    startupRetry: () => call('startup_retry'),
+    startupResetDatabase: () => call('startup_reset_database'),
+    startupRestoreBackup: () => call('startup_restore_backup'),
+    openDataFolder: () => call('open_data_folder'),
+    getEngineStatus: () => call('get_engine_status'),
+    restartEngine: () => call('restart_engine'),
+
+    getSystemSettings: () => call('get_system_settings'),
+    setSystemSettings: (settings) => call('set_system_settings', { settings }),
+    getSystemStatus: () => call('get_system_status'),
+    uiReady: () => call('ui_ready'),
+    quitApp: () => call('quit_app'),
 
     on: (event, cb) => {
       let un: (() => void) | null = null; let dead = false;

@@ -1,10 +1,10 @@
-/** Compact equalizer (right panel tab): preset menu, on/off, 10 vertical sliders, «Развернуть эквалайзер». */
+/** Compact equalizer (right panel tab): preset menu, on/off, 10 vertical sliders. «Развернуть» lives in the tab bar. */
 import { memo, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/Icon';
 import { EQ_FREQS, EQ_LABELS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP } from '@/lib/eq';
 import { explainLine, useActiveAutoEq } from '@/store/autoEq';
 import { CUSTOM_PRESET, ensureEqLoaded, presetLabel, useEq } from '@/store/eq';
-import { openAlbumEq, openOverlay } from '@/store/ui';
+import { openAlbumEq } from '@/store/ui';
 
 const RANGE = EQ_MAX - EQ_MIN;
 const fmtDb = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
@@ -22,7 +22,6 @@ export function EqTab() {
       </div>
       <AutoEqLine />
       <EqSliders />
-      <button className="btn btn-sm np-eq-expand" onClick={() => openOverlay('eq')}>Развернуть эквалайзер</button>
     </div>
   );
 }
@@ -36,7 +35,7 @@ const AutoEqLine = memo(function AutoEqLine() {
     <button className="np-eq-auto" title={explainLine(a.info)} onClick={() => openAlbumEq(a.albumId!)}>
       <i className="np-eq-auto-swatch" aria-hidden />
       <span className="ellipsis">Авто: {a.albumTitle || 'альбом'}</span>
-      <span className="mono">{!a.info ? '…' : a.curve ? `±${peak.toFixed(1)} dB` : 'без коррекции'}</span>
+      <span className="mono">{!a.info ? '…' : a.curve ? `±${peak.toFixed(1)} дБ` : 'без коррекции'}</span>
     </button>
   );
 });
@@ -49,7 +48,9 @@ const PresetMenu = memo(function PresetMenu() {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); ref.current?.querySelector<HTMLElement>('.np-preset-btn')?.focus(); } };
+    // Keyboard: the current preset takes focus, ↑ ↓ Home End walk the options, Enter / Space choose (native click).
+    ref.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"], [role="option"]')?.focus();
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey); };
@@ -62,11 +63,17 @@ const PresetMenu = memo(function PresetMenu() {
         <Icon name="chevronDown" size={12} style={{ strokeWidth: 2.4 }} />
       </button>
       {open && (
-        <div className="np-preset-list surface" role="listbox">
+        <div className="np-preset-list surface" role="listbox" aria-label="Пресет эквалайзера" onKeyDown={(e) => {
+          const opts = [...e.currentTarget.querySelectorAll<HTMLElement>('button[role="option"]')];
+          const i = opts.indexOf(document.activeElement as HTMLElement);
+          const to = e.key === 'ArrowDown' ? Math.min(opts.length - 1, i + 1) : e.key === 'ArrowUp' ? Math.max(0, i - 1) : e.key === 'Home' ? 0 : e.key === 'End' ? opts.length - 1 : -1;
+          if (to < 0) { if (e.key === 'Tab') setOpen(false); return; }
+          e.preventDefault(); e.stopPropagation(); opts[to]?.focus();
+        }}>
           {preset === CUSTOM_PRESET && <div className="np-preset-item active" aria-selected>Свой<Icon name="check" size={14} /></div>}
           {names.map((n) => (
             <button key={n} role="option" aria-selected={n === preset} className={`np-preset-item ${n === preset ? 'active' : ''}`}
-              onClick={() => { useEq.getState().applyPreset(n); setOpen(false); }}>
+              onClick={() => { useEq.getState().applyPreset(n); setOpen(false); ref.current?.querySelector<HTMLElement>('.np-preset-btn')?.focus(); }}>
               {n}{n === preset && <Icon name="check" size={14} />}
             </button>
           ))}
@@ -81,16 +88,28 @@ const EqSliders = memo(function EqSliders() {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ i: number; rect: DOMRect } | null>(null);
 
+  // Wheel over a band = ±0.5 dB — but never as a side effect of scrolling the panel: when the tab can scroll, the
+  // wheel adjusts only a focused slider or one the pointer has rested on (≥300 ms, and not mid-scroll).
   useEffect(() => {
     const el = ref.current!;
+    let over: Element | null = null, enteredAt = 0, lastScroll = 0;
+    const onOver = (e: PointerEvent) => {
+      const col = (e.target as HTMLElement).closest('[data-band]');
+      if (col !== over) { over = col; enteredAt = performance.now(); }
+    };
     const onWheel = (e: WheelEvent) => {
       const col = (e.target as HTMLElement).closest<HTMLElement>('[data-band]'); if (!col || !e.deltaY) return;
+      const sc = el.closest<HTMLElement>('.np-body'), now = performance.now();
+      const scrollable = !!sc && sc.scrollHeight > sc.clientHeight + 1;
+      if (col !== over) { over = col; enteredAt = now; } // the panel scrolled the slider under a resting pointer
+      if (scrollable && document.activeElement !== col && (now - enteredAt < 300 || now - lastScroll < 400)) { lastScroll = now; return; }
       e.preventDefault();
       const i = Number(col.dataset.band), s = useEq.getState();
       s.setBand(i, s.eq.bands[i] + (e.deltaY < 0 ? EQ_STEP : -EQ_STEP));
     };
+    el.addEventListener('pointerover', onOver);
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    return () => { el.removeEventListener('pointerover', onOver); el.removeEventListener('wheel', onWheel); };
   }, []);
 
   const valueAt = (y: number, r: DOMRect) => EQ_MAX - Math.max(0, Math.min(1, (y - r.top) / r.height)) * RANGE;
@@ -105,7 +124,7 @@ const EqSliders = memo(function EqSliders() {
             <div
               data-band={i}
               className="np-eq-slider"
-              title={`${EQ_LABELS[i]} Гц: ${fmtDb(v)} dB · двойной клик — 0`}
+              title={`${EQ_LABELS[i]} Гц: ${fmtDb(v)} дБ · двойной клик — 0`}
               role="slider" tabIndex={0} aria-label={`${EQ_FREQS[i]} Гц`} aria-valuemin={EQ_MIN} aria-valuemax={EQ_MAX} aria-valuenow={v}
               onKeyDown={(e) => {
                 const d = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? EQ_STEP : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -EQ_STEP : e.key === 'PageUp' ? 3 : e.key === 'PageDown' ? -3 : 0;

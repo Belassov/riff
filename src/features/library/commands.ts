@@ -11,8 +11,16 @@ const openAlbum = () => { const id = useUi.getState().library.albumId; return id
 registerCommands([
   {
     id: 'library.focusFilter', title: 'Фильтр альбомов', group: 'Библиотека', keys: ['Ctrl+F'], keywords: 'найти поиск filter',
-    enabled: () => inLibrary() && useUi.getState().library.albumId == null,
-    run: () => { const el = document.querySelector<HTMLInputElement>('input[data-lib-filter]'); el?.focus(); el?.select(); },
+    // On an album page: back to the grid (same artist) and into its filter — Ctrl+F is never a dead key here.
+    enabled: inLibrary,
+    run: () => {
+      const focus = () => { const el = document.querySelector<HTMLInputElement>('input[data-lib-filter]'); el?.focus(); el?.select(); return !!el; };
+      const l = useUi.getState().library;
+      if (l.albumId == null) { focus(); return; }
+      useUi.setState({ library: { artist: l.artist, albumId: null } });
+      let n = 0; const retry = () => { if (!focus() && ++n < 10) requestAnimationFrame(retry); };
+      requestAnimationFrame(retry);
+    },
   },
   {
     id: 'library.back', title: 'Библиотека: назад', group: 'Библиотека', keys: ['Backspace', 'Alt+ArrowLeft'],

@@ -46,6 +46,8 @@
 .ov-seg button{flex:1;min-width:0;height:30px;border-radius:var(--r);color:var(--tx);font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}
 .ov-seg button:hover{background:var(--s3)}
 .ov-seg button.on{background:var(--acc);color:var(--acc-ink)}
+.ov-seg.is-disabled{opacity:.5}
+.ov-seg.is-disabled button{cursor:default;pointer-events:none}
 .ov-hslider{position:relative;height:24px;cursor:pointer;touch-action:none;flex:none;border-radius:var(--r)}
 .ov-hslider-track{position:absolute;left:0;right:0;top:10px;height:4px;background:var(--s3);border-radius:2px}
 .ov-hslider-fill{position:absolute;left:0;top:10px;height:4px;background:var(--tx);border-radius:2px}
@@ -163,6 +165,14 @@
 .drawer-note{font-size:12px;color:var(--mu);margin-top:8px;text-wrap:pretty}
 .drawer-foot{flex:none;padding:12px 20px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px}
 .drawer-foot .btn-sm{height:32px;padding:0 12px}
+/* «Колонки»: independent on/off chips in one row */
+.drawer-checks{display:flex;align-items:center;gap:6px}
+.drawer-checks-l{flex:1;font-size:13.5px}
+.drawer-checks button{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--s2);font-size:12.5px;font-weight:600;color:var(--mu)}
+.drawer-checks button:hover{border-color:var(--line2)}
+.drawer-checks button.on{background:var(--s3);border-color:var(--line2);color:var(--tx)}
+.drawer .set-adv-body{gap:2px}
+.drawer .set-choice{padding:8px 0 10px;border-bottom:1px solid var(--line)}
 
 /* ---------- settings ---------- */
 .set{height:min(680px,94vh)}
@@ -214,6 +224,45 @@
 .set-key.conflict{border-color:var(--acc-fg);box-shadow:inset 0 0 0 1px var(--acc-fg)}
 .set-key-empty{width:118px;flex:none}
 .set-about-mark{font-size:34px;line-height:1}
+/* one layout for every tab (features/settings/rows.tsx): Sec › Row (ToggleRow | Line | Choice | Action) › Adv */
+.set-frame{display:flex;flex-direction:column;flex:1;min-height:0}
+.set-head{flex-wrap:nowrap}
+.set-search{flex:1;min-width:0;max-width:280px;height:34px;margin-left:auto}
+.set-search input{font-size:13px}
+.set-head .ov-head-actions{margin-left:0}
+.set-search-kbd{flex:none}
+.set-loading{padding:8px}
+.set-row{display:flex;flex-direction:column;gap:8px;min-width:0}
+.set-line{padding:6px 0}
+.set-line-text{display:flex;flex-direction:column;gap:2px}
+.set-line .btn-sm{flex:none}
+.set-choice{display:flex;flex-direction:column;gap:8px;min-width:0}
+.set-choice-l{font-size:13.5px}
+.set-path{color:var(--tx);user-select:text}
+/* collapsed «Дополнительно» */
+.set-adv{display:flex;flex-direction:column;gap:6px;min-width:0}
+.set-adv-head{display:flex;align-items:center;gap:6px;align-self:flex-start;padding:5px 8px 5px 0;cursor:pointer;color:var(--mu)}
+.set-adv-head:hover,.set-adv-head.open{color:var(--tx)}
+.set-adv-head svg{transition:transform var(--dur-2) var(--ease-out)}
+.set-adv-head.open svg{transform:rotate(90deg)}
+.set-adv-body{display:flex;flex-direction:column;gap:10px;min-width:0}
+.set-hk-show{flex:none}
+.set-hk-show .ov-seg button{flex:none;height:24px;padding:0 10px;font-size:12px}
+/* search: rows of every tab at once; everything that is not a row, and sections / tabs left without rows, hide */
+.set-groups{display:flex;flex-direction:column;gap:24px}
+.set-group{display:flex;flex-direction:column;gap:16px}
+.set-group-t{align-self:flex-start;display:flex;align-items:center;gap:4px;font-size:15px;font-weight:700;color:var(--tx);text-align:left}
+button.set-group-t:hover{color:var(--acc-fg)}
+.set-group-t svg{color:var(--mu)}
+.set.searching .set-sec>:not(.set-row,.label,.set-adv),
+.set.searching .set-adv-body>:not(.set-row),
+.set.searching .set-adv-head,
+.set.searching .set-group>:not(.set-sec,.set-group-t){display:none}
+.set.searching .set-sec:not(:has(.set-row)),
+.set.searching .set-group:not(:has(.set-row)){display:none}
+.set-none{display:none;flex-direction:column;align-items:center;gap:8px;padding:48px 16px;text-align:center;font-size:13px;color:var(--mu);text-wrap:pretty}
+.set-none-t{font-size:18px;font-weight:700;color:var(--tx)}
+.set-groups:not(:has(.set-row))+.set-none{display:flex}
 
 /* ---------- hotkeys help ---------- */
 .hk-body{flex:1;min-height:0;overflow-y:auto;padding:18px 20px 22px;columns:2 320px;column-gap:36px}
@@ -248,7 +297,9 @@
 
 /* ---------- context menu (§3.4) ---------- */
 .cm-layer{position:fixed;inset:0;z-index:70;pointer-events:none}
-.cm{position:fixed;padding:6px;display:flex;flex-direction:column;pointer-events:auto;outline:none;animation:cmIn var(--dur-2) var(--ease-out) both;max-height:calc(100vh - 16px)}
+.cm{position:fixed;padding:6px;display:flex;flex-direction:column;pointer-events:auto;outline:none;animation:cmIn var(--dur-2) var(--ease-out);max-height:calc(100vh - 16px)}
+/* no fill-mode on purpose: a finished `both` animation leaves an identity transform on the panel, which makes it the
+   containing block of its `position:fixed` submenu — the submenu then lands offset by the parent's position */
 .cm.cm-sub{animation-name:cmSubIn}
 .cm.cm-sub.from-right{animation-name:cmSubInR}
 .cm-title{padding:6px 10px 8px;margin-bottom:4px;border-bottom:1px solid var(--line);font-size:12px;color:var(--mu);flex:none}
@@ -279,7 +330,8 @@
 /* ---------- toasts ---------- */
 .toasts{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:80;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;max-width:92vw}
 .toasts.mini{bottom:16px}
-.toast{display:flex;align-items:center;gap:14px;padding:10px 14px;min-height:42px;background:var(--tx);color:var(--bg);border-radius:var(--r);box-shadow:0 12px 36px rgba(0,0,0,.3);font-size:13px;font-weight:600;white-space:nowrap;max-width:92vw;pointer-events:auto;animation:toastIn var(--dur-3) var(--ease-out) both,toastOut var(--dur-2) var(--ease-in-out) calc(2800ms - var(--dur-2)) forwards}
+.toast{display:flex;align-items:center;gap:14px;padding:10px 14px;min-height:42px;background:var(--tx);color:var(--bg);border-radius:var(--r);box-shadow:0 12px 36px rgba(0,0,0,.3);font-size:13px;font-weight:600;white-space:nowrap;max-width:92vw;pointer-events:auto;animation:toastIn var(--dur-3) var(--ease-out) both}
+.toast.out{animation:toastOut var(--dur-2) var(--ease-in-out) forwards}
 .toast:has(.toast-btn){padding-right:10px}
 .toast-btn{height:26px;padding:0 10px;border:1px solid var(--bg);color:var(--bg);border-radius:var(--r);font-size:12px;font-weight:700;flex:none}
 .toast-btn:hover{background:var(--bg);color:var(--tx)}
@@ -302,6 +354,9 @@
   .set-body,.det-body{padding:14px}
   .set-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .set-key,.set-key-empty{width:92px}
+  .set-search-kbd{display:none}
+  .set-hk-top{flex-wrap:wrap}
+  .set-line .ov-hslider{width:110px!important}
   .det-top{flex-direction:column}
   .det-cols{grid-template-columns:1fr}
   .pal-foot span:nth-child(3),.pal-foot span:nth-child(4){display:none}

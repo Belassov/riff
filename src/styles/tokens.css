@@ -11,6 +11,23 @@
   --row-h:38px;
   --head-h:34px;
   --fdi:normal; /* display font-style (Phantom: italic) */
+  /* Playing row (track tables). Default = the poster look (Kinetic / Riso / Acid): full accent fill.
+     The calm styles (Swiss / Phantom / Vinyl / Midnight / Mono) override these in their shape block with
+     CALM_ROW below: selection tint + accent bar + accent title — one loud accent block less on screen.
+     -bg fill · -fg text / buttons · -mu secondary cells (№, album, year) · -hi title · -bar 3px left marker */
+  --row-play-bg:var(--acc);
+  --row-play-fg:var(--acc-ink);
+  --row-play-mu:var(--acc-ink);
+  --row-play-hi:var(--acc-ink);
+  --row-play-bar:transparent;
+}
+/* CALM_ROW — contrast (themeContrast.test.ts): tx / mu / acc-fg on sel ≥ 4.5:1 in all five styles, both modes. */
+:root:is([data-style="swiss"],[data-style="phantom"],[data-style="vinyl"],[data-style="midnight"],[data-style="mono"]){
+  --row-play-bg:var(--sel);
+  --row-play-fg:var(--tx);
+  --row-play-mu:var(--mu);
+  --row-play-hi:var(--acc-fg);
+  --row-play-bar:var(--acc-fg);
 }
 :root[data-density="compact"]{--row-h:30px}
 
@@ -60,14 +77,14 @@
   --acc:#d71e26;
   --acc-ink:#fff;
   --acc-fg:#c3161e;
-  --acc2:#e8a900;
-  --sel:#f2d8d3;
+  --acc2:#b48300; /* yellow darkened to ≥3:1 on --s1 (was #e8a900, 1.9:1) */
+  --sel:#f3dad5; /* --acc-fg ≥4.5:1 on it (was #f2d8d3, 4.499) */
   --bdg-bg:#ffd23f;
   --bdg-ink:#121212;
   --bdg-bd:#121212;
   --btn-bd:#121212;
   --vu1:#121212;
-  --vu2:#e8a900;
+  --vu2:#b48300;
   --vu3:#d71e26;
   --cv1:#d71e26;
   --cv1i:#fff;
@@ -126,14 +143,14 @@
   --acc:#d4411e; /* white text ≥4.5:1 */
   --acc-ink:#fff;
   --acc-fg:#ad3213; /* ≥4.5:1 on --bg/--s3 */
-  --acc2:#e9b50c;
+  --acc2:#a98309; /* mustard darkened to ≥3:1 on --s1 (was #e9b50c, 1.6:1); the badge keeps the bright one */
   --sel:#f1dcbc;
   --bdg-bg:#e9b50c;
   --bdg-ink:#1d1c15;
   --bdg-bd:#e9b50c;
   --btn-bd:#d4411e;
   --vu1:#7d8c38;
-  --vu2:#e9b50c;
+  --vu2:#a98309;
   --vu3:#e44a26;
   --cv1:#7d8c38;
   --cv1i:#f5efdd;
@@ -192,15 +209,15 @@
   --acc:#f2e30c;
   --acc-ink:#0b0c0c;
   --acc-fg:#066c7b; /* ≥4.5:1 on --bg/--s3; never --acc as text here */
-  --acc2:#0aa3b5;
+  --acc2:#0a9fb0; /* cyan a touch darker: ≥3:1 on --s1 (was #0aa3b5, 2.92) */
   --sel:#dcf1f3;
   --bdg-bg:#0b0c0c;
   --bdg-ink:#f2e30c;
   --bdg-bd:#0b0c0c;
   --btn-bd:#0b0c0c;
-  --vu1:#0aa3b5;
+  --vu1:#0a9fb0;
   --vu2:#0b0c0c;
-  --vu3:#e0b800;
+  --vu3:#ac8d00; /* yellow darkened to ≥3:1 on --s1 (was #e0b800, 1.8:1) */
   --cv1:#f2e30c;
   --cv1i:#0b0c0c;
   --cv2:#0aa3b5;

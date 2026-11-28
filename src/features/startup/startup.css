@@ -1,0 +1,24 @@
+/* Startup error screen (StartupError.tsx) + «Аудиодвижок остановился» bar (EngineBar.tsx). */
+.se{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--tx);overflow:auto}
+.se-card{width:min(620px,100%);padding:28px 28px 22px;display:flex;flex-direction:column;gap:12px;box-shadow:none}
+.se-title{margin:0;font-family:var(--fd);font-weight:var(--fdw);font-size:30px;line-height:1.1;text-wrap:balance}
+.se-msg{margin:0;font-size:14.5px;line-height:21px;text-wrap:pretty}
+.se-hint{margin:0;font-size:13px;line-height:19px;color:var(--mu);text-wrap:pretty}
+.se-facts{margin:4px 0 0;padding:12px 14px;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;align-items:baseline;background:var(--s2);border:1px solid var(--line);border-radius:var(--r)}
+.se-facts dt{white-space:nowrap}
+.se-facts dd{margin:0;min-width:0}
+.se-mono{font-family:var(--font-mono);font-size:12px;line-height:17px;overflow-wrap:anywhere;user-select:text}
+.se-confirm{display:flex;flex-direction:column;gap:12px;margin-top:4px;padding-top:12px;border-top:1px solid var(--line)}
+.se-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.se-primary{padding:0 16px}
+.se-actions .btn:disabled{opacity:.55;cursor:default}
+.se-note{min-height:18px;font-size:12.5px;line-height:18px;color:var(--mu)}
+@media (max-width:560px){.se{padding:8px}.se-card{padding:18px 16px 14px}.se-title{font-size:24px}.se-facts{grid-template-columns:1fr;gap:2px 0}.se-facts dd{margin-bottom:6px}}
+
+/* Engine bar: above everything but the toasts (80); fits the 400 px mini player. */
+.engine-bar{position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:78;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 16px);padding:8px 8px 8px 14px;background:var(--tx);color:var(--bg);border-radius:var(--r);box-shadow:0 12px 36px rgba(0,0,0,.3);font-size:13px;font-weight:600;animation:engineBarIn var(--dur-3) var(--ease-out) both}
+.engine-bar-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.engine-bar-btn{flex:none;height:28px;padding:0 12px;border:1px solid var(--bg);color:var(--bg);border-radius:var(--r);font-size:12.5px;font-weight:700;white-space:nowrap}
+.engine-bar-btn:hover:not(:disabled){background:var(--bg);color:var(--tx)}
+.engine-bar-btn:disabled{opacity:.6;cursor:default}
+@keyframes engineBarIn{from{opacity:0;transform:translate(-50%,-8px)}to{opacity:1;transform:translate(-50%,0)}}

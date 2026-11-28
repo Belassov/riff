@@ -30,7 +30,10 @@ export interface UiSettings {
   /** Library navigation restored on start (artist filter + open album). */
   libraryNav: { artist: string | null; albumId: number | null };
   lastPlaylistId: string | null;
-  view: 'playlist' | 'library' | 'spotify';
+  /** 'stats' = listening statistics page (src/features/stats) — no header tab, opened from the palette / sidebar footer. */
+  view: 'playlist' | 'library' | 'spotify' | 'stats';
+  /** «Вести историю прослушиваний» (rows for the stats page; synced to the backend). */
+  historyEnabled: boolean;
   /** Spotify view: open list ('saved' | 'albums' | 'search' | 'playlist:<id>' | 'album:<id>' | 'artist:<id>'). */
   spotifyList: string;
   /** Spotify mode is hidden until the user enables it (playback is blocked for his account — see AGENTS.md roadmap). */
@@ -44,18 +47,37 @@ export interface UiSettings {
   autoEqMode: AutoEqMode;
   /** 0..1 — strength of the album correction (default 0.6). */
   autoEqStrength: number;
+  /** Accent colour follows the playing track's cover (lib/coverAccent.ts). */
+  accentFromCover: boolean;
+  /** Fullscreen «Сейчас играет» (features/nowplaying-full): blurred cover as the background / show a clock. */
+  npCoverBg: boolean;
+  npClock: boolean;
+  /** Playlist table column widths in px, set by dragging header separators (absent = the default fr layout). */
+  colWidths: Record<string, number>;
+  /** Playlist filter: highlight the matches (F3 / Shift+F3 walks them) instead of hiding the other rows. */
+  filterHighlight: boolean;
+  /** App version whose «Что нового» sheet was seen (null = never; features/whatsnew). */
+  lastSeenVersion: string | null;
   /** UI animations (motion system, src/styles/motion.css). false → <html data-motion="off">. */
   animations: boolean;
   /** Beat-synced glow / swell of the waveform seekbar (features/transport/Waveform.tsx). */
   wavePulse: 'off' | 'soft' | 'strong';
+  /** «Масштаб интерфейса»: 0.8–1.5 (lib/zoom.ts; Ctrl+= / Ctrl+− / Ctrl+0). */
+  uiZoom: number;
+  /** The one-time «headphone correction» suggestion after the first library scan was shown (features/header/scanFeedback.ts). */
+  hpHintSeen: boolean;
+  /** Duration readouts show the remaining time («−1:23») instead of the track length (features/transport/timeMode.ts). */
+  timeRemaining: boolean;
 }
 
 export const defaults: UiSettings = {
   style: 'kinetic', mode: 'dark', density: 'medium',
   panels: { sidebar: true, right: true, cover: true, viz: true },
   columns: { no: true, album: true, year: true },
+  accentFromCover: false, npCoverBg: true, npClock: false, colWidths: {}, filterHighlight: false, lastSeenVersion: null,
   customCovers: true, sidebarWidth: 236, rightWidth: 320, scroll: {}, cursor: {}, sorts: {}, libraryNav: { artist: null, albumId: null }, lastPlaylistId: null,
-  view: 'playlist', spotifyList: 'saved', spotifyEnabled: false, rightTab: 'queue', hotkeys: {}, autoEqMode: 'playlist', autoEqStrength: 0.6, animations: true, wavePulse: 'strong',
+  view: 'playlist', historyEnabled: true, spotifyList: 'saved', spotifyEnabled: false, rightTab: 'queue', hotkeys: {}, autoEqMode: 'playlist', autoEqStrength: 0.6, animations: true, wavePulse: 'strong',
+  uiZoom: 1, timeRemaining: false, hpHintSeen: false,
 };
 
 interface SettingsStore extends UiSettings {
@@ -75,7 +97,7 @@ export const useSettings = create<SettingsStore>((set) => ({
   loaded: false,
   set(patch) { set(patch); persist(); },
   /** Reset look & layout to defaults; position memory (scroll, cursor, sorts, navigation) is kept. */
-  reset() { set((s) => ({ ...defaults, scroll: s.scroll, cursor: s.cursor, sorts: s.sorts, libraryNav: s.libraryNav, lastPlaylistId: s.lastPlaylistId, view: s.view })); persist(); },
+  reset() { set((s) => ({ ...defaults, scroll: s.scroll, cursor: s.cursor, sorts: s.sorts, libraryNav: s.libraryNav, lastPlaylistId: s.lastPlaylistId, view: s.view, historyEnabled: s.historyEnabled })); persist(); },
 }));
 
 /** Old ui.json had `autoEq: boolean` (playlist presets): true → 'playlist', false → 'off'. Also sanitizes mode/strength. */

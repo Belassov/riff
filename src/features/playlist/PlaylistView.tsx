@@ -3,6 +3,12 @@
  * filter), playlist chips strip under 760px, virtualized track table.
  * The pane is keyed by playlist id: switching playlists remounts it (restores that playlist's
  * scroll, cursor and column sort from settings; the filter text lives in useUi().filter for the session).
+ *
+ * Filter modes (the marker icon in the filter field, settings.filterHighlight):
+ *   - filter (default): only matching rows are shown;
+ *   - «подсветка»: every row stays, matches are marked and the cursor jumps to the first one while typing.
+ * F3 / Shift+F3 walk the matches in both modes (work from the field and from the table; with an empty field
+ * F3 focuses it). The filter text is kept.
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -12,17 +18,18 @@ import { addToPlaylist, goToPlaying, openPlaylist, playPlaylist, playTracks, sta
 import { Icon } from '@/components/Icon';
 import { useLayout } from '@/hooks/useLayout';
 import { useDropTarget } from '@/lib/dnd';
-import { computeOrder, nextSort, NO_SORT, type SortKey, type SortState } from '@/lib/search';
+import { computeOrder, filterOrder, nextSort, NO_SORT, type SortKey, type SortState } from '@/lib/search';
 import { useRowHeight } from '@/lib/theme';
-import { tracksWord } from '@/lib/format';
+import { tracksGen } from '@/lib/format';
 import { getTrack, useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { AUTO_KIND_LABEL, usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
-import { useUi } from '@/store/ui';
+import { toast, useUi } from '@/store/ui';
 import { listMeta, metaLine, usePlaylistIds } from './data';
-import { getActiveList } from './trackList';
+import { finder, getActiveList } from './trackList';
 import { TrackTable, type TableCols } from './TrackTable';
+import { LibraryEmpty, useLibraryIsEmpty } from '@/features/library/LibraryEmpty';
 import './playlist.css';
 
 export function PlaylistView() {
@@ -30,6 +37,9 @@ export function PlaylistView() {
   const p = usePlaylists((s) => s.list.find((x) => x.id === id) ?? s.list[0]);
   // The active playlist vanished (deleted elsewhere / stale id) → make the fallback the active one (sidebar highlight).
   useEffect(() => { if (p && p.id !== id) useUi.setState({ activePlaylistId: p.id }); }, [p, id]);
+  // First run / empty library: just the onboarding — no disabled «Слушать», filter or column headers around it.
+  const empty = useLibraryIsEmpty();
+  if (empty) return <div className="pl-view"><LibraryEmpty /></div>;
   if (!p) return <div className="pl-view" />;
   return <PlaylistPane key={p.id} p={p} />;
 }
@@ -83,7 +93,32 @@ function PlaylistPane({ p }: { p: Playlist }) {
   }, [p.id, query]);
 
   // `version`: tracks may change under the same ids (tags rescanned) → re-filter / re-sort.
-  const order = useMemo(() => computeOrder(ids, query, sort, getTrack), [ids, query, sort, version]);
+  const highlight = useSettings((s) => s.filterHighlight);
+  const order = useMemo(() => computeOrder(ids, highlight ? '' : query, sort, getTrack), [ids, query, sort, version, highlight]);
+  /** «Подсветка»: base indices matching the query (nothing is hidden). */
+  const hits = useMemo(() => (highlight && query.trim() ? new Set(filterOrder(ids, query, getTrack)) : null), [highlight, ids, query, version]);
+
+  // F3 / Shift+F3: next / previous match from the cursor (wraps). Filter mode: every visible row is a match.
+  const find = useCallback((dir: 1 | -1) => {
+    if (!query.trim()) { const el = document.querySelector<HTMLInputElement>('input[data-pl-filter]'); el?.focus(); el?.select(); return; }
+    const L = getActiveList(), n = order.length; if (!L || !n) return;
+    let i = L.cursorIndex(); if (i < 0) i = dir > 0 ? -1 : 0;
+    for (let step = 0; step < n; step++) {
+      i = (i + dir + n) % n;
+      if (!hits || hits.has(order[i])) { L.reveal(i); return; }
+    }
+  }, [query, order, hits]);
+  useEffect(() => { finder.current = find; return () => { if (finder.current === find) finder.current = null; }; }, [find]);
+  // «Подсветка»: typing moves the cursor to the first match at / after it (find-as-you-type).
+  const lastHitQuery = useRef('');
+  useEffect(() => {
+    if (!hits) { lastHitQuery.current = ''; return; }
+    if (lastHitQuery.current === query) return;
+    lastHitQuery.current = query;
+    const L = getActiveList(); if (!L || !hits.size) return;
+    const c = L.cursorIndex();
+    if (c >= 0 && hits.has(order[c])) L.reveal(c); else find(1);
+  }, [hits, query, order, find]);
   const wf = useWidthFlags(rootRef);
   const colSettings = useSettings((s) => s.columns);
   const rowH = useRowHeight();
@@ -98,13 +133,18 @@ function PlaylistPane({ p }: { p: Playlist }) {
 
   return (
     <div className="pl-view" ref={rootRef}>
-      <PlaylistHeader p={p} ids={ids} shown={query ? order.length : -1}
+      <PlaylistHeader p={p} ids={ids} shown={query ? (hits ? hits.size : order.length) : -1} highlight={highlight}
         onPlay={() => { const v = visibleIds(); void playTracks(v, startIndex(v.length), p.id, p.name); }}
-        onShuffle={() => { const v = visibleIds(); if (!v.length) return; void api.setShuffle(true).then(() => playTracks(v, startIndex(v.length, true), p.id, p.name)); }}
+        onShuffle={() => {
+          const v = visibleIds(); if (!v.length) return;
+          // «Перемешать» turns the global shuffle mode on — say so, with a way back (it stays on for the next album too).
+          if (!usePlayer.getState().shuffle) toast('Перемешивание включено', { label: 'Выключить', run: () => void api.setShuffle(false) });
+          void api.setShuffle(true).then(() => playTracks(v, startIndex(v.length, true), p.id, p.name));
+        }}
         filter={text} setFilter={setText} onClear={clearFilter} onCommit={commitFilter} />
       <ChipsGate activeId={p.id} />
       <TrackTable playlistId={p.id} playlistName={p.name} normal={p.kind === 'normal'} ids={ids} order={order}
-        sort={sort} onSort={onSort} cols={cols} rowH={rowH} query={query} onClearFilter={clearFilter} onOpenLibrary={openLibrary} />
+        sort={sort} onSort={onSort} cols={cols} rowH={rowH} query={highlight ? '' : query} hits={hits} onClearFilter={clearFilter} onOpenLibrary={openLibrary} />
     </div>
   );
 }
@@ -116,9 +156,11 @@ interface HeaderProps {
   onPlay: () => void; onShuffle: () => void;
   filter: string; setFilter: (s: string) => void;
   onClear: () => void; onCommit: () => void;
+  /** «Подсветка» mode is on (matches are marked instead of filtering). */
+  highlight: boolean;
 }
 
-function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, onClear, onCommit }: HeaderProps) {
+function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, onClear, onCommit, highlight }: HeaderProps) {
   const version = useLibrary((s) => s.version);
   const meta = useMemo(() => metaLine(listMeta(ids)), [ids, version]);
   const kind = p.kind === 'normal' ? 'Плейлист' : AUTO_KIND_LABEL[p.rule ?? ''] ?? 'Умный плейлист';
@@ -128,11 +170,11 @@ function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, o
       <div className="pl-head-l">
         <div className="label">{kind}</div>
         <h1 className="h1 pl-h1" title={p.name}>{p.name}</h1>
-        <div className="pl-meta">{shown >= 0 ? <span className="pl-found">Найдено {shown.toLocaleString('ru-RU')} из {tracksWord(ids.length)}</span> : meta}</div>
+        <div className="pl-meta">{shown >= 0 ? <span className="pl-found">Найдено {shown.toLocaleString('ru-RU')} из {tracksGen(ids.length)}</span> : meta}</div>
       </div>
       <div className="pl-actions">
-        <button className="btn btn-primary" onClick={onPlay} disabled={!ids.length}><Icon name="playSmall" size={14} />Слушать</button>
-        <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title="Перемешать и слушать"><Icon name="shuffle" size={15} />Перемешать</button>
+        <button className="btn btn-primary pl-play" onClick={onPlay} disabled={!ids.length} title="Слушать"><Icon name="playSmall" size={14} /><span>Слушать</span></button>
+        <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title="Перемешать и слушать"><Icon name="shuffle" size={15} /><span>Перемешать</span></button>
         {hasTrack && <button className="btn pl-goto" onClick={goToPlaying} title="Перейти к играющему (Ctrl J)" aria-label="Перейти к играющему"><Icon name="target" size={15} /></button>}
         <label className="field pl-filter">
           <Icon name="filter" size={14} />
@@ -142,6 +184,10 @@ function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, o
               if (e.key === 'Escape' && filter) { e.preventDefault(); e.stopPropagation(); onClear(); }
               else if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); onCommit(); }
             }} />
+          <button className={highlight ? 'pl-filter-hl on' : 'pl-filter-hl'} aria-pressed={highlight} tabIndex={-1}
+            title={highlight ? 'Подсветка: все треки на месте, совпадения отмечены (F3 / Shift F3 — следующее / предыдущее). Нажмите, чтобы фильтровать' : 'Фильтр: показаны только совпадения. Нажмите, чтобы подсвечивать их в полном списке (F3 / Shift F3 — следующее / предыдущее)'}
+            aria-label="Подсветка совпадений вместо фильтра"
+            onClick={(e) => { e.preventDefault(); useSettings.getState().set({ filterHighlight: !highlight }); }}><Icon name="marker" size={13} /></button>
           {filter && <button className="pl-filter-x" title="Сбросить" onClick={onClear}><Icon name="close" size={13} /></button>}
         </label>
       </div>

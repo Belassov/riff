@@ -1,19 +1,23 @@
 /**
  * Context menus (250 px, DESIGN_BRIEF §3.4) for `useUi().menu`: kinds 'tracks' | 'playlist' | 'album'.
- * Opens at the cursor and flips to stay inside the window. Keyboard: ↑↓ Home End, Enter/Space, → opens a submenu,
- * ← / Esc closes it; Esc (app.escape) closes the menu. Closes on outside pointerdown, wheel/scroll, blur, resize.
+ * Opens at the cursor and flips to stay inside the window. Keyboard: ↑↓ Home End PgUp PgDn, Enter/Space, a letter jumps
+ * to the next item starting with it, → opens a submenu, ← / Esc closes it; Esc (app.escape) closes the menu.
+ * The panel takes focus as soon as it is placed, and keeps every plain key to itself (no play/pause, shuffle or
+ * list navigation underneath while a menu is open). Closes on outside pointerdown, wheel/scroll, blur, resize.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { api } from '@/api';
-import type { MenuRequest } from '@/store/ui';
+import type { MenuItem, MenuRequest } from '@/store/ui';
 import type { Playlist, TrackId } from '@/api/types';
 import * as A from '@/actions';
 import { Icon } from '@/components/Icon';
 import { EQ_PRESETS } from '@/lib/eq';
-import { tracksWord } from '@/lib/format';
+import { tracksDone, tracksWord } from '@/lib/format';
 import { getTrack, useLibrary } from '@/store/library';
 import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
-import { askInput, openAlbumEq, toast, useUi } from '@/store/ui';
+import { openAlbumEq, toast, useUi } from '@/store/ui';
+import { isSmartRule } from '@/features/smart/evaluate';
+import { openSmartBuilder } from '@/features/smart/open';
 
 export interface Entry {
   t: 'item' | 'sep' | 'label';
@@ -42,8 +46,9 @@ function playlistTargets(ids: TrackId[], scroll: boolean): Entry[] {
 }
 
 async function setLovedAll(ids: TrackId[], loved: boolean) {
-  for (const id of ids) await api.setLoved(id, loved);
-  toast(loved ? (ids.length === 1 ? 'Добавлено в любимые' : `${tracksWord(ids.length)} → любимые`) : 'Убрано из любимых');
+  // No batch call in the contract yet: run the per-track calls 32 at a time instead of one by one (Ctrl+A → ♥).
+  for (let i = 0; i < ids.length; i += 32) await Promise.all(ids.slice(i, i + 32).map((id) => api.setLoved(id, loved)));
+  toast(loved ? (ids.length === 1 ? 'Добавлено в любимые' : `${tracksDone(ids.length, 'добавлен', 'добавлено')} в любимые`) : 'Убрано из любимых');
 }
 
 function playSelection(req: MenuRequest, ids: TrackId[]) {
@@ -81,16 +86,18 @@ function trackEntries(req: MenuRequest): { title: string; entries: Entry[] } {
     { t: 'item', label: 'Играть', hint: 'Enter', run: () => void playSelection(req, ids) },
     { t: 'item', label: 'Играть следующим', run: () => void A.playNext(ids) },
     { t: 'item', label: 'В очередь', hint: '+', run: () => void A.enqueue(ids) },
+    // «Радио по треку»: a mix of similar tracks starting with this one (features/listening)
+    ...(ids.length === 1 ? [{ t: 'item', label: 'Радио по треку', run: () => void import('@/features/listening/actions').then((m) => m.playRadio(ids[0])) } as Entry] : []),
     { t: 'label', label: 'Добавить в плейлист' },
     ...playlistTargets(ids, true),
-    { t: 'item', label: 'Новый плейлист…', hint: '+', run: () => void A.createPlaylist(ids) },
+    { t: 'item', label: 'Новый плейлист…', run: () => void A.createPlaylist(ids) },
   ];
   if (from && from.kind === 'normal' && req.fromIndices?.length) {
     entries.push({ t: 'item', label: `Убрать из «${from.name}»`, tone: 'accent', hint: 'Del', run: () => void A.removeFromPlaylist(from.id, req.fromIndices!) });
   }
   entries.push({ t: 'sep' });
   if (first) entries.push({ t: 'item', label: 'Перейти к альбому', run: () => A.openAlbum(first.albumId) });
-  entries.push({ t: 'item', label: allLoved ? 'Убрать из любимых' : 'Любимое', mark: allLoved ? '♥' : undefined, run: () => void setLovedAll(ids, !allLoved) });
+  entries.push({ t: 'item', label: allLoved ? 'Убрать из любимых' : 'В любимые', mark: allLoved ? '♥' : undefined, run: () => void setLovedAll(ids, !allLoved) });
   if (first) {
     entries.push({ t: 'item', label: 'Свойства', run: () => useUi.setState({ detailsTrackId: first.id, overlay: 'details' }) });
     entries.push({ t: 'item', label: 'Показать в Проводнике', run: () => void api.revealInExplorer(first.path) });
@@ -99,17 +106,20 @@ function trackEntries(req: MenuRequest): { title: string; entries: Entry[] } {
 }
 
 async function exportPlaylist(p: Playlist) {
-  // TODO(tauri): replace with the native save dialog (plugin-dialog) once wired in src-tauri.
-  const safe = p.name.replace(/[\\/:*?"<>|]+/g, '_');
-  const path = await askInput('Экспорт в .m3u8 — путь к файлу', `${useLibrary.getState().roots[0] ?? 'C:\\Music'}\\${safe}.m3u8`, 'Экспорт');
-  if (!path?.trim()) return;
-  try { await api.exportPlaylist(p.id, path.trim()); toast(`«${p.name}» → ${path.trim()}`); } catch (e) { toast(`Не удалось экспортировать: ${String(e)}`); }
+  // Native «Сохранить как» dialog. The backend refuses a target inside a library folder (Riff never writes into
+  // music folders) and anything that is not .m3u8 / .m3u — the reason comes back as the error text.
+  const safe = p.name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'playlist';
+  const path = await api.pickSavePath(`${safe}.m3u8`);
+  if (!path) return;
+  // smart playlists (user rules and the built-in ones): the contents are computed in the UI → pass what the playlist shows
+  const ids = p.kind === 'normal' ? undefined : resolvePlaylistIds(p);
+  try { const written = await api.exportPlaylist(p.id, path, ids); toast(`«${p.name}» → ${written}`); } catch (e) { toast(`Не удалось экспортировать: ${String(e)}`); }
 }
 
 async function bindEq(p: Playlist, preset: string | null) {
   await api.setPlaylistEqPreset(p.id, preset);
   await usePlaylists.getState().load();
-  toast(preset ? `«${p.name}» → EQ ${preset}` : `EQ-пресет отвязан от «${p.name}»`);
+  toast(preset ? `Пресет ${preset} привязан к «${p.name}»` : `Пресет отвязан от «${p.name}»`);
 }
 
 function playlistEntries(req: MenuRequest): { title: string; entries: Entry[] } | null {
@@ -119,12 +129,14 @@ function playlistEntries(req: MenuRequest): { title: string; entries: Entry[] } 
   const entries: Entry[] = [
     { t: 'item', label: 'Слушать', run: () => void A.playPlaylist(p.id), disabled: !n },
     { t: 'item', label: 'Перемешать', run: () => void A.playPlaylist(p.id, true), disabled: !n },
+    { t: 'item', label: 'Играть следующим', run: () => void A.playNext(resolvePlaylistIds(p)), disabled: !n },
+    { t: 'item', label: 'В очередь', run: () => void A.enqueue(resolvePlaylistIds(p)), disabled: !n },
   ];
   if (p.kind === 'normal') {
     entries.push(
       { t: 'item', label: 'Переименовать', hint: 'F2', run: () => void A.renamePlaylist(p.id) },
       {
-        t: 'item', label: 'Привязать EQ-пресет', hint: p.eqPreset, sub: [
+        t: 'item', label: 'Пресет эквалайзера', hint: p.eqPreset, sub: [
           { t: 'item', label: 'Без пресета', mark: !p.eqPreset ? '✓' : undefined, run: () => void bindEq(p, null) },
           { t: 'sep' },
           ...Object.keys(EQ_PRESETS).map((k) => ({ t: 'item', label: k, mark: p.eqPreset === k ? '✓' : undefined, run: () => void bindEq(p, k) }) as Entry),
@@ -134,6 +146,18 @@ function playlistEntries(req: MenuRequest): { title: string; entries: Entry[] } 
       { t: 'sep' },
       { t: 'item', label: 'Удалить', tone: 'accent', run: () => void A.deletePlaylist(p.id) },
     );
+  } else if (isSmartRule(p.rule)) {
+    // user-defined smart playlist (rule builder): editable rules, otherwise like a normal one
+    entries.push(
+      { t: 'item', label: 'Изменить правила…', run: () => openSmartBuilder(p.id) },
+      { t: 'item', label: 'Переименовать', hint: 'F2', run: () => void A.renamePlaylist(p.id) },
+      { t: 'item', label: 'Экспорт .m3u8…', run: () => void exportPlaylist(p) },
+      { t: 'sep' },
+      { t: 'item', label: 'Удалить', tone: 'accent', run: () => void A.deletePlaylist(p.id) },
+    );
+  } else {
+    // built-in smart playlists («Все треки», «Любимые» …): nothing to edit, but they export like any other
+    entries.push({ t: 'item', label: 'Экспорт .m3u8…', run: () => void exportPlaylist(p) });
   }
   return { title: `${p.name} · ${tracksWord(n)}`, entries };
 }
@@ -146,8 +170,8 @@ function albumEntries(req: MenuRequest): { title: string; entries: Entry[] } | n
     title: `${a.title} · ${a.artist}`,
     entries: [
       { t: 'item', label: 'Слушать', run: () => void A.playTracks(ids, 0, `album:${a.id}`, a.title) },
-      { t: 'item', label: 'В очередь', hint: '+', run: () => void A.enqueue(ids) },
       { t: 'item', label: 'Играть следующим', run: () => void A.playNext(ids) },
+      { t: 'item', label: 'В очередь', hint: '+', run: () => void A.enqueue(ids) },
       { t: 'item', label: 'Добавить в плейлист', sub: [...playlistTargets(ids, false), { t: 'sep' }, { t: 'item', label: 'Новый плейлист…', run: () => void A.createPlaylist(ids) }] },
       { t: 'sep' },
       { t: 'item', label: 'Авто-EQ альбома…', run: () => openAlbumEq(a.id) },
@@ -156,12 +180,16 @@ function albumEntries(req: MenuRequest): { title: string; entries: Entry[] } | n
   };
 }
 
+/** 'custom' menus: plain `{ label, run }` objects are items; submenus map recursively. */
+const toEntry = (it: MenuItem): Entry => ({ ...it, t: it.t ?? 'item', sub: it.sub?.map(toEntry) });
+
 export function ContextMenu() {
   const req = useUi((s) => s.menu);
   // Re-evaluate on playlist/library changes while open (✓ marks, loved state).
   usePlaylists((s) => s.list); useLibrary((s) => s.version);
   if (!req) return null;
-  const built = req.kind === 'tracks' ? trackEntries(req) : req.kind === 'playlist' ? playlistEntries(req) : albumEntries(req);
+  const built = req.kind === 'custom' ? { title: req.title, entries: (req.items ?? []).map(toEntry) }
+    : req.kind === 'tracks' ? trackEntries(req) : req.kind === 'playlist' ? playlistEntries(req) : albumEntries(req);
   if (!built) return null;
   return <MenuPanel key={`${req.kind}:${req.x}:${req.y}`} x={req.x} y={req.y} title={built.title} entries={built.entries} root />;
 }
@@ -186,14 +214,26 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
     let left = x, top = y;
     if (anchor) { left = anchor.right - 2; top = anchor.top - 7; if (left + w > vw - M) left = anchor.left - w + 2; }
     else if (left + w > vw - M) left = Math.max(M, x - w);
-    if (top + h > vh - M) top = anchor ? vh - M - h : Math.max(M, y - h);
+    // Does not fit below: flip above the pointer when there is room, otherwise just slide up along the edge
+    // (a tall menu must not jump to the top of the window, away from the pointer).
+    if (top + h > vh - M) top = !anchor && y - h >= M ? y - h : vh - M - h;
     const L = Math.max(M, Math.min(left, vw - w - M)), T = Math.max(M, top);
     // Grow from the corner nearest the cursor / parent item (flips with the menu).
     const ox = anchor ? (L < anchor.left ? 'right' : 'left') : (L + w / 2 < x ? 'right' : 'left');
     const oy = anchor ? 'top' : (T + h / 2 < y ? 'bottom' : 'top');
     setPos({ left: L, top: T, origin: `${oy} ${ox}` });
-    if (autoFocus) el.focus({ preventScroll: true });
-  }, [x, y, anchor, autoFocus]);
+  }, [x, y, anchor]);
+  // Focus once the panel is placed. The measuring pass hides it with `opacity:0`, never `visibility:hidden`:
+  // focus() on a hidden element is a no-op, and with motion off (`transition-duration:1ms` on everything) the
+  // element is still computed as hidden for a moment after the style is removed — the menu never got focus.
+  const placed = pos !== null;
+  useLayoutEffect(() => {
+    if (!placed || !autoFocus) return;
+    ref.current?.focus({ preventScroll: true });
+    // Opened from the keyboard (submenu via → / Enter): start on the first item.
+    if (anchor) setActive((a) => (a === -1 ? items[0] ?? -1 : a));
+    // `items` / `anchor` are read once, on placement.
+  }, [placed, autoFocus]);
 
   // Root only: outside interactions close the whole menu; focus returns where it was.
   useEffect(() => {
@@ -232,19 +272,38 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
     setActive(next); setSub(null);
     ref.current?.querySelector<HTMLElement>(`[data-i="${next}"]`)?.scrollIntoView({ block: 'nearest' });
   };
+  const jump = (n: number | undefined) => {
+    if (n === undefined) return;
+    setActive(n); setSub(null);
+    ref.current?.querySelector<HTMLElement>(`[data-i="${n}"]`)?.scrollIntoView({ block: 'nearest' });
+  };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.target !== ref.current) return; // events from an open submenu are handled there
     const k = e.key;
-    if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); move(k === 'ArrowDown' ? 1 : -1); }
-    else if (k === 'Home' || k === 'End') { e.preventDefault(); e.stopPropagation(); const n = k === 'Home' ? items[0] : items[items.length - 1]; if (n !== undefined) setActive(n); }
-    else if (k === 'Enter' || k === ' ') { e.preventDefault(); e.stopPropagation(); if (active >= 0) choose(active, true); }
-    else if (k === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); if (active >= 0 && entries[active].sub) choose(active, true); }
-    else if ((k === 'ArrowLeft' || k === 'Escape') && !root) { e.preventDefault(); e.stopPropagation(); onClose(); }
+    // Root Esc bubbles to the global app.escape command (closes the menu); Ctrl/Alt combos stay global (Ctrl+K …).
+    if ((k === 'Escape' && root) || e.ctrlKey || e.metaKey || e.altKey) return;
+    // Every other key belongs to the menu: nothing leaks to play/pause, shuffle or the list underneath.
+    e.stopPropagation();
+    if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); move(k === 'ArrowDown' ? 1 : -1); }
+    else if (k === 'Home' || k === 'PageUp') { e.preventDefault(); jump(items[0]); }
+    else if (k === 'End' || k === 'PageDown') { e.preventDefault(); jump(items[items.length - 1]); }
+    else if (k === 'Enter' || k === ' ') { e.preventDefault(); if (active >= 0) choose(active, true); }
+    else if (k === 'ArrowRight') { e.preventDefault(); if (active >= 0 && entries[active].sub) choose(active, true); }
+    else if (k === 'ArrowLeft' || k === 'Escape') { e.preventDefault(); if (!root) onClose(); }
     else if (k === 'Tab') { e.preventDefault(); move(e.shiftKey ? -1 : 1); }
-    // Root Esc bubbles to the global app.escape command (closes the menu).
+    else if (k.length === 1) {
+      // Type-ahead: the next item whose label starts with the typed character.
+      e.preventDefault();
+      const ch = k.toLocaleLowerCase('ru-RU');
+      const from = items.indexOf(active);
+      for (let n = 1; n <= items.length; n++) {
+        const i = items[(from + n + items.length) % items.length];
+        if ((entries[i].label ?? '').toLocaleLowerCase('ru-RU').startsWith(ch)) { jump(i); break; }
+      }
+    } else e.preventDefault(); // F-keys etc. do nothing while a menu is open
   };
 
-  const style: CSSProperties = pos ? { left: pos.left, top: pos.top, width: W, transformOrigin: pos.origin } : { left: x, top: y, width: W, visibility: 'hidden', animation: 'none' };
+  const style: CSSProperties = pos ? { left: pos.left, top: pos.top, width: W, transformOrigin: pos.origin } : { left: x, top: y, width: W, opacity: 0, pointerEvents: 'none', animation: 'none' };
   // Group consecutive scroll entries into one scrolling block.
   const blocks: Array<{ scroll: boolean; idx: number[] }> = [];
   entries.forEach((e, i) => { const s = !!e.scroll; const last = blocks[blocks.length - 1]; if (last && last.scroll === s && s) last.idx.push(i); else blocks.push({ scroll: s, idx: [i] }); });

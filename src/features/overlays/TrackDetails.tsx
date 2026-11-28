@@ -12,7 +12,7 @@ import { CloseButton, OverlayFrame } from './shared';
 
 const dt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const fmtDate = (ms: number | null | undefined) => (ms ? dt.format(new Date(ms)) : '—');
-const fmtDb = (v: number | null) => (v === null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)} dB`);
+const fmtDb = (v: number | null) => (v === null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)} дБ`);
 const fmtPeak = (v: number | null) => (v === null ? '—' : v.toFixed(6));
 const fmtSize = (b: number) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(2)} ГБ` : `${(b / (1 << 20)).toFixed(1)} МБ`);
 

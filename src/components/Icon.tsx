@@ -42,6 +42,11 @@ const ICONS = {
   target: { body: <><circle cx="12" cy="12" r="7.5" /><circle cx="12" cy="12" r="2.5" fill="currentColor" strokeWidth={0} /></> },
   timer: { body: <><circle cx="12" cy="13" r="7.5" /><path d="M12 9v4l2.5 2M9.5 2.5h5" /></> },
   undo: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
+  clock: { body: <><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></> },
+  image: { body: <><rect x="3.5" y="5" width="17" height="14" rx="1.5" /><path d="M3.5 16l4.5-4.5 4 4 3-3 5.5 5.5" /><circle cx="9" cy="9.5" r="1.4" fill="currentColor" strokeWidth={0} /></> },
+  marker: { d: 'M4 20h7M13.5 5.5l5 5M8 16l-1.5-1.5 9-9a1.5 1.5 0 0 1 2 0l1 1a1.5 1.5 0 0 1 0 2l-9 9z' },
+  shrink: { d: 'M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7' },
+  sparkle: { d: 'M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9zM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z' },
   headphones: { body: <><path d="M4 15v-3a8 8 0 0 1 16 0v3" /><rect x="3.5" y="14" width="4.5" height="6.5" rx="1.5" /><rect x="16" y="14" width="4.5" height="6.5" rx="1.5" /></> },
 } satisfies Record<string, IconDef>;
 

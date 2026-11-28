@@ -41,7 +41,7 @@ img{-webkit-user-drag:none}
 
 /* ---- inputs ---- */
 .field{height:36px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--line);background:var(--s2);border-radius:var(--r);color:var(--mu);transition:border-color var(--dur-2) var(--ease-out)}
-.field:focus-within{border-color:var(--line2)}
+.field:focus-within{border-color:var(--tx)}
 .field input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--tx);font-size:13px}
 .kbd{font-family:var(--font-mono);font-size:10.5px;padding:2px 6px;border:1px solid var(--line2);border-radius:var(--r);color:var(--mu);white-space:nowrap}
 

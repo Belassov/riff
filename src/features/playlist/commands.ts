@@ -7,8 +7,8 @@ import { playPlaylist } from '@/actions';
 import { registerCommands } from '@/commands/registry';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
-import { useUi } from '@/store/ui';
-import { getActiveList, listHasFocus } from './trackList';
+import { toast, useUi } from '@/store/ui';
+import { finder, getActiveList, listHasFocus } from './trackList';
 
 /** No menu / modal / overlay on top (they own the keyboard then). */
 const noLayer = () => { const u = useUi.getState(); return !u.menu && !u.modal && !u.overlay; };
@@ -25,8 +25,21 @@ async function playActive(shuffle: boolean) {
 registerCommands([
   {
     id: 'playlist.focusFilter', title: 'Фильтр плейлиста', group: 'Плейлист', keys: ['Ctrl+F'], keywords: 'найти поиск filter',
-    enabled: inPlaylistView,
+    // Also the Spotify view (its table has the same filter field); the library has its own command.
+    enabled: () => useSettings.getState().view !== 'library',
     run: () => { const el = document.querySelector<HTMLInputElement>('input[data-pl-filter]'); el?.focus(); el?.select(); },
+  },
+  {
+    id: 'playlist.findNext', title: 'Фильтр: следующее совпадение', group: 'Плейлист', keys: ['F3'], global: true, keywords: 'найти далее поиск find next',
+    enabled: () => inPlaylistView() && noLayer() && !!finder.current, run: () => finder.current?.(1),
+  },
+  {
+    id: 'playlist.findPrev', title: 'Фильтр: предыдущее совпадение', group: 'Плейлист', keys: ['Shift+F3'], global: true, keywords: 'найти назад поиск find previous',
+    enabled: () => inPlaylistView() && noLayer() && !!finder.current, run: () => finder.current?.(-1),
+  },
+  {
+    id: 'playlist.filterHighlight', title: 'Фильтр плейлиста: подсветка совпадений вкл/выкл', group: 'Плейлист', keywords: 'подсветка highlight фильтр найти',
+    run: () => { const s = useSettings.getState(); const on = !s.filterHighlight; s.set({ filterHighlight: on }); toast(on ? 'Фильтр подсвечивает совпадения (F3 — следующее)' : 'Фильтр скрывает несовпадающие треки'); },
   },
   { id: 'playlist.play', title: 'Слушать плейлист', group: 'Плейлист', enabled: () => !!activePlaylist(), run: () => playActive(false) },
   { id: 'playlist.shufflePlay', title: 'Перемешать и слушать плейлист', group: 'Плейлист', enabled: () => !!activePlaylist(), run: () => playActive(true) },

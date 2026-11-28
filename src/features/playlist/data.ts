@@ -5,6 +5,7 @@ import { useMemo } from 'react';
 import type { Album, Playlist, PlaylistId, Track, TrackId } from '@/api/types';
 import { useLibrary } from '@/store/library';
 import { resolvePlaylistIds } from '@/store/playlists';
+import { parseSmartRule, smartClockStamp, smartUsesStats } from '@/features/smart/evaluate';
 import { formatBadge, formatTotal, tracksWord } from '@/lib/format';
 import { sameList } from './selection';
 
@@ -13,7 +14,8 @@ const cache = new Map<PlaylistId, { key: string; stamp: string; src: TrackId[] |
 
 /** Auto rules whose contents depend on play statistics (re-resolved on `statsVersion` too). */
 const STATS_RULES = new Set(['most-played', 'forgotten']);
-const usesStats = (p: Playlist) => p.kind === 'auto' && STATS_RULES.has(p.rule ?? '');
+const smartOf = (p: Playlist) => (p.kind === 'auto' ? parseSmartRule(p.rule) : null);
+const usesStats = (p: Playlist) => { if (p.kind !== 'auto') return false; if (STATS_RULES.has(p.rule ?? '')) return true; const r = smartOf(p); return !!r && smartUsesStats(r); };
 
 /**
  * Track ids of a playlist. Auto playlists are resolved from the library (cached per library version,
@@ -30,7 +32,9 @@ export function playlistIds(p: Playlist): TrackId[] {
   }
   const { version, statsVersion } = useLibrary.getState();
   const key = `auto:${p.rule ?? ''}`;
-  const stamp = usesStats(p) ? `${version}.${statsVersion}` : `${version}`;
+  // smart rules with age conditions («за последние N дней») also re-resolve when the day changes
+  const smart = smartOf(p);
+  const stamp = (usesStats(p) ? `${version}.${statsVersion}` : `${version}`) + (smart ? smartClockStamp(smart) : '');
   if (c && c.key === key && c.stamp === stamp) return c.ids;
   let ids = resolvePlaylistIds(p);
   if (c && c.key === key && sameList(c.ids, ids)) ids = c.ids;

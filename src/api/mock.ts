@@ -11,11 +11,16 @@ import type {
 } from './types';
 import { EQ_PRESETS as PRESETS } from '@/lib/eq';
 import { MOCK_DT770, MOCK_INDEX } from './mockHeadphones';
+import { fakeSimilar, radioName } from './mockSimilar';
+import { mockCoverKey, mockCoverUrl } from './mockCovers';
+import { createMockTools } from './mockTools';
+import { createMockSystem } from './mockSystem';
+import { createMockRecovery } from './mockRecovery';
 
 type Listener = (p: unknown) => void;
 
-/** Non-library tracks other mocks make playable (Spotify mock, negative ids). */
-export const mockExtraTracks = new Map<TrackId, Track>();
+import { mockExtraTracks } from './mockExtra';
+export { mockExtraTracks };
 
 const DEMO: Array<{ title: string; artist: string; year: number; fmt: [string, number, number | null]; tracks: Array<[string, number]> }> = [
   { title: 'Hybrid Theory', artist: 'Linkin Park', year: 2000, fmt: ['FLAC', 96000, 24], tracks: [['Papercut', 184], ['One Step Closer', 156], ['With You', 203], ['Points of Authority', 200], ['Crawling', 209], ['Runaway', 184], ['By Myself', 189], ['In the End', 216], ['A Place for My Head', 184], ['Forgotten', 194], ['Cure for the Itch', 157], ['Pushing Me Away', 191]] },
@@ -71,14 +76,14 @@ function buildLibrary(big: boolean): LibrarySnapshot {
         id: tid, path: `E:\\music\\${artist}\\${year} - ${title}\\${String(i + 1).padStart(2, '0')} - ${t}.${fmt[0].toLowerCase()}`,
         title: t, artist, albumArtist: artist, album: title, albumId: id, trackNo: i + 1, discNo: 1, year, genre: 'Rock',
         duration: dur, codec: fmt[0], lossless, sampleRate: fmt[1], bitDepth: fmt[2], channels: 2,
-        bitrate: lossless ? Math.round((fmt[1] * (fmt[2] ?? 16) * 2) / 1000 * 0.6) : 320, coverKey: null,
+        bitrate: lossless ? Math.round((fmt[1] * (fmt[2] ?? 16) * 2) / 1000 * 0.6) : 320, coverKey: mockCoverKey(id),
         rgTrackGain: -8.2, rgAlbumGain: -8.6, rgTrackPeak: 0.99, rgAlbumPeak: 1, playCount: (tid * 7) % 23,
         lastPlayed: (tid % 5 === 0) ? Date.now() - tid * 3600_000 : null, addedAt: Date.now() - tid * 86400_000 / 10,
         loved: tid % 17 === 0, missing: tid % 997 === 0,
       });
       ids.push(tid++);
     });
-    albums.push({ id, title, artist, year, coverKey: null, trackIds: ids });
+    albums.push({ id, title, artist, year, coverKey: mockCoverKey(id), trackIds: ids });
   };
   DEMO.forEach((a) => addAlbum(a.title, a.artist, a.year, a.fmt, a.tracks));
   if (big) {
@@ -126,7 +131,7 @@ export function createMockBackend(): Backend {
 
   let eq: EqState = { enabled: true, preamp: 0, bands: [...PRESETS.Flat], preset: 'Flat' };
   // Headphone correction: bundled DT 770 PRO preselected but off (like the real backend's first run).
-  let hp: HeadphoneSettings = { enabled: false, profile: structuredClone(MOCK_DT770), strength: 1, bassStrength: 1 };
+  let hp: HeadphoneSettings = { enabled: false, profile: structuredClone(MOCK_DT770), strength: 1, bassStrength: 1, crossfeed: 'off' };
   let hpBypass = false;
   const downloaded = new Set<string>();
   const fakeProfile = (id: string): HeadphoneProfile => {
@@ -145,7 +150,7 @@ export function createMockBackend(): Backend {
     };
   };
   const hpActive = () => hp.enabled && !hpBypass && !!hp.profile;
-  let audio: AudioSettings = { deviceId: null, mode: 'shared', replayGain: 'album', rgPreamp: 0, rgPreampNoTags: 0, rgPreventClip: true, gapless: true, crossfadeMs: 0 };
+  let audio: AudioSettings = { deviceId: null, mode: 'shared', replayGain: 'album', rgPreamp: 0, rgPreampNoTags: 0, rgPreventClip: true, gapless: true, crossfadeMs: 0, shuffleMode: 'random', autoContinue: false };
   const devices: OutputDevice[] = [
     { id: 'default', name: 'Динамики (Realtek Audio)', isDefault: true, exclusiveRates: [44100, 48000, 96000] },
     { id: 'k11', name: 'FiiO K11 R2R', isDefault: false, exclusiveRates: [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000] },
@@ -154,6 +159,7 @@ export function createMockBackend(): Backend {
   const st: PlayerState = {
     status: 'stopped', trackId: null, position: 0, positionAt: Date.now(), duration: 0, volume: 0.8, muted: false,
     shuffle: false, repeat: 'off', stopAfterCurrent: false, queue: [], context: null, lastError: null,
+    lastErrorKind: null, lastErrorTrackId: null, lastErrorPath: null, loading: false,
     output: { deviceId: 'default', deviceName: 'Динамики (Realtek Audio)', mode: 'shared', sampleRate: 48000, bitDepth: 32, bitPerfect: false },
   };
   const pos = () => (st.status === 'playing' ? st.position + (Date.now() - st.positionAt) / 1000 : st.position);
@@ -161,7 +167,7 @@ export function createMockBackend(): Backend {
   const load = (id: TrackId | null, play = true) => {
     st.trackId = id; st.position = 0; st.duration = id ? byId.get(id)!.duration : 0;
     st.status = id ? (play ? 'playing' : 'paused') : 'stopped';
-    if (id) { const t = byId.get(id)!; t.playCount++; t.lastPlayed = Date.now(); emit('library:patch', { tracks: [structuredClone(t)] }); }
+    if (id) { const t = byId.get(id)!; t.playCount++; t.lastPlayed = Date.now(); emit('library:patch', { tracks: [structuredClone(t)] }); tools.onPlay(t); }
     push();
   };
   const advance = (manual: boolean) => {
@@ -170,6 +176,11 @@ export function createMockBackend(): Backend {
     if (st.queue.length) { load(st.queue.shift()!); return; }
     const c = st.context; if (!c || !c.trackIds.length) { load(null); return; }
     let i = st.shuffle ? Math.floor(Math.random() * c.trackIds.length) : c.index + 1;
+    if (i >= c.trackIds.length && st.repeat !== 'all' && audio.autoContinue) {
+      // «Автопродолжение похожими»: the context ran out → append similar tracks and go on (like the real backend).
+      const more = fakeSimilar(lib.tracks, st.trackId ? [st.trackId] : c.trackIds.slice(-1), 20, c.trackIds);
+      if (more.length) { c.trackIds.push(...more); c.sourceName = radioName(c.sourceName); }
+    }
     if (i >= c.trackIds.length) { if (st.repeat === 'all') i = 0; else { st.status = 'stopped'; st.position = 0; push(); return; } }
     c.index = i; load(c.trackIds[i]);
   };
@@ -213,6 +224,8 @@ export function createMockBackend(): Backend {
     emit('library:scan', { phase: 'done', done: total, total, currentPath: null });
   };
   const plChanged = () => emit('playlists:changed', structuredClone(playlists));
+  // history / stats, duplicates, missing files, smart playlists (mockTools.ts)
+  const tools = createMockTools({ lib, emit, getPlaylists: () => playlists, setPlaylists: (next) => { playlists = next; plChanged(); } });
   let uiState: unknown = null;
   try { uiState = JSON.parse(localStorage.getItem('riff-ui') ?? 'null'); } catch { /* ignore */ }
 
@@ -243,7 +256,7 @@ export function createMockBackend(): Backend {
       await new Promise((r) => setTimeout(r, fullPass ? 900 : 250));
       analyze = { ...analyze, running: false, phase: 'idle', curves: lib.albums.length }; emit('library:analyze', analyze);
     },
-    coverUrl: () => '',
+    coverUrl: mockCoverUrl, // '' unless ?covers=1 (mockCovers.ts)
     getWaveform: async (id) => { const r = rng(id * 977); let v = 0.5; return Array.from({ length: 800 }, (_, i) => { v += (r() - 0.5) * 0.35; v = Math.max(0.15, Math.min(1, v)); return Math.min(1, v * (0.55 + 0.45 * Math.sin(i / 60) ** 2)); }); },
 
     getPlaylists: async () => structuredClone(playlists),
@@ -254,7 +267,8 @@ export function createMockBackend(): Backend {
     setPlaylistOrder: async (ids) => { playlists.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); plChanged(); },
     setPlaylistEqPreset: async (id, preset) => { const p = playlists.find((x) => x.id === id); if (p) p.eqPreset = preset ?? undefined; plChanged(); },
     importPlaylistFiles: async () => [],
-    exportPlaylist: ok,
+    exportPlaylist: async (_id, path) => path,
+    ...tools,
 
     getPlayerState: async () => ({ ...structuredClone(st), position: pos(), positionAt: Date.now() }),
     playContext: async (ctx: PlayContext) => { st.context = structuredClone(ctx); load(ctx.trackIds[ctx.index] ?? null); },
@@ -288,9 +302,10 @@ export function createMockBackend(): Backend {
     },
     listOutputDevices: async () => structuredClone(devices),
     setVizEnabled: async (on) => { vizOn = on; },
+    similarTracks: async (seedIds, n, exclude) => fakeSimilar(lib.tracks, seedIds, n, exclude),
 
     getHeadphoneSettings: async () => structuredClone(hp),
-    setHeadphoneSettings: async (s) => { hp = structuredClone(s); if (st.output && hpActive()) st.output.bitPerfect = false; },
+    setHeadphoneSettings: async (s) => { hp = structuredClone(s); if (st.output && (hpActive() || hp.crossfeed !== 'off')) st.output.bitPerfect = false; },
     setHeadphoneBypass: async (on) => { hpBypass = on; },
     searchHeadphoneProfiles: async (query) => {
       await new Promise((r) => setTimeout(r, 120));
@@ -317,6 +332,8 @@ export function createMockBackend(): Backend {
     setWindowChrome: ok,
     setMiniMode: ok,
     pickFolder: async () => 'E:\\music',
+    ...createMockSystem(emit),
+    ...createMockRecovery(emit),
 
     on: (event, cb) => {
       let set = listeners.get(event); if (!set) listeners.set(event, (set = new Set()));

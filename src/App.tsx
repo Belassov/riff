@@ -5,7 +5,7 @@
  * Regions are memo'd: App re-renders on window resize / splitter drags / mini toggle, which must not
  * re-render the header, sidebar, transport or right panel. The view switch lives in <MainView>.
  */
-import { memo, useCallback, useEffect, useRef } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useRef } from 'react';
 import { Header } from '@/features/header/Header';
 import { Sidebar } from '@/features/sidebar/Sidebar';
 import { PlaylistView } from '@/features/playlist/PlaylistView';
@@ -14,13 +14,22 @@ import { RightPanel } from '@/features/nowplaying/RightPanel';
 import { Transport } from '@/features/transport/Transport';
 import { Overlays } from '@/features/overlays/Overlays';
 import { MiniPlayer } from '@/features/mini/MiniPlayer';
-import { SpotifySidebar } from '@/features/spotify/SpotifySidebar';
-import { SpotifyView } from '@/features/spotify/SpotifyView';
+import { useNpFull } from '@/features/nowplaying-full/store';
+import { WhatsNew } from '@/features/whatsnew/WhatsNew';
+import { startCoverAccent } from '@/lib/coverAccent';
 import { initSpotify } from '@/store/spotify';
 import { useLayout } from '@/hooks/useLayout';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import './app.css';
+
+// Rarely used / optional views are separate chunks (first paint ships less). Statistics and the fullscreen view are
+// fetched in the background after boot so that opening them is instant; Spotify loads only when it is enabled.
+const loadStats = () => import('@/features/stats/StatsView').then((m) => ({ default: m.StatsView }));
+const loadNpFull = () => import('@/features/nowplaying-full/NowPlayingFull').then((m) => ({ default: m.NowPlayingFull }));
+const StatsView = lazy(loadStats), NowPlayingFull = lazy(loadNpFull);
+const SpotifyView = lazy(() => import('@/features/spotify/SpotifyView').then((m) => ({ default: m.SpotifyView })));
+const SpotifySidebar = lazy(() => import('@/features/spotify/SpotifySidebar').then((m) => ({ default: m.SpotifySidebar })));
 
 const HeaderM = memo(Header), SidebarM = memo(Sidebar), RightPanelM = memo(RightPanel), TransportM = memo(Transport), OverlaysM = memo(Overlays);
 
@@ -28,13 +37,17 @@ const HeaderM = memo(Header), SidebarM = memo(Sidebar), RightPanelM = memo(Right
 const MainView = memo(function MainView() {
   const view = useSettings((s) => s.view);
   const spotifyOn = useSettings((s) => s.spotifyEnabled);
-  return <div className="main-view view-enter" key={view}>{view === 'library' ? <LibraryView /> : view === 'spotify' && spotifyOn ? <SpotifyView /> : <PlaylistView />}</div>;
+  return (
+    <div className="main-view view-enter" key={view}>
+      <Suspense fallback={null}>{view === 'library' ? <LibraryView /> : view === 'stats' ? <StatsView /> : view === 'spotify' && spotifyOn ? <SpotifyView /> : <PlaylistView />}</Suspense>
+    </div>
+  );
 });
 
 /** Left panel: local playlists, or Spotify's lists while the Spotify view is open. */
 const SideView = memo(function SideView() {
   const spotify = useSettings((s) => s.view === 'spotify' && s.spotifyEnabled);
-  return spotify ? <SpotifySidebar /> : <SidebarM />;
+  return spotify ? <Suspense fallback={null}><SpotifySidebar /></Suspense> : <SidebarM />;
 });
 
 export function App() {
@@ -45,7 +58,13 @@ export function App() {
   const spotifyEnabled = useSettings((s) => s.spotifyEnabled);
   useEffect(() => { if (spotifyEnabled) void initSpotify(); }, [spotifyEnabled]);
 
+  const npFull = useNpFull((s) => s.open);
+  useEffect(() => startCoverAccent(), []);
+  useEffect(() => { const id = setTimeout(() => { void loadNpFull().catch(() => {}); void loadStats().catch(() => {}); }, 2500); return () => clearTimeout(id); }, []);
+
   if (mini) return <div className="app"><MiniPlayer /><OverlaysM /></div>;
+  // Fullscreen «Сейчас играет» (F11) replaces the frame the same way: nothing else stays mounted behind it.
+  if (npFull) return <div className="app"><Suspense fallback={null}><NowPlayingFull /></Suspense><OverlaysM /></div>;
   return (
     <div className="app">
       <HeaderM />
@@ -66,6 +85,7 @@ export function App() {
       </div>
       <TransportM />
       <OverlaysM />
+      <WhatsNew />
     </div>
   );
 }
@@ -83,13 +103,16 @@ const Splitter = memo(function Splitter({ side }: { side: 'left' | 'right' }) {
   useEffect(() => () => window.removeEventListener('pointermove', onMove), [onMove]);
   return (
     <div
-      className="splitter"
+      className="splitter" role="separator" aria-orientation="vertical" aria-label={side === 'left' ? 'Ширина списка плейлистов' : 'Ширина панели «Сейчас играет»'}
+      onLostPointerCapture={() => { drag.current = null; window.removeEventListener('pointermove', onMove); }}
       onDoubleClick={() => useSettings.getState().set({ [key]: def })}
       onPointerDown={(e) => {
         drag.current = { x: e.clientX, w: useSettings.getState()[key] };
         (e.target as HTMLElement).setPointerCapture(e.pointerId);
         window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', () => { drag.current = null; window.removeEventListener('pointermove', onMove); }, { once: true });
+        // End on pointerup AND pointercancel (a cancelled drag used to leave `pointermove` attached until the next click).
+        const end = () => { drag.current = null; window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end); };
+        window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
       }}
     />
   );

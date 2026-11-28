@@ -16,6 +16,7 @@ import { useSettings } from '@/store/settings';
 import { closeOverlay, useUi } from '@/store/ui';
 import { commandIndex, libraryIndexes, playlistIndex } from './searchData';
 import { spotifyPaletteItems, usePaletteSpotify, useSpotifyPaletteSearch } from '@/features/spotify/palette';
+import { isSmartRule } from '@/features/smart/evaluate';
 import { OverlayFrame } from './shared';
 
 type Mods = { shift: boolean; ctrl: boolean };
@@ -34,9 +35,11 @@ const GROUP_ICON: Record<Command['group'], IconName> = {
   'Воспроизведение': 'play', 'Навигация': 'search', 'Плейлист': 'music', 'Вид': 'layout', 'Звук': 'eq', 'Библиотека': 'folder', 'Приложение': 'settings',
 };
 /** Commands shown with an empty query (brief §3.8). */
-const DEFAULT_COMMANDS = ['view.eq', 'view.mini', 'view.layout', 'view.toggleMode', 'view.styleKinetic', 'view.styleRiso', 'view.styleAcid', 'view.library', 'view.settings', 'view.hotkeys'];
+// (styles are one step away in «Оформление» — three of eight of them used to take three rows here)
+const DEFAULT_COMMANDS = ['nav.goToPlaying', 'view.eq', 'view.mini', 'view.layout', 'view.toggleMode', 'view.library', 'view.settings', 'view.hotkeys'];
 
 const close = () => closeOverlay();
+const TRACKS_SHOWN = 6;
 
 function playlistFor(trackId: TrackId) {
   const { activePlaylistId } = useUi.getState();
@@ -93,7 +96,17 @@ function buildGroups(query: string): Group[] {
     ].filter((g) => g.items.length);
   }
   const ix = libraryIndexes();
-  const tracks = ix.tracks.search(q, 6).map((h) => trackItem(h.item.id)).filter((x): x is Item => !!x);
+  // One hit more than shown tells us there is more: the last row then opens «Все треки» filtered by the query.
+  const trackHits = ix.tracks.search(q, TRACKS_SHOWN + 1);
+  const tracks = trackHits.slice(0, TRACKS_SHOWN).map((h) => trackItem(h.item.id)).filter((x): x is Item => !!x);
+  const all = usePlaylists.getState().byId('all') ?? usePlaylists.getState().list.find((p) => p.kind === 'auto' && p.rule === 'all');
+  if (trackHits.length > TRACKS_SHOWN && all) {
+    tracks.push({
+      key: 't:all', primary: `Все треки по запросу «${q}»`, secondary: `Откроет «${all.name}» с этим фильтром`, right: '',
+      thumb: { kind: 'icon', icon: 'search' },
+      run: () => { close(); useUi.setState((s) => ({ filter: { ...s.filter, [all.id]: q } })); A.openPlaylist(all.id); },
+    });
+  }
   const albums: Item[] = ix.albums.search(q, 4).map(({ item: a }) => ({
     key: `a${a.id}`, primary: a.title, secondary: `Альбом · ${a.artist}${a.year ? ` · ${a.year}` : ''}`, right: tracksWord(a.trackIds.length),
     thumb: { kind: 'cover', coverKey: a.coverKey, artist: a.artist, album: a.title },
@@ -116,7 +129,7 @@ function buildGroups(query: string): Group[] {
     },
   }));
   const playlists: Item[] = playlistIndex().search(q, 4).map(({ item: p }) => ({
-    key: `p:${p.id}`, primary: p.name, secondary: p.kind === 'auto' ? 'Умный плейлист' : 'Плейлист', right: tracksWord(resolvePlaylistIds(p).length),
+    key: `p:${p.id}`, primary: p.name, secondary: p.kind !== 'auto' ? 'Плейлист' : isSmartRule(p.rule) ? 'Умный плейлист' : 'Автоплейлист', right: tracksWord(resolvePlaylistIds(p).length),
     thumb: { kind: 'cover', coverKey: null, artist: '', album: p.name },
     run: ({ shift, ctrl }) => {
       close();
@@ -167,6 +180,10 @@ export function Palette() {
     } else if (e.key === 'PageDown' || e.key === 'PageUp') {
       e.preventDefault(); e.stopPropagation(); if (!n) return; keyNav.current = true;
       setActive(e.key === 'PageDown' ? Math.min(n - 1, sel + 6) : Math.max(0, sel - 6));
+    } else if ((e.key === 'Home' || e.key === 'End') && (e.ctrlKey || e.metaKey)) {
+      // Plain Home / End move the caret in the query; with Ctrl they jump to the first / last result.
+      e.preventDefault(); e.stopPropagation(); if (!n) return; keyNav.current = true;
+      setActive(e.key === 'Home' ? 0 : n - 1);
     } else if (e.key === 'Enter') {
       e.preventDefault(); e.stopPropagation();
       flat[sel]?.run({ shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey });

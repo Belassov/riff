@@ -86,10 +86,14 @@ import { usePlaylists } from './store/playlists';
 import { flushSettings, loadSettings, useSettings } from './store/settings';
 import { toast, useUi } from './store/ui';
 import { addToPlaylist, playTracks } from './actions';
-import { tracksWord } from './lib/format';
+import { tracksDone } from './lib/format';
+import { initZoom } from './lib/zoom';
+import { migrateTimeMode } from './features/transport/timeMode';
 
 async function boot() {
   await loadSettings();
+  migrateTimeMode();
+  initZoom();
   const s = useSettings.getState();
   applyTheme(s.style, s.mode, s.density);
   applyMotion(s.animations);
@@ -116,15 +120,17 @@ async function boot() {
     if (play || !trackIds.length) return;
     const pl = usePlaylists.getState().byId(useUi.getState().activePlaylistId);
     if (pl?.kind === 'normal' && useSettings.getState().view === 'playlist') void addToPlaylist(pl.id, trackIds);
-    else toast(`${tracksWord(trackIds.length)} добавлено`, { label: 'Играть', run: () => void playTracks(trackIds, 0, 'files', 'Добавленные файлы') });
+    else toast(tracksDone(trackIds.length, 'добавлен', 'добавлено'), { label: 'Играть', run: () => void playTracks(trackIds, 0, 'files', 'Добавленные файлы') });
   });
+  // A scan could not read some folders / files (drive dropped, access denied): nothing was removed for them.
+  api.on('library:scanIssues', () => toast('Часть папок не прочиталась — данные сохранены, повторю при следующем сканировании'));
   // Dev-only console handle (browser mock): window.riff.useLibrary.getState(), riff.actions.openPlaylist('all') …
   // Lets agents script and measure the UI without guessing Vite module URLs.
   // E2E test instances (RIFF_TEST_MODE=1 → the backend sets window.__RIFF_TEST_MODE__, see src-tauri/src/testmode.rs)
   // get the same handle as `window.riff` and `window.__riffTest` (+ the command registry and boot timing).
   const testMode = (window as { __RIFF_TEST_MODE__?: boolean }).__RIFF_TEST_MODE__ === true;
   if (import.meta.env.DEV || testMode) {
-    const handle = { api, useLibrary, usePlaylists, useSettings, useUi, usePlayer, actions: await import('./actions'), commands: await import('./commands/registry'), bootMs: 0 };
+    const handle = { api, useLibrary, usePlaylists, useSettings, useUi, usePlayer, useHeadphones: (await import('./store/headphones')).useHeadphones, useEq: (await import('./store/eq')).useEq, actions: await import('./actions'), commands: await import('./commands/registry'), bootMs: 0 };
     Object.assign(window, { riff: handle, __riffTest: handle });
   }
   createRoot(document.getElementById('root')!).render(<App />);
@@ -132,8 +138,31 @@ async function boot() {
   // Test instances stay hidden (the backend decides, no focus stealing) and record the time instead.
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (testMode) (window as unknown as { __riffTest: { bootMs: number } }).__riffTest.bootMs = performance.now();
-    else if (api.kind === 'tauri') void import('@tauri-apps/api/window').then((m) => m.getCurrentWindow().show());
+    // The backend shows the window — or keeps it in the tray when started with `--minimized` (autostart).
+    else if (api.kind === 'tauri') void api.uiReady().catch(() => import('@tauri-apps/api/window').then((m) => m.getCurrentWindow().show()));
   }));
 }
 
-void boot();
+/** Boot failed (e.g. a production bundle opened outside the app → no backend): say so instead of a blank window. */
+function showFatal(err: unknown) {
+  console.error(err);
+  const root = document.getElementById('root');
+  if (root && !root.hasChildNodes()) {
+    root.style.cssText = 'padding:32px;font:14px/1.5 system-ui,sans-serif;color:#e8e8e8;white-space:pre-wrap';
+    root.textContent = `Riff не запустился.\n${err instanceof Error ? err.message : String(err)}`;
+  }
+  if (api.kind === 'tauri') void import('@tauri-apps/api/window').then((m) => m.getCurrentWindow().show()).catch(() => {});
+}
+
+/**
+ * The backend may have failed to start (library.sqlite corrupt / locked / from a newer Riff): then nothing below
+ * `boot()` can work. Show the blocking error screen first; it resolves once the backend is up (retry or a fresh
+ * database) and the normal boot follows — no reload.
+ */
+async function start() {
+  const err = await api.getStartupError().catch(() => null);
+  if (err) await (await import('./features/startup/StartupError')).showStartupError(err);
+  await boot();
+}
+
+void start().catch(showFatal);

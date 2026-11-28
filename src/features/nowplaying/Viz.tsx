@@ -1,5 +1,5 @@
 /**
- * Spectrum (36 bars) and stereo VU meters drawn on canvas from `vizRef` (backend frames, 60 Hz).
+ * Spectrum (36 bars; `bars` > 36 = interpolated between the engine's 36 bands — fullscreen view) and stereo VU meters drawn on canvas from `vizRef` (backend frames, 60 Hz).
  * UI-side ballistics (vizMath.ts): near-instant attack, quick gravity release, peak caps hold .5 s then fall.
  * VU: the bar is the 50 ms RMS, the cap is the engine's sample peak. Geometry is snapped to device pixels
  * (crisp at 125/150 %). Paused/stopped → bars fall to 0, then the rAF tick stops. Zero React renders after mount.
@@ -7,22 +7,22 @@
 import { memo, useEffect, useRef } from 'react';
 import { addTick, fitCanvas, onThemeChange, palette, type CanvasSize } from '@/lib/canvas';
 import { usePlayer, vizRef } from '@/store/player';
-import { createLevels, stepLevels } from './vizMath';
+import { bandAt, createLevels, stepLevels } from './vizMath';
 import { useVizStream } from './vizStream';
 
 export type VizKind = 'spectrum' | 'vu' | 'vuh';
-export const SPECTRUM_BARS = 36;
+const SPECTRUM_BARS = 36;
 /** Frames older than this are treated as silence (stream stopped / stalled). */
 const STALE_MS = 250;
 
-export const Viz = memo(function Viz({ kind, className }: { kind: VizKind; className?: string }) {
+export const Viz = memo(function Viz({ kind, className, bars }: { kind: VizKind; className?: string; /** Spectrum only: number of bars (default 36). */ bars?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useVizStream(true);
 
   useEffect(() => {
     const canvas = ref.current!, ctx = canvas.getContext('2d')!;
     const size: CanvasSize = { w: 0, h: 0, dpr: 1 };
-    const N = kind === 'spectrum' ? SPECTRUM_BARS : 2;
+    const N = kind === 'spectrum' ? Math.max(1, Math.round(bars ?? SPECTRUM_BARS)) : 2;
     const L = createLevels(N);
     let last = 0, alive = false;
     let removeTick: (() => void) | null = null;
@@ -31,7 +31,7 @@ export const Viz = memo(function Viz({ kind, className }: { kind: VizKind; class
     const target = (i: number) => {
       const f = vizRef.frame;
       if (!live || !f) return 0;
-      if (kind === 'spectrum') return f.bands[i] ?? 0;
+      if (kind === 'spectrum') return bandAt(f.bands, i, N);
       return i === 0 ? f.rmsL : f.rmsR;
     };
     const peak = (i: number) => {
@@ -106,7 +106,7 @@ export const Viz = memo(function Viz({ kind, className }: { kind: VizKind; class
     const unPlayer = usePlayer.subscribe((n, p) => { if (n.status !== p.status) kick(); });
     kick();
     return () => { unfit(); unTheme(); unPlayer(); removeTick?.(); };
-  }, [kind]);
+  }, [kind, bars]);
 
   return <canvas ref={ref} className={className} style={{ display: 'block', width: '100%', height: '100%' }} />;
 });

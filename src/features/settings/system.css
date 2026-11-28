@@ -1,0 +1,25 @@
+/* Settings → «Система» (SystemTab.tsx). Reuses the settings primitives from overlays.css (.set-sec .set-hk .set-key …). */
+
+/* inline problem line (hotkey taken, Discord refused, autostart failed) — text stays --tx, only the icon is accented */
+.sys-err{display:flex;gap:6px;align-items:flex-start;padding:4px 0 6px;font-size:12px;line-height:1.4;color:var(--tx);text-wrap:pretty}
+.sys-err svg{flex:none;margin-top:2px;color:var(--acc-fg)}
+
+/* global hotkeys table (shown while the master switch is on) */
+.sys-keys{display:flex;flex-direction:column}
+.sys-keys>.set-hint{margin-top:8px}
+.sys-key-row{border-bottom:1px solid var(--line)}
+.sys-key-row .set-hk{border-bottom:0}
+.sys-key-row .set-key{width:150px}
+
+/* «Дополнительно»: Discord */
+.sys-discord{display:flex;flex-direction:column;gap:6px}
+.sys-field{height:36px;gap:10px}
+.sys-field-label{flex:none;font-size:12.5px;color:var(--mu)}
+.sys-field input{flex:1;min-width:0;font-size:12.5px}
+.sys-state{font-size:11.5px;color:var(--mu)}
+.sys-state.ok{color:var(--tx)}
+.sys-url{color:var(--tx);user-select:text}
+
+@media (max-width:640px){
+  .sys-key-row .set-key{width:118px}
+}

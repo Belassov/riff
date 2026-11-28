@@ -8,6 +8,8 @@ import { useSettings } from '@/store/settings';
 import { closeOverlay, openOverlay, toast, useUi } from '@/store/ui';
 import { registerCommands } from './registry';
 import { getActiveList } from '@/features/playlist/trackList';
+import { clearQueue } from '@/features/nowplaying/queueActions';
+import { expectScanFeedback } from '@/features/header/scanFeedback';
 
 const setStyle = (style: StyleName) => useSettings.getState().set({ style });
 
@@ -38,17 +40,22 @@ registerCommands([
     id: 'player.stopAfter', title: 'Стоп после текущего', group: 'Воспроизведение', keys: ['Ctrl+Shift+S'],
     run: async () => { const on = !usePlayer.getState().stopAfterCurrent; await api.setStopAfterCurrent(on); toast(on ? 'Остановлюсь после этого трека' : 'Стоп после текущего — выкл'); },
   },
-  { id: 'player.clearQueue', title: 'Очистить очередь', group: 'Воспроизведение', run: () => api.setQueue([]) },
+  { id: 'player.clearQueue', title: 'Очистить очередь', group: 'Воспроизведение', keywords: 'queue', run: () => clearQueue() },
   { id: 'nav.goToPlaying', title: 'Перейти к играющему', group: 'Навигация', keys: ['Ctrl+J'], keywords: 'сейчас играет now playing', run: A.goToPlaying },
 
   // ---- navigation / view ----
   { id: 'view.palette', title: 'Поиск и команды', group: 'Навигация', keys: ['Ctrl+K', 'Ctrl+P'], global: true, hidden: true, run: () => (useUi.getState().overlay === 'palette' ? closeOverlay() : openOverlay('palette')) },
   { id: 'view.playlists', title: 'Плейлисты', group: 'Навигация', keys: ['Ctrl+1'], run: () => useSettings.getState().set({ view: 'playlist' }) },
-  { id: 'view.library', title: 'Библиотека', group: 'Навигация', keys: ['Ctrl+2'], run: () => { useSettings.getState().set({ view: 'library' }); useUi.setState({ library: { artist: null, albumId: null } }); } },
-  { id: 'view.eq', title: 'Открыть эквалайзер', group: 'Звук', keys: ['Ctrl+E'], run: () => openOverlay('eq') },
-  { id: 'view.layout', title: 'Настроить раскладку', group: 'Вид', keys: ['Ctrl+Shift+L'], run: () => openOverlay('layout') },
-  { id: 'view.settings', title: 'Настройки (звук, библиотека)', group: 'Приложение', keys: ['Ctrl+,'], keywords: 'wasapi exclusive устройство цап replaygain папка', run: () => openOverlay('settings') },
-  { id: 'view.hotkeys', title: 'Горячие клавиши', group: 'Приложение', keys: ['F1', 'Shift+?'], run: () => openOverlay('hotkeys') },
+  { id: 'view.library', title: 'Библиотека', group: 'Навигация', keys: ['Ctrl+2'], run: () => {
+      // First press only switches the view (the open artist / album is where you left it); pressing it again while
+      // already in the library goes to «Все альбомы».
+      if (useSettings.getState().view === 'library') useUi.setState({ library: { artist: null, albumId: null } });
+      else useSettings.getState().set({ view: 'library' });
+    } },
+  { id: 'view.eq', title: 'Эквалайзер и Авто-EQ', group: 'Звук', keys: ['Ctrl+E'], keywords: 'eq equalizer пресеты auto', run: () => openOverlay('eq') },
+  { id: 'view.layout', title: 'Оформление: стиль, тема, панели, колонки', group: 'Вид', keys: ['Ctrl+Shift+L'], keywords: 'раскладка layout вид внешний темы плотность масштаб анимации', run: () => openOverlay('layout') },
+  { id: 'view.settings', title: 'Настройки', group: 'Приложение', keys: ['Ctrl+,'], keywords: 'settings параметры звук библиотека система wasapi exclusive устройство цап replaygain папка', run: () => openOverlay('settings') },
+  { id: 'view.hotkeys', title: 'Шпаргалка горячих клавиш', group: 'Приложение', keys: ['F1', 'Shift+?'], keywords: 'горячие клавиши hotkeys help справка сочетания', run: () => openOverlay('hotkeys') },
   { id: 'view.mini', title: 'Мини-плеер', group: 'Вид', keys: ['Ctrl+M'], run: () => { const on = !useUi.getState().mini; useUi.setState({ mini: on }); void api.setMiniMode(on); } },
   { id: 'view.toggleMode', title: 'Светлая / тёмная тема', group: 'Вид', keys: ['Ctrl+Shift+T'], run: () => useSettings.getState().set({ mode: useSettings.getState().mode === 'dark' ? 'light' : 'dark' }) },
   // «Стиль: <Name>» for every registered theme (ids stay view.styleKinetic / view.styleRiso … for saved hotkeys).
@@ -73,6 +80,6 @@ registerCommands([
   { id: 'playlist.redo', title: 'Повторить правку плейлиста', group: 'Плейлист', keys: ['Ctrl+Y', 'Ctrl+Shift+Z'], run: async () => { const l = await redoPlaylistEdit(); if (l) toast(`Повторено: ${l}`); } },
 
   // ---- library ----
-  { id: 'library.rescan', title: 'Обновить библиотеку', group: 'Библиотека', keys: ['F5'], keywords: 'скан rescan', run: () => api.rescan(false) },
-  { id: 'library.rescanFull', title: 'Пересканировать библиотеку полностью', group: 'Библиотека', run: () => api.rescan(true) },
+  { id: 'library.rescan', title: 'Обновить библиотеку', group: 'Библиотека', keys: ['F5'], keywords: 'скан rescan', run: () => { expectScanFeedback(); return api.rescan(false); } },
+  { id: 'library.rescanFull', title: 'Пересканировать библиотеку полностью', group: 'Библиотека', run: () => { expectScanFeedback(); return api.rescan(true); } },
 ]);

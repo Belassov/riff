@@ -9,6 +9,7 @@ import { api } from '@/api';
 import type { Playlist, PlaylistId, Track, TrackId } from '@/api/types';
 import { useLibrary } from './library';
 import { isHiRes } from '@/lib/format';
+import { evaluateSmart, parseSmartRule } from '@/features/smart/evaluate';
 
 interface Edit { id: PlaylistId; before: TrackId[]; after: TrackId[]; label: string }
 
@@ -82,7 +83,11 @@ export function resolvePlaylistIds(p: Playlist): TrackId[] {
     case 'most-played': return topBy(allIds, (id) => T(id).playCount, 200);
     case 'loved': return allIds.filter((id) => T(id).loved);
     case 'forgotten': { const old = Date.now() - 90 * DAY; return allIds.filter((id) => { const t = T(id); return t.playCount > 2 && (t.lastPlayed ?? 0) < old; }); }
-    default: return [];
+    default: {
+      // user-defined smart playlist: `smart:<json>` (rule builder, src/features/smart)
+      const rule = parseSmartRule(p.rule);
+      return rule ? evaluateSmart(rule, allIds, (id) => tracks.get(id)) : [];
+    }
   }
 }
 

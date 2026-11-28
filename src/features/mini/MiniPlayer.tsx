@@ -11,9 +11,11 @@
  *
  * Window drag: pointer-down on any passive part (not buttons / sliders / waveform) starts a native window
  * drag (`startDragging`), double-click on a passive part returns to the full window.
+ * Volume: the mini player has no slider — the mouse wheel anywhere over the card changes the volume by 5 %,
+ * and the kicker line shows «Громкость 72 %» for a second.
  */
-import { memo, useCallback } from 'react';
-import { isTauri } from '@/api';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { api, isTauri } from '@/api';
 import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
@@ -24,7 +26,7 @@ import { PlayControls } from '@/features/transport/Controls';
 import { TimeText } from '@/features/transport/TimeText';
 import { Waveform } from '@/features/transport/Waveform';
 import { Viz } from '@/features/nowplaying/Viz';
-import { upNextIndices } from '@/features/nowplaying/QueueTab';
+import { upNextIndices } from '@/features/nowplaying/upNext';
 import '@/features/transport/transport.css';
 import './mini.css';
 
@@ -46,6 +48,24 @@ export function MiniPlayer() {
   const status = usePlayer((s) => s.status);
   const t = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
 
+  // Wheel over the card = volume ±5 % (non-passive listener: the stage must not scroll); brief readout in the kicker.
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [volShown, setVolShown] = useState<number | null>(null);
+  useEffect(() => {
+    const el = cardRef.current; if (!el) return;
+    let hide: ReturnType<typeof setTimeout> | undefined;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.deltaY || e.ctrlKey) return;
+      e.preventDefault();
+      const v = Math.max(0, Math.min(1, Math.round((usePlayer.getState().volume + (e.deltaY < 0 ? 0.05 : -0.05)) * 100) / 100));
+      void api.setVolume(v);
+      setVolShown(Math.round(v * 100));
+      clearTimeout(hide); hide = setTimeout(() => setVolShown(null), 1100);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => { el.removeEventListener('wheel', onWheel); clearTimeout(hide); };
+  }, []);
+
   // mousedown (not pointerdown) carries the click count: 2nd press of a double-click → expand instead of a drag.
   const onMouseDown = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0 || (e.target as Element).closest(INTERACTIVE)) return;
@@ -56,7 +76,7 @@ export function MiniPlayer() {
   return (
     <div className={`mini-stage ${isTauri ? 'tauri' : ''}`}>
       <div className="mini-wrap">
-        <div className="mini-card surface" onMouseDown={onMouseDown} title={isTauri ? undefined : 'Двойной клик — полный вид'}>
+        <div ref={cardRef} className="mini-card surface" onMouseDown={onMouseDown} title={isTauri ? undefined : 'Двойной клик — полный вид · колесо — громкость'}>
           <button className="icon-btn mini-expand" title="Полный вид (Ctrl M) · двойной клик по плееру" aria-label="Полный вид" onClick={expand}>
             <Icon name="expand" size={15} />
           </button>
@@ -65,7 +85,7 @@ export function MiniPlayer() {
               <Cover coverKey={t?.coverKey ?? null} size={104} artist={t?.artist} album={t?.album ?? 'Riff'} year={t?.year} />
             </div>
             <div className="mini-meta">
-              <div className={`label mini-kicker ${status === 'playing' ? 'on' : ''}`}>{t ? STATUS[status] : 'Riff //'}</div>
+              <div className={`label mini-kicker ${status === 'playing' || volShown != null ? 'on' : ''}`} aria-live="polite">{volShown != null ? `Громкость ${volShown} %` : t ? STATUS[status] : 'Riff //'}</div>
               <div className="mini-title" title={t?.title}>{t?.title ?? 'Ничего не играет'}</div>
               <div className="mini-artist ellipsis">{t?.artist ?? 'Выберите трек в полном виде'}</div>
               {t && <div className="mini-album ellipsis">{t.album}{t.year ? ` · ${t.year}` : ''}</div>}

@@ -4,7 +4,7 @@ import { registerCommands, type Command } from '@/commands/registry';
 import { usePlayer } from '@/store/player';
 import { useUi } from '@/store/ui';
 import { cancelSleep, SLEEP_PRESETS, startSleep, useSleep } from './sleep';
-import { toggleRemaining } from './TimeText';
+import { toggleRemaining } from './timeMode';
 
 registerCommands([
   { id: 'player.volumeReset', title: 'Громкость 100%', group: 'Звук', keywords: 'громкость volume сброс', run: () => api.setVolume(1) },

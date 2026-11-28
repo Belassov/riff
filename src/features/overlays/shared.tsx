@@ -148,11 +148,11 @@ export function ToggleRow({ label, hint, on, onChange, disabled }: { label: stri
 }
 
 /** Segmented control (Тёмная / Светлая, Компактно / Средне …). */
-export function Segment<T extends string>({ value, options, onChange, label }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label?: string }) {
+export function Segment<T extends string>({ value, options, onChange, label, disabled }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label?: string; disabled?: boolean }) {
   return (
-    <div className="ov-seg" role="radiogroup" aria-label={label}>
+    <div className={`ov-seg${disabled ? ' is-disabled' : ''}`} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined}>
       {options.map(([k, l]) => (
-        <button key={k} type="button" role="radio" aria-checked={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{l}</button>
+        <button key={k} type="button" role="radio" aria-checked={value === k} className={value === k ? 'on' : ''} disabled={disabled} onClick={() => onChange(k)}>{l}</button>
       ))}
     </div>
   );

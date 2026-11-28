@@ -12,7 +12,14 @@ export class Selection {
   private subs = new Map<number, Set<() => void>>();
   private anySubs = new Set<() => void>();
   anchorKey = -1;
-  cursorKey = -1;
+  private cursor = -1;
+  /** Keyboard cursor row (a key). The rows that were / become the cursor are notified (`useCursorRow`). */
+  get cursorKey() { return this.cursor; }
+  set cursorKey(k: number) {
+    if (k === this.cursor) return;
+    const old = this.cursor; this.cursor = k;
+    this.notify([old, k]);
+  }
 
   has(k: number) { return this.keys.has(k); }
   get size() { return this.keys.size; }
@@ -54,6 +61,12 @@ export class Selection {
 export function useSelected(sel: Selection, key: number): boolean {
   const sub = useCallback((cb: () => void) => sel.subscribe(key, cb), [sel, key]);
   return useSyncExternalStore(sub, () => sel.has(key));
+}
+
+/** True when `key` is the keyboard cursor row; re-renders only the old and the new cursor row. */
+export function useCursorRow(sel: Selection, key: number): boolean {
+  const sub = useCallback((cb: () => void) => sel.subscribe(key, cb), [sel, key]);
+  return useSyncExternalStore(sub, () => sel.cursorKey === key);
 }
 
 /**

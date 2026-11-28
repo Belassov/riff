@@ -1,0 +1,96 @@
+/* «Статистика» page (main-area view). Pure CSS charts: scaled <i> bars, a CSS-grid heat strip.
+ * Tokens only; numbers in mono; the single accent is the active period chip. */
+.st{flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;padding:20px 24px 40px;display:flex;flex-direction:column;gap:26px;overscroll-behavior:contain;container-type:inline-size}
+.st[data-loading]>.st-tiles,.st[data-loading]>.st-cols,.st[data-loading]>.st-sec{opacity:.55;transition:opacity var(--dur-2) var(--ease-out)}
+
+.st-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;flex:none}
+.st-head-l{flex:1;min-width:200px}
+.st-h1{margin:6px 0 4px}
+.st-meta{font-size:13px;color:var(--mu)}
+.st-range{flex:none;width:min(360px,100%)}
+
+.st-note{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:8px 8px 8px 12px;border:1px solid var(--line2);border-radius:var(--r);font-size:13px;flex:none}
+.st-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:40px 16px;min-height:220px}
+.st-empty-t{font-size:22px;line-height:1.05;text-wrap:balance}
+.st-empty-d{max-width:440px;font-size:13px;line-height:1.5;color:var(--mu);text-wrap:pretty}
+
+/* ---- totals ---- */
+.st-tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;flex:none}
+.st-tile{padding:12px 12px 10px;border:1px solid var(--line);border-radius:var(--r);background:var(--s1);min-width:0}
+.st-tile-n{font-size:22px;font-weight:600;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-tile-l{margin-top:4px;font-size:12px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-tile-sub{font-size:11px}
+
+/* ---- sections / columns ---- */
+.st-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 24px;flex:none;align-items:start}
+.st-cols-2{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+.st-sec{display:flex;flex-direction:column;gap:10px;min-width:0;flex:none}
+.st-hint{font-size:12.5px;color:var(--mu);line-height:1.45;text-wrap:pretty}
+.st-strong{color:var(--tx)}
+
+/* ---- top lists ---- */
+.st-list{display:flex;flex-direction:column}
+.st-row{position:relative;display:flex;align-items:center;gap:10px;width:100%;min-width:0;height:48px;padding:0 8px 0 2px;text-align:left;color:var(--tx);border-radius:var(--r);transition:background-color var(--dur-1) var(--ease-out)}
+.st-row:hover{background:var(--s2)}
+.st-row:active .st-cover{transform:scale(.96)}
+.st-rank{flex:none;width:20px;text-align:right;font-size:11px;color:var(--mu)}
+.st-cover{transition:transform var(--dur-1) var(--ease-out)}
+.st-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.st-title{font-size:13.5px;font-weight:600;line-height:18px}
+.st-subtitle{font-size:12px;line-height:16px;color:var(--mu)}
+.st-num{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:1px;font-size:13px;line-height:18px}
+.st-num-t{font-size:11px;line-height:16px;color:var(--mu)}
+.st-bar{position:absolute;left:30px;right:8px;bottom:0;height:2px;border-radius:1px;background:var(--tx);opacity:.28;transform-origin:left;transition:transform var(--dur-4) var(--ease-out)}
+.st-row:first-child .st-bar{opacity:.6}
+
+/* ---- weekday × hour ---- */
+.st-heat{display:flex;flex-direction:column;gap:3px;max-width:560px}
+.st-heat-row{display:grid;grid-template-columns:26px repeat(24,minmax(0,1fr));gap:3px;align-items:center}
+.st-heat-day{font-size:10.5px;color:var(--mu);line-height:1}
+.st-cell{display:block;height:15px;border-radius:2px;background:var(--s3)}
+.st-cell[data-on]{background:var(--tx)}
+.st-heat-axis{font-size:10px;color:var(--mu);height:12px}
+.st-heat-axis>span{white-space:nowrap;overflow:visible}
+
+/* ---- quality ---- */
+.st-q{display:flex;gap:2px;height:10px;border-radius:2px;overflow:hidden}
+.st-q>i{display:block;min-width:3px;flex-basis:0}
+.st-q-hi{background:var(--tx)}
+.st-q-ll{background:var(--tx);opacity:.5}
+.st-q-ly{background:var(--tx);opacity:.22}
+.st-legend{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:11px;color:var(--mu)}
+.st-legend>span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.st-dot{display:inline-block;width:8px;height:8px;border-radius:2px}
+.st-codecs{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.st-codec{display:grid;grid-template-columns:72px 1fr 84px;align-items:center;gap:10px;font-size:11.5px}
+.st-codec>span:last-child{text-align:right;white-space:nowrap}
+.st-codec-bar{height:4px;background:var(--s3);border-radius:2px;overflow:hidden}
+.st-codec-bar>i{display:block;height:100%;background:var(--tx);transform-origin:left;transition:transform var(--dur-4) var(--ease-out)}
+
+/* ---- new in the period ---- */
+.st-fresh{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:12px}
+.st-fresh-item{display:flex;flex-direction:column;min-width:0;text-align:left;color:var(--tx);transition:transform var(--dur-2) var(--ease-out)}
+.st-fresh-item:hover{transform:translateY(-2px)}
+.st-fresh-item:active{transform:translateY(-1px) scale(.985)}
+.st-fresh-cover{width:100%;margin-bottom:6px}
+.st-fresh-item .st-title{display:block;width:100%;font-size:12.5px}
+.st-fresh-item .st-subtitle{display:block;width:100%;font-size:11.5px}
+
+/* ---- narrow main area (the page lives between two resizable panels) ---- */
+@container (max-width: 900px){
+  .st-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .st-cols{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .st-fresh{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .st-fresh-item:nth-child(n+7){display:none}
+}
+@container (max-width: 620px){
+  /* three tiles per row here: «11 ч 28 мин» and «дней подряд · рекорд 21» must still fit */
+  .st-tile-n{font-size:18px}
+  .st-tile-l{white-space:normal}
+  .st-cols,.st-cols-2{grid-template-columns:minmax(0,1fr)}
+  .st-fresh{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .st-fresh-item:nth-child(n+5){display:none}
+}
+@container (max-width: 400px){
+  .st-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

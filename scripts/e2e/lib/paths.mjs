@@ -8,7 +8,11 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..',
 export const E2E_DIR = join(ROOT, '.e2e');
 export const DIST_DIR = join(E2E_DIR, 'dist');
 export const TARGET_DIR = join(ROOT, 'target', 'e2e');
-export const EXE = join(TARGET_DIR, 'e2e', 'riff.exe');
+/** `RIFF_E2E_EXE` = run the suite against another build of the test exe (an agent's own cargo target dir,
+ *  e.g. target/wos/e2e/riff.exe) — accepted only inside Riff/target/, so it can never be the live install. */
+const exeOverride = process.env.RIFF_E2E_EXE ? resolve(process.env.RIFF_E2E_EXE) : null;
+if (exeOverride && !isInside(exeOverride, join(ROOT, 'target'))) throw new Error(`RIFF_E2E_EXE must be inside ${join(ROOT, 'target')}: ${exeOverride}`);
+export const EXE = exeOverride ?? join(TARGET_DIR, 'e2e', 'riff.exe');
 /** The user's live portable install — read-only for agents, never launched or killed. */
 export const LIVE_DIR = join(ROOT, 'release', 'Riff');
 export const LIVE_DATA = join(LIVE_DIR, 'data');

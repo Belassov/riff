@@ -65,3 +65,12 @@ export function stepLevels(L: Levels, target: (i: number) => number, now: number
   }
   return alive;
 }
+
+/** Value of display bar `i` of `n` from `bands` (cosine-interpolated when n ≠ bands.length). Pure. */
+export function bandAt(bands: ArrayLike<number>, i: number, n: number): number {
+  const m = bands.length;
+  if (!m) return 0;
+  if (n === m || n <= 1) return bands[Math.min(i, m - 1)] ?? 0;
+  const x = (i * (m - 1)) / (n - 1), k = Math.min(m - 2, Math.floor(x)), t = (1 - Math.cos(Math.PI * (x - k))) / 2;
+  return bands[k] + (bands[k + 1] - bands[k]) * t;
+}

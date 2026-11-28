@@ -5,13 +5,18 @@
 .pl-head{padding:20px 20px 16px 24px;display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line);flex:none}
 .pl-head-l{flex:1;min-width:220px}
 .pl-h1{margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.pl-meta{margin-top:8px;font-size:13px;color:var(--mu)}
+.pl-meta{margin-top:8px;font-size:13px;line-height:18px;color:var(--mu)}
+.pl-head .label{line-height:14px}
 .pl-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .pl-actions .btn:disabled{opacity:.5;cursor:default;filter:none}
 .pl-shuffle{padding:0 12px}
 .pl-goto{width:36px;padding:0;justify-content:center}
 .pl-found{color:var(--tx)}
-.pl-filter{width:200px}
+.pl-filter{width:216px}
+/* «подсветка» toggle inside the filter field (mark matches instead of hiding the rest) */
+.pl-filter-hl{flex:none;display:flex;align-items:center;justify-content:center;width:20px;height:20px;margin-right:-4px;color:var(--mu);border-radius:var(--r);opacity:.7;transition:color var(--dur-1) var(--ease-out),background-color var(--dur-1) var(--ease-out),opacity var(--dur-1) var(--ease-out)}
+.pl-filter-hl:hover{color:var(--tx);background:var(--s3);opacity:1}
+.pl-filter-hl.on{color:var(--acc-fg);opacity:1}
 .pl-filter-x{display:flex;align-items:center;justify-content:center;width:20px;height:20px;margin-right:-4px;color:var(--mu);border-radius:var(--r);animation:riffFadeIn var(--dur-2) var(--ease-out)}
 .pl-filter-x:hover{color:var(--tx);background:var(--s3)}
 
@@ -30,22 +35,46 @@
 .tt-head{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:var(--cols);column-gap:14px;align-items:center;height:var(--head-h);padding:0 16px 0 20px;background:var(--s1);border-bottom:1px solid var(--line2)}
 .tt-h{transition:color var(--dur-2) var(--ease-out);display:flex;justify-content:flex-start;align-items:center;gap:4px;height:100%;color:var(--mu);font-family:var(--font-mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;min-width:0;overflow:hidden}
 .tt-h.r{justify-content:flex-end}
+/* text column header cell: sort button + resize handle sitting in the 14px column gap */
+/* no transitions on the header grid: with reduced motion every property gets a 1 ms transition (motion.css), which
+   would make the header trail the rows by a frame while a column is being dragged */
+.tt-head{transition-property:none}
+.tt-hc{position:relative;display:flex;min-width:0;height:100%}
+.tt-hc>.tt-h{flex:1}
+.tt-rs{position:absolute;top:0;bottom:0;right:-12px;width:10px;cursor:col-resize;touch-action:none;z-index:1}
+.tt-rs::after{content:"";position:absolute;top:8px;bottom:8px;left:4px;width:1px;background:var(--line2);opacity:0;transition:opacity var(--dur-2) var(--ease-out),background-color var(--dur-2) var(--ease-out)}
+.tt-head:hover .tt-rs::after{opacity:1}
+.tt-rs:hover::after,.tt-rs.on::after{opacity:1;background:var(--acc-fg);top:4px;bottom:4px;width:2px;left:4px}
 .tt-h:hover,.tt-h.on{color:var(--tx)}
 .tt-arrow{color:var(--acc-fg)}
 .tt-body{position:relative;width:100%}
 .tt-line{display:none;position:absolute;left:0;right:0;top:0;height:2px;background:var(--tx);z-index:3;pointer-events:none}
 
-/* row (playlist table) */
-.tt-row{position:absolute;left:0;top:0;right:0;display:grid;grid-template-columns:var(--cols);column-gap:14px;align-items:center;height:var(--row-h);padding:0 16px 0 20px;border-bottom:1px solid var(--line);font-size:13.5px;color:var(--tx);contain:layout style}
+/* row (playlist table). line-height is explicit so rows look the same in every style's UI font. */
+.tt-row{position:absolute;left:0;top:0;right:0;display:grid;grid-template-columns:var(--cols);column-gap:14px;align-items:center;height:var(--row-h);padding:0 16px 0 20px;border-bottom:1px solid var(--line);font-size:13.5px;line-height:18px;color:var(--tx);contain:layout style}
 /* row (album page) */
-.al-row{display:grid;grid-template-columns:40px minmax(0,1fr) 60px 26px 26px;column-gap:14px;align-items:center;height:var(--row-h);padding:0 12px;border-bottom:1px solid var(--line);font-size:13.5px;color:var(--tx)}
+.al-row{display:grid;grid-template-columns:40px minmax(0,1fr) 60px 26px 26px;column-gap:14px;align-items:center;height:var(--row-h);padding:0 12px;border-bottom:1px solid var(--line);font-size:13.5px;line-height:18px;color:var(--tx)}
 
-/* selection / playing fills fade (transitions never run on mount, so virtualized rows appear instantly) */
-.tt-row,.al-row{transition:background-color var(--dur-2) var(--ease-out),color var(--dur-2) var(--ease-out),box-shadow var(--dur-1) var(--ease-out)}
-.tt-row:hover,.al-row:hover{box-shadow:inset 0 0 0 1px var(--line2)}
+/* Row states. The inset shadow is composed from two parts so states can stack:
+     --rs-bar  left marker (playing bar in the calm styles, filter match, light-theme selection)
+     --rs-ring outline (hover, keyboard cursor, selected + playing)
+   Playing row colours come from the per-style --row-play-* tokens (tokens.css): a full accent fill in the
+   poster styles, a tint + accent bar + accent title in the calm ones.
+   Fills fade; transitions never run on mount, so virtualized rows appear instantly. */
+.tt-row,.al-row{--rs-bar:0 0 0 0 transparent;--rs-ring:0 0 0 0 transparent;box-shadow:inset var(--rs-bar),inset var(--rs-ring);transition:background-color var(--dur-2) var(--ease-out),color var(--dur-2) var(--ease-out),box-shadow var(--dur-1) var(--ease-out)}
+/* :where() keeps hover the weakest state — cursor / selected-playing rings must win over it */
+:where(.tt-scroll:not([data-kb])) .tt-row:hover,:where(.alb-list:not([data-kb])) .al-row:hover{--rs-ring:0 0 0 1px var(--line2)}
+.tt-row.hit{background:var(--s2);--rs-bar:3px 0 0 var(--acc-fg)}
 .tt-row.sel,.al-row.sel{background:var(--sel)}
-.tt-row.playing,.al-row.playing{background:var(--acc);color:var(--acc-ink)}
+/* light themes: the selection tint is close to the page colour → add a marker */
+:root[data-mode="light"] .tt-row.sel,:root[data-mode="light"] .al-row.sel{--rs-bar:2px 0 0 var(--mu)}
 .tt-row.missing,.al-row.missing{color:var(--mu)}
+.tt-row.playing,.al-row.playing{background:var(--row-play-bg);color:var(--row-play-fg);--rs-bar:3px 0 0 var(--row-play-bar)}
+/* keyboard cursor: only while the list has focus */
+.tt-scroll:focus .tt-row.cur,.alb-list:focus .al-row.cur{--rs-ring:0 0 0 1px var(--tx)}
+.tt-scroll:focus .tt-row.cur.playing,.alb-list:focus .al-row.cur.playing{--rs-ring:0 0 0 1px var(--row-play-fg)}
+/* selected AND playing: a ring, so the selection never disappears under the playing fill */
+.tt-row.playing.sel,.al-row.playing.sel,.tt-scroll:focus .tt-row.playing.sel,.alb-list:focus .al-row.playing.sel{--rs-ring:0 0 0 2px var(--row-play-fg)}
 .tt-row.flash,.al-row.flash{animation:riffFlash 1.2s ease-out}
 
 .c-no{font-family:var(--font-mono);font-size:12px;color:var(--mu);display:flex;align-items:center;min-width:0;overflow:hidden}
@@ -54,7 +83,8 @@
 .c-year{text-align:right;font-family:var(--font-mono);font-size:12px;color:var(--mu)}
 .c-dur{text-align:right;font-family:var(--font-mono);font-size:12.5px}
 .c-warn{display:inline-flex;vertical-align:-2px;margin-right:6px;color:var(--acc-fg)}
-.playing .c-no,.playing .c-album,.playing .c-year{color:var(--acc-ink)}
+.playing .c-no,.playing .c-album,.playing .c-year{color:var(--row-play-mu)}
+.playing .c-title{color:var(--row-play-hi)}
 .playing .c-warn{color:inherit}
 
 /* row buttons: queue «+» / position, «⋯» */
@@ -64,11 +94,31 @@
 .rb-q.queued{border-color:var(--acc-fg);color:var(--acc-fg)}
 .rb-more:hover{background:var(--s3)}
 .tt-row:hover .rb,.al-row:hover .rb,.sel .rb,.rb.queued{opacity:1}
-.playing .rb-q,.playing .rb-q.queued{border-color:var(--acc-ink);color:var(--acc-ink)}
-.playing .rb-more:hover{background:transparent;box-shadow:inset 0 0 0 1px var(--acc-ink)}
+.playing .rb-q,.playing .rb-q.queued{border-color:var(--row-play-fg);color:var(--row-play-fg)}
+.playing .rb-more:hover{background:transparent;box-shadow:inset 0 0 0 1px var(--row-play-fg)}
 
 /* empty states */
 .tt-empty{animation:riffFadeIn var(--dur-3) var(--ease-out);padding:64px 24px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;color:var(--mu)}
 .tt-empty-t{font-size:15px;color:var(--tx);font-weight:600}
 .tt-empty-s{font-size:13px;max-width:340px;text-wrap:pretty}
 .tt-empty-b{margin-top:6px;height:34px;padding:0 14px;font-size:13px}
+
+/* ---- short windows (e.g. the 480×420 minimum): a one-line header — title · play · shuffle · filter icon —
+   so the list keeps at least four rows. The kind label, meta line and button texts come back above 560 px. ---- */
+@media (max-height:560px){
+  .pl-head{padding:8px 12px 8px 16px;align-items:center;gap:10px;flex-wrap:nowrap}
+  .pl-head-l{min-width:0}
+  .pl-head .label,.pl-meta{display:none}
+  .pl-h1{margin:0;font-size:20px;line-height:24px;display:block;white-space:nowrap;text-overflow:ellipsis}
+  .pl-actions{flex:none;flex-wrap:nowrap;gap:6px}
+  .pl-actions .btn{height:32px}
+  .pl-play,.pl-shuffle,.pl-goto{width:32px;padding:0;justify-content:center;gap:0}
+  .pl-play>span,.pl-shuffle>span{display:none}
+  /* the filter folds to its icon; it opens while focused or while it holds text */
+  .pl-filter{width:32px;height:32px;padding:0 8px;overflow:hidden;cursor:pointer;transition:width var(--dur-2) var(--ease-out)}
+  .pl-filter:focus-within,.pl-filter:has(input:not(:placeholder-shown)){width:168px;cursor:text}
+  .pl-filter:not(:focus-within):not(:has(input:not(:placeholder-shown)))>button{display:none}
+  .pl-chips{padding:6px 12px}
+  .pl-chip{height:26px}
+  .tt-empty{padding:20px 16px}
+}

@@ -1,70 +1,75 @@
 /**
- * Settings → «Наушники»: headphone correction (AutoEQ parametric profiles).
- * Profile + on/off + A/B (click = toggle, hold = compare while held; Ctrl+B), strength, «Сохранить бас»,
- * frequency-response graph (raw / target / correction / result), AutoEQ search, APO file import.
+ * Settings → «Наушники»: Коррекция наушников (profile from the AutoEQ database, on/off, A/B — click = toggle,
+ * hold = compare while held; Ctrl+B — frequency-response graph, «Дополнительно»: strength, «Сохранить бас») ·
+ * Crossfeed · Другие наушники (AutoEQ search, APO file import).
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api';
 import type { HeadphoneProfile, HeadphoneSearchResult } from '@/api/types';
 import { Icon } from '@/components/Icon';
 import { filterLabel, headroomDb, interpCurve, logFreqs, responseDb, scaledFilters } from '@/lib/peq';
-import { ensureHeadphonesLoaded, hpActive, isBundledDefault, useHeadphones } from '@/store/headphones';
+import { hpActive, isBundledDefault, useHeadphones } from '@/store/headphones';
 import { toast } from '@/store/ui';
-import { HSlider, ToggleRow } from '@/features/overlays/shared';
+import { HSlider, Segment, ToggleRow } from '@/features/overlays/shared';
+import { CROSSFEED } from '@/features/listening/labels';
+import { Adv, Choice, Line, Row, Sec } from '@/features/settings/rows';
+import { HpChip, ruName } from './HpChip';
 import './headphones.css';
 
 const pct = (v: number) => `${Math.round(v * 100)} %`;
-const fmtDb = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)} dB`;
-/** Russian display name: "250 Ohm" → "250 Ом". */
-export const ruName = (n: string) => n.replace(/(\d)\s*Ohm\b/gi, '$1 Ом');
+const fmtDb = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)} дБ`;
+// `ruName` and the transport's «HP» chip live in ./HpChip (the transport must not import this lazy-loaded tab).
+export { HpChip, ruName };
 
 export function HeadphonesTab() {
   const s = useHeadphones((x) => x.s);
   useEffect(() => { void useHeadphones.getState().load(); }, []);
-  if (!s) return <div className="muted" style={{ padding: 8 }}>Загрузка…</div>;
+  if (!s) return <div className="muted set-loading">Загрузка…</div>;
   const p = s.profile;
   const st = useHeadphones.getState();
   return (
     <>
-      <section className="set-sec">
-        <div className="label">Профиль наушников</div>
+      <Sec title="Коррекция наушников" kw="headphones ачх">
         {p && !s.enabled && isBundledDefault(p) && (
           <div className="hp-suggest">
             <div className="hp-suggest-text">
-              <b>beyerdynamic DT 770 PRO 250 Ом</b>
-              <span>Профиль AutoEQ по измерениям oratory1990 выбран заранее. Коррекция выравнивает АЧХ наушников к целевой кривой Harman: приглушает резкость на 6–10 кГц, заполняет провал около 3,7 кГц и снимает лишний бас.</span>
+              <b>{ruName(p.name)}</b>
+              <span>Профиль выбран заранее. Коррекция выравнивает звучание наушников к целевой кривой Harman: убирает резкость на верхах и гул на басах.</span>
             </div>
             <button className="btn btn-primary" onClick={() => st.setEnabled(true)} data-autofocus>
-              <Icon name="check" size={16} />Включить коррекцию для DT 770 PRO 250 Ом
+              <Icon name="check" size={16} />Включить коррекцию
             </button>
           </div>
         )}
         {p ? <ProfileCard profile={p} /> : <div className="set-hint">Профиль не выбран — найдите свои наушники ниже или импортируйте файл.</div>}
-        <ToggleRow label="Коррекция наушников" hint="ReplayGain → коррекция → авто-EQ альбома → эквалайзер → громкость" on={s.enabled && !!p} disabled={!p} onChange={(on) => st.setEnabled(on)} />
+        <Row id="hp.enabled" label="Коррекция наушников" kw="включить выключить профиль autoeq">
+          <ToggleRow label="Коррекция наушников" hint="Выравнивает частотную характеристику ваших наушников" on={s.enabled && !!p} disabled={!p} onChange={(on) => st.setEnabled(on)} />
+        </Row>
         <AbRow />
-      </section>
+        {p && <ResponseGraph profile={p} strength={s.strength} bassStrength={s.bassStrength} />}
+        <Adv id="hp.strength">
+          <Row id="hp.strength" label="Сила коррекции" kw="strength процент">
+            <Line label="Сила коррекции" dim={!s.enabled}>
+              <HSlider label="Сила коррекции" min={0} max={1} step={0.05} value={s.strength} onChange={(strength) => st.update({ strength }, true)} width={200} format={pct} />
+              <span className="mono set-val">{pct(s.strength)}</span>
+            </Line>
+          </Row>
+          <Row id="hp.bass" label="Сохранить бас" kw="bass низкие частоты">
+            <Line label="Сохранить бас" hint="100 % — бас наушников остаётся как есть" dim={!s.enabled}>
+              <HSlider label="Сохранить бас" min={0} max={1} step={0.05} value={1 - s.bassStrength} onChange={(keep) => st.update({ bassStrength: Math.round((1 - keep) * 100) / 100 }, true)} width={200} format={pct} />
+              <span className="mono set-val">{pct(1 - s.bassStrength)}</span>
+            </Line>
+          </Row>
+        </Adv>
+      </Sec>
 
-      {p && (
-        <section className="set-sec">
-          <div className="label">Частотная характеристика</div>
-          <ResponseGraph profile={p} strength={s.strength} bassStrength={s.bassStrength} />
-        </section>
-      )}
-
-      <section className={`set-sec ${s.enabled ? '' : 'hp-dim'}`}>
-        <div className="label">Сила коррекции</div>
-        <div className="set-line">
-          <span>Сила</span>
-          <HSlider label="Сила коррекции" min={0} max={1} step={0.05} value={s.strength} onChange={(strength) => st.update({ strength }, true)} width={200} format={pct} />
-          <span className="mono set-val">{pct(s.strength)}</span>
-        </div>
-        <div className="set-line">
-          <span>Сохранить бас</span>
-          <HSlider label="Сохранить бас" min={0} max={1} step={0.05} value={1 - s.bassStrength} onChange={(keep) => st.update({ bassStrength: Math.round((1 - keep) * 100) / 100 }, true)} width={200} format={pct} />
-          <span className="mono set-val">{pct(1 - s.bassStrength)}</span>
-        </div>
-        <div className="set-hint">«Сохранить бас» ослабляет только фильтры ниже 200 Гц: 100 % — бас DT 770 остаётся как есть, коррекция работает лишь в середине и на верхах. Запас по громкости (против клиппинга) считается автоматически.</div>
-      </section>
+      <Sec title="Crossfeed" kw="кроссфид bs2b стерео сцена наушники">
+        <Row id="hp.crossfeed" label="Crossfeed" kw="выкл лёгкий средний сильный">
+          <Choice hint="Как от колонок: каждое ухо слышит немного соседнего канала. Громкость и центр сцены не меняются.">
+            <Segment label="Crossfeed" value={s.crossfeed ?? 'off'} options={CROSSFEED} onChange={(crossfeed) => st.update({ crossfeed })} />
+          </Choice>
+        </Row>
+      </Sec>
 
       <SearchSection />
     </>
@@ -213,14 +218,14 @@ function SearchSection() {
       const p = await api.importHeadphoneProfile();
       if (!p) return;
       useHeadphones.getState().selectProfile(p);
-      toast(`Импортирован профиль «${p.name}» — ${p.eq.filters.length} фильтров`);
+      toast(`Профиль: ${ruName(p.name)} (импортирован)`);
     } catch (e) { toast(`Не удалось импортировать: ${String(e)}`); }
   };
   const idOf = (r: HeadphoneSearchResult) => (r.id.startsWith('bundled:') ? r.id : `autoeq:${r.id}`);
 
   return (
-    <section className="set-sec">
-      <div className="label">Другие наушники</div>
+    <Sec title="Другие наушники" kw="профиль autoeq модель">
+      <Row id="hp.search" label="Найти или импортировать профиль" kw="поиск search import импорт файла parametric eq apo oratory1990">
       <div className="set-hk-top hp-search">
         <div className="field" style={{ flex: 1, height: 34 }}>
           <Icon name="search" size={14} />
@@ -229,7 +234,7 @@ function SearchSection() {
         </div>
         <button className="btn btn-sm" onClick={() => void doImport()} title="ParametricEQ.txt из AutoEQ или конфиг Equalizer APO"><Icon name="folder" size={14} />Импорт файла…</button>
       </div>
-      <div className="set-hint">Поиск по базе AutoEQ (~8800 моделей; список загружается с GitHub при первом поиске и хранится в data\headphones). Измерения oratory1990 — в начале списка.</div>
+      <div className="set-hint">База AutoEQ: около 8800 моделей, список загружается с GitHub при первом поиске.</div>
       {err && <div className="set-warn"><Icon name="warning" size={14} /><span>{err}</span></div>}
       {res && (
         <div className="hp-results" role="listbox" aria-label="Найденные профили">
@@ -246,22 +251,9 @@ function SearchSection() {
           })}
         </div>
       )}
-    </section>
+      </Row>
+    </Sec>
   );
 }
-
-/** «HP» chip for the transport / status line (only while the correction is audible or A/B'd). */
-export const HpChip = memo(function HpChip({ onClick }: { onClick: () => void }) {
-  const st = useHeadphones((x) => (x.s?.enabled && x.s.profile ? (x.bypass ? 'b' : 'on') : 'off'));
-  const name = useHeadphones((x) => x.s?.profile?.name ?? '');
-  useEffect(ensureHeadphonesLoaded, []);
-  if (st === 'off') return null;
-  return (
-    <button className={`hp-chip mono ${st === 'b' ? 'is-b' : ''}`} onClick={onClick}
-      title={st === 'b' ? 'A/B: коррекция наушников временно выключена (Ctrl B)' : `Коррекция наушников: ${ruName(name)} — Ctrl B для сравнения`}>
-      HP{st === 'b' ? ' B' : ''}
-    </button>
-  );
-});
 
 export { hpActive };

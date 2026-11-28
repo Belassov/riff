@@ -5,6 +5,12 @@
  * Navigation state: useUi().library = { artist, albumId } (persisted as settings.libraryNav in main.tsx).
  * Grid scroll is remembered per artist in settings.scroll['lib:<artist>'] (back from an album lands where you were).
  * Empty library (first run / scanning) → LibraryEmpty.
+ *
+ * Album grid keyboard (the grid is ONE tab stop; cards are not): ←/→/↑/↓, Home/End, PageUp/PageDown move a
+ * cursor card, Enter opens it, letters / digits jump to the next album (or artist, in «Все альбомы») starting
+ * with what was typed, Backspace (library.back) returns from the album page and the cursor is back on that
+ * album. ↑/↓ pressed with nothing focused, or ↓ in the filter field, enter the grid. While the grid has focus
+ * its keys win over the single-letter / arrow hotkeys (M, S, R, seek); Esc leaves the grid.
  */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -19,7 +25,7 @@ import { useRowHeight } from '@/lib/theme';
 import { flipFrom } from '@/lib/motion';
 import { useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
-import { openAlbumEq, useUi } from '@/store/ui';
+import { useUi, type MenuItem } from '@/store/ui';
 import { listMeta, metaLine } from '@/features/playlist/data';
 import { AlbumRow } from '@/features/playlist/rows';
 import { flashRow, markRevealHandled, revealPending, useTrackList } from '@/features/playlist/trackList';
@@ -57,7 +63,7 @@ export function LibraryView() {
       {empty ? <LibraryEmpty /> : (
         <>
           {w >= 640 && <ArtistsColumn active={artist} />}
-          {album ? <AlbumPage key={album.id} album={album} artist={artist} /> : <AlbumGrid key={artist ?? ''} artist={artist} />}
+          {album ? <AlbumPage key={album.id} album={album} artist={artist} /> : <AlbumGrid key={artist ?? ''} artist={artist} artistMenu={w > 0 && w < 640} />}
         </>
       )}
     </div>
@@ -107,10 +113,26 @@ const ArtistsColumn = memo(function ArtistsColumn({ active }: { active: string |
 
 const MIN_CARD = 164, COL_GAP = 18, ROW_GAP = 22, TEXT_H = 8 + 36;
 
+/** Album opened from the grid last — the cursor returns to it when the grid is shown again. */
+let lastOpened: AlbumId | null = null;
+const TYPE_JUMP_MS = 800;
+
 const albumHay = new WeakMap<Album, string>();
 const hayOf = (a: Album) => { let h = albumHay.get(a); if (h === undefined) { h = [normalize(a.artist), normalize(a.title), a.year ?? ''].join('\u0001'); albumHay.set(a, h); } return h; };
 
-function AlbumGrid({ artist }: { artist: string | null }) {
+/** Artist picker for narrow windows (the artists column is hidden below 640 px): a scrolling menu, type a letter to jump. */
+function openArtistMenu(anchor: Element, active: string | null) {
+  const { artists, albumList } = useLibrary.getState();
+  const r = anchor.getBoundingClientRect();
+  const items: MenuItem[] = [
+    { label: 'Все исполнители', hint: String(albumList.length), mark: active == null ? '✓' : undefined, run: () => setLib({ artist: null, albumId: null }) },
+    { t: 'sep' },
+    ...artists.map((a): MenuItem => ({ label: a.name, hint: String(a.albumIds.length), mark: a.name === active ? '✓' : undefined, scroll: true, run: () => setLib({ artist: a.name, albumId: null }) })),
+  ];
+  useUi.setState({ menu: { kind: 'custom', x: Math.round(r.left), y: Math.round(r.bottom + 4), title: 'Исполнители', items } });
+}
+
+function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: boolean }) {
   const albumList = useLibrary((s) => s.albumList);
   const artists = useLibrary((s) => s.artists);
   const scrollKey = `lib:${artist ?? ''}`;
@@ -138,6 +160,11 @@ function AlbumGrid({ artist }: { artist: string | null }) {
     ro.observe(el); setHeadH(el.offsetTop + el.offsetHeight);
     return () => ro.disconnect();
   }, []);
+
+  // ---- keyboard cursor (index into `albums`; shown only while the grid has focus) ----
+  const [curRaw, setCur] = useState(() => (lastOpened != null ? albums.findIndex((a) => a.id === lastOpened) : -1));
+  const cur = curRaw < albums.length ? curRaw : -1;
+  const typed = useRef({ buf: '', at: 0 });
 
   const cols = Math.max(1, Math.floor((cw + COL_GAP) / (MIN_CARD + COL_GAP)));
   const cardW = cw ? (cw - COL_GAP * (cols - 1)) / cols : MIN_CARD;
@@ -174,7 +201,74 @@ function AlbumGrid({ artist }: { artist: string | null }) {
   }, [scrollKey]);
   // New filter text → start from the top of the results.
   const firstText = useRef(text);
-  useEffect(() => { if (text !== firstText.current) { firstText.current = text; if (scrollRef.current) scrollRef.current.scrollTop = 0; } }, [text]);
+  useEffect(() => { if (text !== firstText.current) { firstText.current = text; setCur(-1); if (scrollRef.current) scrollRef.current.scrollTop = 0; } }, [text]);
+
+  const open = (a: Album) => {
+    const art = scrollRef.current?.querySelector(`[data-aid="${a.id}"] .cover`);
+    cardOrigin = art ? { id: a.id, rect: art.getBoundingClientRect(), at: performance.now() } : null;
+    lastOpened = a.id;
+    setLib({ artist, albumId: a.id });
+  };
+  const moveCur = (i: number) => { setCur(i); v.scrollToIndex(Math.floor(i / cols), { align: 'auto' }); };
+  /** Enter the grid from elsewhere (body ↑/↓, ↓ in the filter): focus it and show the cursor. */
+  const enterGrid = () => { scrollRef.current?.focus({ preventScroll: true }); if (albums.length) moveCur(cur >= 0 ? cur : 0); };
+
+  // Back from an album page: keyboard stays in the grid, on the album that was open.
+  useEffect(() => {
+    if (lastOpened == null) return;
+    const a = document.activeElement;
+    if (curRaw >= 0 && (!a || a === document.body)) scrollRef.current?.focus({ preventScroll: true });
+    lastOpened = null;
+  }, []); // mount only
+  // ↑ / ↓ with nothing focused → into the grid (←/→ keep seeking until the grid has focus).
+  const enterRef = useRef(enterGrid); enterRef.current = enterGrid;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+      const a = document.activeElement, u = useUi.getState();
+      if ((a && a !== document.body) || u.overlay || u.menu || u.modal) return;
+      e.preventDefault(); enterRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const onGridKey = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || (e.target as Element).closest('input')) return;
+    const n = albums.length; if (!n) return;
+    const c = Math.max(0, cur), page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 600) / (rowH + ROW_GAP))) * cols;
+    let next = -1;
+    switch (e.key) {
+      case 'ArrowRight': next = cur < 0 ? 0 : Math.min(n - 1, cur + 1); break;
+      case 'ArrowLeft': next = cur < 0 ? 0 : Math.max(0, cur - 1); break;
+      // Down from the row above a shorter last row lands on the last card.
+      case 'ArrowDown': next = cur < 0 ? 0 : cur + cols < n ? cur + cols : Math.floor(cur / cols) < Math.floor((n - 1) / cols) ? n - 1 : cur; break;
+      case 'ArrowUp': next = cur < 0 ? 0 : cur - cols >= 0 ? cur - cols : cur; break;
+      case 'Home': next = 0; break;
+      case 'End': next = n - 1; break;
+      case 'PageDown': next = Math.min(n - 1, c + page); break;
+      case 'PageUp': next = Math.max(0, c - page); break;
+      case 'Enter': if (cur >= 0 && !(e.target as Element).closest('.btn')) { e.preventDefault(); open(albums[cur]); } return;
+      default: {
+        // Type-to-jump: letters / digits (a space only inside a word being typed, so Space still plays / pauses).
+        const t = typed.current, now = performance.now(), live = now - t.at < TYPE_JUMP_MS && t.buf !== '';
+        if (e.key.length !== 1 || !(/[\p{L}\p{N}]/u.test(e.key) || (e.key === ' ' && live))) return;
+        t.buf = live ? t.buf + e.key : e.key; t.at = now;
+        const q = normalize(t.buf); if (!q) return;
+        // The same letter again («ааа») cycles through the albums starting with it.
+        const same = [...q].every((ch) => ch === q[0]), needle = same ? q[0] : q;
+        const start = same ? cur + 1 : c;
+        for (let s = 0; s < n; s++) {
+          const i = (start + s + n) % n, [ar, ti] = hayOf(albums[i]).split('\u0001');
+          if (ti.startsWith(needle) || (artist == null && ar.startsWith(needle))) { next = i; break; }
+        }
+        e.preventDefault(); // even without a match: a letter typed into the grid is not a hotkey
+        if (next < 0) return;
+      }
+    }
+    e.preventDefault();
+    if (next !== cur) moveCur(next);
+  };
 
   const albumOf = (t: EventTarget | null) => {
     const el = t instanceof Element ? (t.closest('[data-aid]') as HTMLElement | null) : null;
@@ -182,18 +276,25 @@ function AlbumGrid({ artist }: { artist: string | null }) {
   };
 
   return (
-    <div className="lib-main" ref={scrollRef} data-dnd-scroll
-      onClick={(e) => {
-        const a = albumOf(e.target); if (!a) return;
-        const art = (e.target as Element).closest('[data-aid]')?.querySelector('.cover');
-        cardOrigin = art ? { id: a.id, rect: art.getBoundingClientRect(), at: performance.now() } : null;
-        setLib({ artist, albumId: a.id });
+    <div className="lib-main lib-gridwrap" ref={scrollRef} data-dnd-scroll tabIndex={0} onKeyDown={onGridKey}
+      onClick={(e) => { const a = albumOf(e.target); if (a) open(a); }}
+      onContextMenu={(e) => {
+        let a = albumOf(e.target), x = e.clientX, y = e.clientY;
+        // Menu key / Shift+F10 (no row under the event): the album under the keyboard cursor.
+        if (!a && e.target === e.currentTarget && cur >= 0) {
+          a = albums[cur];
+          const r = scrollRef.current?.querySelector(`[data-aid="${a.id}"]`)?.getBoundingClientRect();
+          if (r) { x = Math.round(r.left + 24); y = Math.round(r.top + 24); }
+        }
+        if (!a) return;
+        e.preventDefault(); useUi.setState({ menu: { kind: 'album', albumId: a.id, x, y } });
       }}
-      onContextMenu={(e) => { const a = albumOf(e.target); if (!a) return; e.preventDefault(); useUi.setState({ menu: { kind: 'album', albumId: a.id, x: e.clientX, y: e.clientY } }); }}
       onPointerDown={(e) => { const a = albumOf(e.target); if (a) beginTrackDrag(e, { trackIds: a.trackIds }, { label: `${a.title} · ${tracksWord(a.trackIds.length)}` }); }}>
       <div ref={headRef} className="lib-head">
         <div className="lib-head-l">
-          <div className="label">Библиотека</div>
+          {artistMenu
+            ? <button className="label lib-artist-pick" aria-haspopup="menu" title="Выбрать исполнителя" onClick={(e) => { e.stopPropagation(); openArtistMenu(e.currentTarget, artist); }}>Исполнители<Icon name="chevronDown" size={12} /></button>
+            : <div className="label">Библиотека</div>}
           <h1 className="h1 lib-h1">{artist ?? 'Все альбомы'}</h1>
           <div className="lib-meta">
             {text ? `${albums.length} из ${scoped.length} · ` : ''}{albums.length} {plural(albums.length, ['альбом', 'альбома', 'альбомов'])} · {tracksWord(trackCount)}
@@ -205,7 +306,8 @@ function AlbumGrid({ artist }: { artist: string | null }) {
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && text) { e.preventDefault(); e.stopPropagation(); setText(''); }
-              else if (e.key === 'Enter' && albums[0]) { e.preventDefault(); setLib({ artist, albumId: albums[0].id }); }
+              else if (e.key === 'Enter' && albums[0]) { e.preventDefault(); open(albums[0]); }
+              else if (e.key === 'ArrowDown' && albums.length) { e.preventDefault(); enterGrid(); }
             }} />
           {text && <button className="pl-filter-x" title="Сбросить" onClick={() => setText('')}><Icon name="close" size={13} /></button>}
         </label>
@@ -221,7 +323,7 @@ function AlbumGrid({ artist }: { artist: string | null }) {
           {v.getVirtualItems().map((it) => (
             <div key={it.key} className="lib-grid-row"
               style={{ transform: `translateY(${it.start - headH}px)`, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, height: rowH }}>
-              {albums.slice(it.index * cols, it.index * cols + cols).map((a) => <AlbumCard key={a.id} album={a} size={coverSize} />)}
+              {albums.slice(it.index * cols, it.index * cols + cols).map((a, j) => <AlbumCard key={a.id} album={a} size={coverSize} cur={it.index * cols + j === cur} />)}
             </div>
           ))}
         </div>
@@ -230,9 +332,9 @@ function AlbumGrid({ artist }: { artist: string | null }) {
   );
 }
 
-const AlbumCard = memo(function AlbumCard({ album: a, size }: { album: Album; size: number }) {
+const AlbumCard = memo(function AlbumCard({ album: a, size, cur }: { album: Album; size: number; cur: boolean }) {
   return (
-    <button className="lib-card" data-aid={a.id} title={`${a.artist} — ${a.title}`}>
+    <button className={cur ? 'lib-card cur' : 'lib-card'} data-aid={a.id} title={`${a.artist} — ${a.title}`} tabIndex={-1}>
       <span className="lib-card-art"><Cover coverKey={a.coverKey} size={size} artist={a.artist} album={a.title} year={a.year} fluid /></span>
       <span className="lib-card-t ellipsis">{a.title}</span>
       <span className="lib-card-s ellipsis">{a.artist}{a.year ? ` · ${a.year}` : ''}</span>
@@ -304,14 +406,13 @@ function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }
           <div className="alb-actions">
             <button className="btn btn-primary" onClick={() => void playTracks(a.trackIds, startIndex(a.trackIds.length), sourceId, a.title)}><Icon name="playSmall" size={14} />Слушать</button>
             <button className="btn" onClick={() => void enqueue(a.trackIds)}>В очередь</button>
-            <button className="btn" onClick={menuUnder}>В плейлист…</button>
-            <button className="btn" onClick={() => openAlbumEq(a.id)} title="Тональный баланс альбома и его коррекция"><Icon name="eq" size={14} />Авто-EQ…</button>
+            <button className="btn alb-more" onClick={menuUnder} title="Ещё: играть следующим, добавить в плейлист, Авто-EQ альбома…" aria-label="Ещё" aria-haspopup="menu"><Icon name="more" size={16} /></button>
           </div>
         </div>
       </div>
-      <div className="alb-list" ref={listRef} tabIndex={0}
+      <div className="alb-list" ref={listRef} tabIndex={0} role="grid" aria-label={`Треки альбома «${a.title}»`} aria-rowcount={base.length} aria-multiselectable
         onPointerDown={handlers.onPointerDown} onMouseDown={handlers.onMouseDown} onClick={handlers.onClick}
-        onDoubleClick={handlers.onDoubleClick} onContextMenu={handlers.onContextMenu}>
+        onDoubleClick={handlers.onDoubleClick} onContextMenu={handlers.onContextMenu} onKeyDown={handlers.onKeyDown}>
         {base.map((id, i) => <AlbumRow key={i} i={i} k={i} id={id} sel={sel} />)}
       </div>
     </div>

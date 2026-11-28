@@ -3,10 +3,9 @@
  * balance correction (curve + why), and the per-album override: own curve (copied from the user
  * EQ), back to auto, or off. Data: `store/autoEq.ts` (api.getAlbumAutoEq / setAlbumAutoEqOverride).
  */
-import { api } from '@/api';
 import type { AutoEqCurve } from '@/api/types';
 import { EQ_LABELS } from '@/lib/eq';
-import { effectiveCurve, invalidateAutoEq, scaleCurve, setAlbumOverride, useAlbumAutoEq } from '@/store/autoEq';
+import { effectiveCurve, ruDb, scaleCurve, setAlbumOverride, useAlbumAutoEq } from '@/store/autoEq';
 import { useEq } from '@/store/eq';
 import { useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
@@ -42,7 +41,9 @@ export function AlbumEqPanel() {
     : o?.kind === 'off' ? 'Авто-EQ отключён для этого альбома'
     : o?.kind === 'curve' ? 'Свой пресет для альбома (играет как задан, без учёта силы)'
     : !info.auto ? (info.tracksTotal ? `Ещё не проанализирован: ${info.tracksAnalyzed} из ${info.tracksTotal} треков` : 'Нет данных анализа')
-    : eff ? `Автоматическая коррекция · сила ${Math.round(strength * 100)} %` : 'Коррекция не нужна';
+    : !eff ? 'Коррекция не нужна'
+    : mode !== 'album' ? 'Кривая рассчитана — сейчас не применяется'
+    : `Автоматическая коррекция · сила ${Math.round(strength * 100)} %`;
 
   return (
     <OverlayFrame align="center" width={560} className="aeq" label="Авто-EQ альбома">
@@ -79,9 +80,9 @@ export function AlbumEqPanel() {
           </div>
         ))}</div>
         {info && info.reasons.length > 0 && (
-          <div className="aeq-reasons">{info.reasons.map((r) => <span key={r} className="badge">{r}</span>)}</div>
+          <div className="aeq-reasons">{info.reasons.map((r) => <span key={r} className="badge">{ruDb(r)}</span>)}</div>
         )}
-        {info?.reference && <div className="set-hint">Эталон: {info.reference}. Кривая выравнивает тональный баланс альбома к медиане вашей библиотеки, мягко и с запасом по уровню (не более ±4 dB).</div>}
+        {info?.reference && <div className="set-hint">Эталон: {info.reference}. Кривая выравнивает тональный баланс альбома к медиане вашей библиотеки, мягко и с запасом по уровню (не более ±4 дБ).</div>}
       </div>
 
       <div className="ov-foot aeq-foot">
@@ -94,11 +95,4 @@ export function AlbumEqPanel() {
       <div className="aeq-hint mono">Изменения применяются со следующего трека</div>
     </OverlayFrame>
   );
-}
-
-/** Re-measure helper for the settings page (kept here so the panel module owns the Auto-EQ UI). */
-export async function recomputeCurves(full: boolean) {
-  await api.recomputeAutoEq(full);
-  invalidateAutoEq();
-  toast(full ? 'Спектры будут измерены заново в фоне' : 'Кривые Авто-EQ пересчитаны');
 }

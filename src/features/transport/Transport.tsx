@@ -10,13 +10,15 @@ import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { useLayout } from '@/hooks/useLayout';
-import { HpChip } from '@/features/headphones/HeadphonesTab';
-import { openSettings } from '@/features/overlays/SettingsModal';
+import { HpChip } from '@/features/headphones/HpChip';
+import { openNpFull } from '@/features/nowplaying-full/store';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { PlayControls } from './Controls';
-import { cancelSleep, sleepLeftText, useSleep } from './sleep';
+import { sleepLeftText, useSleep } from './sleep';
+import { openSleepMenu, openTimeMenu } from './timeMenu';
 import { FormatBadge } from './FormatBadge';
+import { PlayerErrorBar } from './PlayerErrorBar';
 import { TimeText } from './TimeText';
 import { Volume } from './Volume';
 import { Waveform } from './Waveform';
@@ -30,9 +32,10 @@ export function Transport() {
   const track = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
   return (
     <footer className="tr">
+      <PlayerErrorBar />
       <PlayControls shuffleRepeat={L.showShuffleRepeat} />
       {L.transportCover && track && (
-        <button key={track.coverKey ?? `ph:${track.albumId}`} className="tr-cover" title="Перейти к играющему (Ctrl J)" onClick={goToPlaying}>
+        <button key={track.coverKey ?? `ph:${track.albumId}`} className="tr-cover" title="Перейти к играющему (Ctrl J) · двойной клик — на весь экран (F11)" onClick={goToPlaying} onDoubleClick={openNpFull}>
           <Cover coverKey={track.coverKey} size={46} artist={track.artist} album={track.album} year={track.year} />
         </button>
       )}
@@ -47,13 +50,15 @@ export function Transport() {
           )}
           <StopAfterIndicator />
           <SleepIndicator />
-          <HpChip onClick={() => openSettings('headphones')} />
-          <div className="tr-time mono"><TimeText className="tr-pos" /> / <TimeText kind="duration" /></div>
+          <HpChip />
+          <div className="tr-time mono" title="Правый клик — время, стоп после текущего, таймер сна" onContextMenu={(e) => { e.preventDefault(); openTimeMenu(e); }}>
+            <TimeText className="tr-pos" /><span className="tr-dur"> / <TimeText kind="duration" /></span>
+          </div>
         </div>
         <Waveform className="tr-wave" />
       </div>
       {L.showBadge && track && <FormatBadge track={track} />}
-      {L.showVolume && <Volume />}
+      <Volume compact={!L.showVolume} />
     </footer>
   );
 }
@@ -81,8 +86,9 @@ const SleepIndicator = memo(function SleepIndicator() {
   }, [on]);
   if (!on) return null;
   return (
-    <button className="tr-sleep mono" title="Таймер сна: пауза с плавным затуханием — нажмите, чтобы выключить" onClick={() => cancelSleep()}>
-      <Icon name="moon" size={12} /><span ref={ref} />
+    <button className="tr-sleep mono" title="Таймер сна: пауза с плавным затуханием — нажмите, чтобы продлить или выключить" aria-haspopup="menu"
+      onClick={(e) => openSleepMenu(e.currentTarget)}>
+      <Icon name="moon" size={12} /><span ref={ref} className="tr-sleep-left" />
     </button>
   );
 });

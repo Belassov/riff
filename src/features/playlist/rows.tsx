@@ -2,14 +2,18 @@
  * Track rows (memo, primitive props). Each row subscribes narrowly to: its track, its selection
  * bit, "am I playing" and its queue position — so playback/queue/selection changes re-render only
  * the affected rows. Hover is pure CSS. Events are delegated to the list (see trackList.ts).
+ *
+ * Duplicates: a playlist may hold the same track several times. Only the copy the player is actually on
+ * (the play context's index → "n-th occurrence of this id") shows as playing; see `playingOcc`.
  */
 import { memo } from 'react';
-import type { TrackId } from '@/api/types';
+import type { PlayerState, TrackId } from '@/api/types';
 import { Icon } from '@/components/Icon';
 import { formatTime } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
-import { useSelected, type Selection } from './selection';
+import { usePlayFail } from '@/features/transport/playerErrors';
+import { useCursorRow, useSelected, type Selection } from './selection';
 
 export function Bars({ paused }: { paused?: boolean }) {
   return <span className={paused ? 'bars paused' : 'bars'} aria-hidden><i /><i /><i /></span>;
@@ -20,14 +24,49 @@ export function Bars({ paused }: { paused?: boolean }) {
  * 2 = playing) and queue position (-1 = not queued), packed into one number so the selector result
  * is a primitive (no re-render unless this row's state really changed).
  */
-function useRowPlayer(id: TrackId): [playing: number, queuePos: number] {
-  const code = usePlayer((s) => (s.trackId === id ? (s.status === 'playing' ? 2 : 1) : 0) + 4 * (s.queue.indexOf(id) + 1));
+function useRowPlayer(id: TrackId, src = '', dup = 0, dupN = 1): [playing: number, queuePos: number] {
+  const code = usePlayer((s) => {
+    const mine = s.trackId === id && (dupN <= 1 || Math.min(playingOcc(s, id, src), dupN - 1) === dup);
+    return (mine ? (s.status === 'playing' ? 2 : 1) : 0) + 4 * (s.queue.indexOf(id) + 1);
+  });
   return [code & 3, (code >> 2) - 1];
 }
 
-function rowClass(base: string, playing: number, selected: boolean, missing: boolean | undefined) {
-  return base + (playing ? ' playing' : selected ? ' sel' : '') + (missing ? ' missing' : '');
+/**
+ * Which copy of `id` the player is on within the list `src` (0-based among equal ids): the number of earlier
+ * occurrences of `id` in the play context before its index. 0 when the track plays from another source or from
+ * the queue (then the first copy is marked). Rank among duplicates is the same in the playlist and in any
+ * filtered / sorted view of it (stable sort, equal keys), so rows compare it with their own occurrence number.
+ */
+export function playingOcc(s: Pick<PlayerState, 'context'>, id: TrackId, src: string): number {
+  const c = s.context;
+  if (!c || c.sourceId !== src || c.trackIds[c.index] !== id) return 0;
+  let n = 0;
+  for (let i = 0; i < c.index; i++) if (c.trackIds[i] === id) n++;
+  return n;
 }
+
+/** Per-row occurrence number and count for lists with duplicates; null when every id is unique. */
+export function dupInfo(ids: TrackId[]): { occ: Int32Array; cnt: Int32Array } | null {
+  const seen = new Map<TrackId, number>();
+  for (const id of ids) seen.set(id, (seen.get(id) ?? 0) + 1);
+  if (seen.size === ids.length) return null;
+  const occ = new Int32Array(ids.length), cnt = new Int32Array(ids.length), run = new Map<TrackId, number>();
+  for (let i = 0; i < ids.length; i++) { const n = run.get(ids[i]) ?? 0; occ[i] = n; run.set(ids[i], n + 1); cnt[i] = seen.get(ids[i])!; }
+  return { occ, cnt };
+}
+
+/** `playing` and `sel` are independent (a selected playing row gets a ring); `cur` = keyboard cursor row. */
+function rowClass(base: string, playing: number, selected: boolean, cursor: boolean, missing: boolean) {
+  return base + (playing ? ' playing' : '') + (selected ? ' sel' : '') + (cursor ? ' cur' : '') + (missing ? ' missing' : '');
+}
+
+/** Why this track cannot be played: its file is missing (library scan) or it failed to play in this session. */
+function useUnplayable(id: TrackId, missing: boolean | undefined): string | undefined {
+  const failed = usePlayFail((s) => s.ids[id]);
+  return failed ?? (missing ? 'Файл не найден' : undefined);
+}
+const Warn = ({ why }: { why: string }) => <span className="c-warn" title={why} aria-label={why}><Icon name="warning" size={13} /></span>;
 
 function RowButtons({ q }: { q: number }) {
   return (
@@ -50,20 +89,29 @@ export interface PlaylistRowProps {
   showNo: boolean;
   showAlbum: boolean;
   showYear: boolean;
+  /** Play-context source id of this list (the playlist id) — tells duplicate copies apart. */
+  src?: string;
+  /** Occurrence number of this row's track among equal ids in the playlist, and how many copies there are. */
+  dup?: number;
+  dupN?: number;
+  /** Filter «подсветка» mode: this row matches the query. */
+  hit?: boolean;
 }
 
-export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showNo, showAlbum, showYear }: PlaylistRowProps) {
+export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showNo, showAlbum, showYear, src, dup, dupN, hit }: PlaylistRowProps) {
   const t = useLibrary((s) => s.tracks.get(id));
   const selected = useSelected(sel, k);
-  const [playing, q] = useRowPlayer(id);
+  const cursor = useCursorRow(sel, k);
+  const [playing, q] = useRowPlayer(id, src, dup, dupN);
+  const bad = useUnplayable(id, t?.missing);
   return (
-    <div className={rowClass('tt-row', playing, selected, t?.missing)} data-i={i} style={{ transform: `translateY(${top}px)` }}>
-      {showNo && <div className="c-no">{playing ? <Bars paused={playing === 1} /> : k + 1}</div>}
-      <div className="c-artist ellipsis">{t?.artist ?? '—'}</div>
-      <div className="c-title ellipsis">{t?.missing && <span className="c-warn" title="Файл не найден"><Icon name="warning" size={13} /></span>}{t?.title ?? 'Нет в библиотеке'}</div>
-      {showAlbum && <div className="c-album ellipsis">{t?.album}</div>}
-      {showYear && <div className="c-year">{t?.year ?? ''}</div>}
-      <div className="c-dur">{t ? formatTime(t.duration) : ''}</div>
+    <div className={rowClass('tt-row', playing, selected, cursor, !!bad) + (hit ? ' hit' : '')} data-i={i} role="row" aria-rowindex={i + 2} aria-selected={selected} aria-current={playing ? 'true' : undefined} style={{ transform: `translateY(${top}px)` }}>
+      {showNo && <div className="c-no" role="gridcell">{playing ? <Bars paused={playing === 1} /> : k + 1}</div>}
+      <div className="c-artist ellipsis" role="gridcell">{t?.artist ?? '—'}</div>
+      <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title ?? 'Нет в библиотеке'}</div>
+      {showAlbum && <div className="c-album ellipsis" role="gridcell">{t?.album}</div>}
+      {showYear && <div className="c-year" role="gridcell">{t?.year ?? ''}</div>}
+      <div className="c-dur" role="gridcell">{t ? formatTime(t.duration) : ''}</div>
       <RowButtons q={q} />
     </div>
   );
@@ -74,12 +122,14 @@ export interface AlbumRowProps { i: number; k: number; id: TrackId; sel: Selecti
 export const AlbumRow = memo(function AlbumRow({ i, k, id, sel }: AlbumRowProps) {
   const t = useLibrary((s) => s.tracks.get(id));
   const selected = useSelected(sel, k);
+  const cursor = useCursorRow(sel, k);
   const [playing, q] = useRowPlayer(id);
+  const bad = useUnplayable(id, t?.missing);
   return (
-    <div className={rowClass('al-row', playing, selected, t?.missing)} data-i={i}>
-      <div className="c-no">{playing ? <Bars paused={playing === 1} /> : (t?.trackNo ?? k + 1)}</div>
-      <div className="c-title ellipsis">{t?.missing && <span className="c-warn" title="Файл не найден"><Icon name="warning" size={13} /></span>}{t?.title}</div>
-      <div className="c-dur">{t ? formatTime(t.duration) : ''}</div>
+    <div className={rowClass('al-row', playing, selected, cursor, !!bad)} data-i={i} role="row" aria-rowindex={i + 1} aria-selected={selected} aria-current={playing ? 'true' : undefined}>
+      <div className="c-no" role="gridcell">{playing ? <Bars paused={playing === 1} /> : (t?.trackNo ?? k + 1)}</div>
+      <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title}</div>
+      <div className="c-dur" role="gridcell">{t ? formatTime(t.duration) : ''}</div>
       <RowButtons q={q} />
     </div>
   );

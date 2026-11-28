@@ -32,7 +32,7 @@ export interface Palette {
 let cached: Palette | null = null;
 const themeListeners = new Set<() => void>();
 
-/** Current theme colours (cached until <html data-style|data-mode> changes). */
+/** Current theme colours (cached until <html data-style|data-mode|data-accent> changes; data-accent = «Акцент из обложки», lib/coverAccent.ts). */
 export function palette(): Palette {
   if (cached) return cached;
   const cs = getComputedStyle(document.documentElement);
@@ -52,7 +52,7 @@ export function onThemeChange(fn: () => void): () => void {
 
 if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
   new MutationObserver(() => { cached = null; for (const f of themeListeners) f(); })
-    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-style', 'data-mode'] });
+    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-style', 'data-mode', 'data-accent'] });
 }
 
 // ---------------------------------------------------------------- sizing

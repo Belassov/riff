@@ -11,8 +11,9 @@ import { toast } from '@/store/ui';
 export const SLEEP_PRESETS = [15, 30, 45, 60, 90];
 const FADE_S = 20;
 
-interface SleepState { endsAt: number | null }
-export const useSleep = create<SleepState>(() => ({ endsAt: null }));
+/** `minutes` = the preset the running timer was started with (null once it was extended, or when off). */
+interface SleepState { endsAt: number | null; minutes: number | null }
+export const useSleep = create<SleepState>(() => ({ endsAt: null, minutes: null }));
 
 let timer: ReturnType<typeof setInterval> | undefined;
 let fade: { from: number; last: number } | null = null;
@@ -20,7 +21,7 @@ let fade: { from: number; last: number } | null = null;
 function stopTimer() {
   clearInterval(timer); timer = undefined;
   fade = null;
-  useSleep.setState({ endsAt: null });
+  useSleep.setState({ endsAt: null, minutes: null });
 }
 
 /** Cancel the timer; when a fade is in progress the volume goes back to where it was. */
@@ -57,9 +58,18 @@ function tick() {
 export function startSleep(minutes: number) {
   if (fade) void api.setVolume(fade.from);
   stopTimer();
-  useSleep.setState({ endsAt: Date.now() + minutes * 60_000 });
+  useSleep.setState({ endsAt: Date.now() + minutes * 60_000, minutes });
   timer = setInterval(tick, 250);
   toast(`Таймер сна: пауза через ${minutes} мин`);
+}
+
+/** Push the end of a running timer back by `minutes` (starts one when none runs). A fade in progress is undone. */
+export function extendSleep(minutes: number) {
+  const end = useSleep.getState().endsAt;
+  if (end == null) { startSleep(minutes); return; }
+  if (fade) { void api.setVolume(fade.from); fade = null; }
+  useSleep.setState({ endsAt: end + minutes * 60_000, minutes: null });
+  toast(`Таймер сна: ещё ${minutes} мин`);
 }
 
 /** «12:34» left, or '' when off. */

@@ -3,7 +3,6 @@
  * spectrum + stereo VU (72 px) · tabs «Очередь · N» / «Эквалайзер» + context action · tab content (scroll).
  */
 import { memo } from 'react';
-import { api } from '@/api';
 import { goToPlaying } from '@/actions';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
@@ -12,8 +11,10 @@ import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
 import { openOverlay } from '@/store/ui';
+import { openNpFull } from '@/features/nowplaying-full/store';
 import { EqTab } from './EqTab';
 import { QueueTab } from './QueueTab';
+import { clearQueue } from './queueActions';
 import { Viz } from './Viz';
 import './nowplaying.css';
 
@@ -35,13 +36,13 @@ export function RightPanel() {
           </div>
         )}
       </div>
-      <div className="np-tabs">
-        <button className={`tab np-tab ${tab === 'queue' ? 'active' : ''}`} onClick={() => useSettings.getState().set({ rightTab: 'queue' })}>
+      <div className="np-tabs" role="tablist" aria-label="Панель «Сейчас играет»">
+        <button role="tab" aria-selected={tab === 'queue'} className={`tab np-tab ${tab === 'queue' ? 'active' : ''}`} onClick={() => useSettings.getState().set({ rightTab: 'queue' })}>
           Очередь{queueLen ? <span className="mono np-tab-n"> · {queueLen}</span> : null}
         </button>
-        <button className={`tab np-tab ${tab === 'eq' ? 'active' : ''}`} onClick={() => useSettings.getState().set({ rightTab: 'eq' })}>Эквалайзер</button>
+        <button role="tab" aria-selected={tab === 'eq'} className={`tab np-tab ${tab === 'eq' ? 'active' : ''}`} onClick={() => useSettings.getState().set({ rightTab: 'eq' })}>Эквалайзер</button>
         {tab === 'queue' ? (
-          queueLen > 0 && <button className="np-action" onClick={() => void api.setQueue([])}>Очистить</button>
+          queueLen > 0 && <button className="np-action" title="Очистить очередь (можно вернуть)" onClick={() => void clearQueue()}>Очистить</button>
         ) : (
           <button className="np-action" onClick={() => openOverlay('eq')}>Развернуть</button>
         )}
@@ -53,7 +54,8 @@ export function RightPanel() {
 
 const NowPlayingInfo = memo(function NowPlayingInfo() {
   const showCover = useSettings((s) => s.panels.cover);
-  const coverSize = useSettings((s) => s.rightWidth) - 32;
+  // Thumbnail size in 32px steps: dragging the splitter must not request a new cover URL (and re-render) per pixel.
+  const coverSize = useSettings((s) => Math.ceil((s.rightWidth - 32) / 32) * 32);
   const trackId = usePlayer((s) => s.trackId);
   const t = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
   if (!t) {
@@ -70,7 +72,7 @@ const NowPlayingInfo = memo(function NowPlayingInfo() {
   return (
     <>
       {showCover && (
-        <button key={t.coverKey ?? `ph:${t.albumId}`} className="np-cover" title="Перейти к играющему (Ctrl J)" onClick={goToPlaying}>
+        <button key={t.coverKey ?? `ph:${t.albumId}`} className="np-cover" title="Перейти к играющему (Ctrl J) · двойной клик — на весь экран (F11)" onClick={goToPlaying} onDoubleClick={openNpFull}>
           <Cover fluid coverKey={t.coverKey} size={coverSize} artist={t.artist} album={t.album} year={t.year} />
         </button>
       )}

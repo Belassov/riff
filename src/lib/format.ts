@@ -24,6 +24,22 @@ export function plural(n: number, forms: [string, string, string]): string {
 }
 export const tracksWord = (n: number) => `${n.toLocaleString('ru-RU')} ${plural(n, ['трек', 'трека', 'треков'])}`;
 
+/**
+ * Genitive after «из / у всех / до / без»: pluralGen(21, ['трека', 'треков']) → "трека", 5 → "треков".
+ * (Nominative `plural()` is wrong there: «из 7 842 трека» ✗ → «из 7 842 треков» ✓.)
+ */
+export function pluralGen(n: number, forms: [one: string, many: string]): string {
+  const a = Math.abs(n) % 100;
+  return a % 10 === 1 && a !== 11 ? forms[0] : forms[1];
+}
+/** «из 1 трека», «у всех 7 842 треков» — the count + «трек» in the genitive. */
+export const tracksGen = (n: number) => `${n.toLocaleString('ru-RU')} ${pluralGen(n, ['трека', 'треков'])}`;
+/**
+ * Count + a short participle / verb that agrees with it: tracksDone(1, 'убран', 'убрано') → «1 трек убран»,
+ * 2 → «2 трека убрано», 5 → «5 треков убрано», 21 → «21 трек убран».
+ */
+export const tracksDone = (n: number, one: string, many: string) => `${tracksWord(n)} ${plural(n, [one, many, many])}`;
+
 const khz = (sr: number) => { const k = sr / 1000; return Number.isInteger(k) ? String(k) : k.toFixed(1).replace(/\.0$/, ''); };
 const isDsd = (t: Pick<Track, 'codec'>) => t.codec.startsWith('DSD');
 

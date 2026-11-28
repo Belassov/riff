@@ -129,9 +129,24 @@ export interface PlayerState {
   queue: TrackId[];
   context: PlayContext | null;
   output: OutputInfo | null;
-  /** Non-fatal error to surface as a toast (e.g. undecodable file → skipped). */
+  /** Non-fatal error to surface as a toast (e.g. undecodable file → skipped): a short Russian message without the file path. */
   lastError: string | null;
+  /** What kind of error `lastError` is (null when there is none). */
+  lastErrorKind: PlayerErrorKind | null;
+  /** The track `lastError` is about, if it is about one. */
+  lastErrorTrackId: TrackId | null;
+  /** File path / URI `lastError` is about (never repeated inside the message). */
+  lastErrorPath: string | null;
+  /** A slow source is still being opened: `status` is already 'playing' and `trackId` is the new track, but nothing is audible yet and `position` stands still. */
+  loading: boolean;
 }
+
+/**
+ * fileNotFound — the file is gone; unsupported — cannot be opened (format / no decoder);
+ * decode — opened but damaged; deviceBusy / deviceLost / deviceFormat — output device problems;
+ * network — a non-file source is unreachable / timed out; other — anything else.
+ */
+export type PlayerErrorKind = 'fileNotFound' | 'unsupported' | 'decode' | 'deviceBusy' | 'deviceLost' | 'deviceFormat' | 'network' | 'other';
 
 /** 60 Hz while playing and subscribed. */
 export interface VizFrame {
@@ -168,7 +183,18 @@ export interface AudioSettings {
   gapless: boolean;
   /** 0 = off. Milliseconds. Ignored when gapless album playback. */
   crossfadeMs: number;
+  /** How shuffle orders a context: plain random · smart (artists/albums spread apart, tracks not
+   *  played recently a little earlier) · whole albums in random order. Default 'random'. */
+  shuffleMode: ShuffleMode;
+  /** «Автопродолжение похожими»: when the context runs out (repeat off, queue empty) the backend
+   *  appends ~20 similar tracks and keeps playing (context name gets «→ радио»). Default off. */
+  autoContinue: boolean;
 }
+
+export type ShuffleMode = 'random' | 'smart' | 'albums';
+
+/** Headphone crossfeed: a low-passed, slightly delayed share of each channel goes to the other ear. */
+export type CrossfeedLevel = 'off' | 'light' | 'medium' | 'strong';
 
 // ---- headphone correction (AutoEQ / Equalizer APO parametric profiles) ----
 
@@ -214,6 +240,8 @@ export interface HeadphoneSettings {
   strength: number;
   /** 0..1 extra scaling of filters below 200 Hz (UI «Сохранить бас» = 1 − bassStrength). */
   bassStrength: number;
+  /** Crossfeed, independent of `enabled` and of A/B (stereo output only). Default 'off'. */
+  crossfeed: CrossfeedLevel;
 }
 
 /** One entry of the AutoEQ results index (online search). */
@@ -307,8 +335,137 @@ export interface AlbumAutoEq {
   tracksTotal: number;
 }
 
+// ---- Windows integration («Система» settings tab; backend-owned, data/system.json) ----
+
+/** Global (system-wide) hotkey actions, in display order. */
+export type GlobalAction = 'playPause' | 'next' | 'prev' | 'volUp' | 'volDown' | 'toggleWindow' | 'love';
+
+export interface SystemSettings {
+  /** Master switch for the global hotkeys (work while Riff is not focused). */
+  globalHotkeys: boolean;
+  /** Action → combo in the registry format ('Ctrl+Alt+Space'); '' = not bound. */
+  globalKeys: Record<GlobalAction, string>;
+  /** Track progress on the taskbar button (paused = yellow). */
+  taskbarProgress: boolean;
+  closeToTray: boolean;
+  minimizeToTray: boolean;
+  /** Silent Windows toast on track change while Riff is not focused. */
+  trackNotifications: boolean;
+  /** Discord Rich Presence (experimental; needs discordAppId). */
+  discord: boolean;
+  discordAppId: string;
+  /** Start with Windows, hidden in the tray. */
+  autostart: boolean;
+  /** Internal: the one-time «свёрнут в трей» hint has been shown. */
+  trayHintShown: boolean;
+}
+
+export type DiscordStatus = 'off' | 'noAppId' | 'waiting' | 'connected' | 'error';
+
+/** Live state of the integration (what could not be applied and why). */
+export interface SystemStatus {
+  /** false in an E2E test instance: hotkeys, tray, autostart, notifications and Discord are not applied. */
+  active: boolean;
+  /** Action → why its combo is not working (taken by another program, unsupported key …). */
+  hotkeyErrors: Partial<Record<GlobalAction, string>>;
+  discord: DiscordStatus;
+  discordUser: string | null;
+  discordError: string | null;
+  autostartError: string | null;
+  notificationError: string | null;
+}
+
+// ---- listening history & stats (backend: riff-library history.rs; UI: src/features/stats) ----
+
+/** Time window of the stats page: last 7 / 30 / 365 days or everything. */
+export type StatsRange = 'week' | 'month' | 'year' | 'all';
+
+/** One row of a top list (artist / album / track) or of «новое за период». */
+export interface StatsEntry {
+  title: string;
+  /** Artist for albums / tracks; empty for artists. */
+  subtitle: string;
+  coverKey: string | null;
+  plays: number;
+  /** Really listened seconds. */
+  seconds: number;
+  /** Tracks: the track. Artists / albums: null. */
+  trackId: TrackId | null;
+  /** Albums: the album. Artists: their most played album (cover + fallback navigation). */
+  albumId: AlbumId | null;
+}
+
+export interface HistoryStats {
+  range: StatsRange;
+  /** Start of the window, unix ms (null = all time). */
+  from: number | null;
+  plays: number;
+  seconds: number;
+  /** Distinct tracks / artists / albums listened in the window. */
+  tracks: number;
+  artists: number;
+  albums: number;
+  topArtists: StatsEntry[];
+  topAlbums: StatsEntry[];
+  topTracks: StatsEntry[];
+  /** 7 × 24 listened seconds, index = weekday (Mon = 0) × 24 + local hour. */
+  heat: number[];
+  /** Listened seconds by quality: hi-res, other lossless, lossy. */
+  hiresSeconds: number;
+  losslessSeconds: number;
+  lossySeconds: number;
+  codecs: Array<{ codec: string; seconds: number }>;
+  /** «Новое за период»: heard for the first time ever inside the window (0 for 'all'). */
+  newTracks: number;
+  newAlbums: number;
+  newArtists: number;
+  /** Up to 8 of the new albums, most played first. */
+  newAlbumList: StatsEntry[];
+  /** Consecutive days with at least one play, ending today or yesterday; and the record. */
+  streak: number;
+  bestStreak: number;
+  /** All-time numbers (to tell "no history yet" from "nothing in this range"). */
+  totalPlays: number;
+  firstPlayAt: number | null;
+}
+
+// ---- library tools: duplicate finder ----
+
+/** Tracks that look like the same recording; `tracks` are ordered best quality first. */
+export interface DuplicateGroup {
+  tracks: Array<{ id: TrackId; /** Bytes on disk (0 for CUE virtual tracks). */ fileSize: number }>;
+}
+
+// ---- recovery: startup error screen, engine restart (src-tauri/src/lifecycle.rs, recover.rs) ----
+
+/** The backend could not start (library.sqlite corrupt / locked / from a newer Riff, or the data folder is unusable). */
+export interface StartupError {
+  kind: 'database' | 'dataDir';
+  /** Machine-readable cause: the file is damaged / from a newer Riff / held by another program / not accessible. */
+  reason: 'corrupt' | 'newerSchema' | 'locked' | 'io' | 'other';
+  /** One sentence for the user. */
+  message: string;
+  /** The underlying error text (small print). */
+  detail: string;
+  dbPath: string;
+  dataDir: string;
+  /** «Начать с новой базой» is possible (the unreadable file is moved aside, never deleted). */
+  canReset: boolean;
+  /** File name of the newest pre-migration backup (`library.sqlite.pre-v<N>-<YYYYMMDD-HHMMSS UTC>.bak`) → «Восстановить из резервной копии». */
+  backup: string | null;
+}
+
+/** `library:scanIssues`: the last scan could not read some folders / files. Nothing was removed for them; the next scan retries. */
+export interface ScanIssues { walkErrors: number; readErrors: number }
+
+/** `alive: false` = an engine thread died: transport commands do nothing until `restartEngine()`. */
+export interface EngineStatus { alive: boolean; reason: string | null }
+
 /** Events pushed from backend → UI. */
 export interface BackendEvents {
+  'engine:status': EngineStatus;
+  'startup:error': StartupError;
+  'library:scanIssues': ScanIssues;
   'player:state': PlayerState;
   'player:viz': VizFrame;
   /** Structural change (scan, roots, covers setting …). The Tauri backend sends a tiny
@@ -321,6 +478,11 @@ export interface BackendEvents {
   'playlists:changed': Playlist[];
   /** Files dropped from Explorer / opened via "Open with" were indexed. play=true → backend already started them. */
   'files:dropped': { trackIds: TrackId[]; play: boolean };
+  /** A play was added to the listening history, or the history was cleared (stats page re-fetches). */
+  'history:changed': null;
+  /** Files from Explorer hover over the window (active) / left or were dropped (active=false) → DropOverlay. */
+  'files:drag': { active: boolean; count: number };
+  'system:status': SystemStatus;
 }
 
 export type Unsubscribe = () => void;
@@ -368,7 +530,26 @@ export interface Backend {
   setPlaylistEqPreset(id: PlaylistId, preset: string | null): Promise<void>;
   /** Import .m3u/.m3u8 files as new playlists. */
   importPlaylistFiles(paths: string[]): Promise<Playlist[]>;
-  exportPlaylist(id: PlaylistId, path: string): Promise<void>;
+  /** `trackIds` = contents to write (required for smart playlists: their rule is evaluated only in the UI).
+   *  `path` comes from `pickSavePath`. The backend refuses anything but an absolute .m3u8/.m3u path in an existing
+   *  folder outside the library roots (Riff never writes into music folders). Resolves with the path written. */
+  exportPlaylist(id: PlaylistId, path: string, trackIds?: TrackId[]): Promise<string>;
+  /** New user-defined smart playlist: kind 'auto', rule `smart:<json>` (src/features/smart/evaluate.ts). */
+  createSmartPlaylist(name: string, rule: string): Promise<Playlist>;
+  /** Replace the rule of a smart playlist (built-in auto playlists are refused). */
+  setPlaylistRule(id: PlaylistId, rule: string): Promise<void>;
+
+  // ---- library tools: history / stats, duplicates, missing files ----
+  /** Aggregates for the stats page (cached in the backend until the history or library changes). */
+  historyStats(range: StatsRange): Promise<HistoryStats>;
+  /** «Вести историю прослушиваний» (default on). Off = no new history rows; existing ones stay. */
+  setHistoryEnabled(on: boolean): Promise<void>;
+  /** Delete the whole listening history (play counts / last played are not touched). */
+  clearHistory(): Promise<void>;
+  /** Groups of tracks that are the same recording (normalized artist + title, duration within 2 s). Read-only. */
+  findDuplicates(sameAlbum: boolean): Promise<DuplicateGroup[]>;
+  /** Forget tracks whose files are gone (database rows + playlist entries only). Returns how many were removed. */
+  removeMissingTracks(ids: TrackId[]): Promise<number>;
 
   // ---- player ----
   getPlayerState(): Promise<PlayerState>;
@@ -400,6 +581,9 @@ export interface Backend {
   listOutputDevices(): Promise<OutputDevice[]>;
   /** Start/stop the 60 Hz viz stream (stop when panel hidden/minimized to save CPU). */
   setVizEnabled(on: boolean): Promise<void>;
+  /** Up to `n` library tracks that sound like the seeds (oldest → newest; spectrum + loudness + genre +
+   *  year + shared playlists, artist-diverse, slightly random). Never returns the seeds or `exclude`. */
+  similarTracks(seedIds: TrackId[], n: number, exclude?: TrackId[]): Promise<TrackId[]>;
 
   // ---- headphone correction ----
   getHeadphoneSettings(): Promise<HeadphoneSettings>;
@@ -424,6 +608,32 @@ export interface Backend {
   /** Frameless always-on-top mini player (default 400×330 logical px, or `size`); off restores the window. */
   setMiniMode(on: boolean, size?: { width: number; height: number }): Promise<void>;
   pickFolder(): Promise<string | null>;
+  /** Native «Сохранить как» dialog (playlist export). null = cancelled. */
+  pickSavePath(defaultName: string): Promise<string | null>;
+
+  // ---- recovery ----
+  /** null = the backend started normally. Checked first thing at boot (main.tsx → features/startup). */
+  getStartupError(): Promise<StartupError | null>;
+  /** Try to start again; null = the backend is up now. */
+  startupRetry(): Promise<StartupError | null>;
+  /** Move the unreadable library.sqlite aside (`library.sqlite.bad-<ts>`) and start with an empty library. */
+  startupResetDatabase(): Promise<StartupError | null>;
+  /** Put the newest pre-migration backup in place of the database (the current file is moved aside, the backup is kept) and start. */
+  startupRestoreBackup(): Promise<StartupError | null>;
+  openDataFolder(): Promise<void>;
+  getEngineStatus(): Promise<EngineStatus>;
+  /** New audio engine with the same settings; the session comes back paused where it stopped. */
+  restartEngine(): Promise<EngineStatus>;
+
+  // ---- Windows integration ----
+  getSystemSettings(): Promise<SystemSettings>;
+  /** Persist (data/system.json) + apply live; resolves with the resulting status (e.g. hotkey conflicts). */
+  setSystemSettings(s: SystemSettings): Promise<SystemStatus>;
+  getSystemStatus(): Promise<SystemStatus>;
+  /** First paint done → the backend shows the window (unless started with `--minimized`: stays in the tray). */
+  uiReady(): Promise<void>;
+  /** Quit for real (also when «Закрывать в трей» is on). */
+  quitApp(): Promise<void>;
 
   on<K extends keyof BackendEvents>(event: K, cb: (payload: BackendEvents[K]) => void): Unsubscribe;
 }
