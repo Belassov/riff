@@ -31,6 +31,8 @@ import { listMeta, metaLine } from '@/features/playlist/data';
 import { AlbumRow } from '@/features/playlist/rows';
 import { flashRow, markRevealHandled, revealPending, useTrackList } from '@/features/playlist/trackList';
 import { LibraryEmpty, useLibraryIsEmpty } from './LibraryEmpty';
+import { ALBUM_SORTS, CARD_TARGET, setAlbumSort, sortAlbums, sortLabel } from './albumSort';
+import { enqueueArtist, playArtist } from './libActions';
 import '@/features/playlist/playlist.css';
 import './library.css';
 
@@ -92,6 +94,11 @@ const ArtistsColumn = memo(function ArtistsColumn({ active }: { active: string |
         const b = (e.target as Element).closest('[data-artist]') as HTMLElement | null; if (!b) return;
         const name = b.dataset.artist === '\u0000' ? null : b.dataset.artist!;
         setLib({ artist: name, albumId: null });
+      }}
+      onContextMenu={(e) => {
+        const b = (e.target as Element).closest('[data-artist]') as HTMLElement | null;
+        if (!b || b.dataset.artist === '\u0000') return;
+        e.preventDefault(); useUi.setState({ menu: { kind: 'artist', artist: b.dataset.artist!, x: e.clientX, y: e.clientY } });
       }}>
       <div className="label lib-artists-l">{t('library.artists')}</div>
       <div style={{ height: v.getTotalSize(), position: 'relative' }}>
@@ -116,7 +123,7 @@ const artistLabel = (name: string) => name || t('library.noArtist');
 
 // ───────────────────────────── album grid ─────────────────────────────
 
-const MIN_CARD = 164, COL_GAP = 18, ROW_GAP = 22, TEXT_H = 8 + 36;
+const COL_GAP = 18, ROW_GAP = 22, TEXT_H = 8 + 36;
 
 /** Album opened from the grid last — the cursor returns to it when the grid is shown again. */
 let lastOpened: AlbumId | null = null;
@@ -137,6 +144,20 @@ function openArtistMenu(anchor: Element, active: string | null) {
   useUi.setState({ menu: { kind: 'custom', x: Math.round(r.left), y: Math.round(r.bottom + 4), title: t('library.artists'), items } });
 }
 
+/** «Сортировка: …» next to the album filter (also palette «Сортировка альбомов: …»). */
+function openSortMenu(anchor: Element) {
+  const cur = useSettings.getState().albumSort;
+  const r = anchor.getBoundingClientRect();
+  const items: MenuItem[] = ALBUM_SORTS.map(([k, l]) => ({ label: t(l), mark: k === cur ? '✓' : undefined, run: () => setAlbumSort(k) }));
+  useUi.setState({ menu: { kind: 'custom', x: Math.round(r.left), y: Math.round(r.bottom + 4), title: t('library.sort.label'), items } });
+}
+
+/** Artist page «⋯» (play next, artist radio, add to playlist — overlays/ContextMenu.tsx `artistEntries`). */
+function openArtistMore(anchor: Element, artist: string) {
+  const r = anchor.getBoundingClientRect();
+  useUi.setState({ menu: { kind: 'artist', artist, x: Math.round(r.left), y: Math.round(r.bottom + 4) } });
+}
+
 function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: boolean }) {
   const t = useT();
   const albumList = useLibrary((s) => s.albumList);
@@ -144,12 +165,20 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
   const scrollKey = `lib:${artist ?? ''}`;
   const [text, setText] = useState(() => useUi.getState().filter[LIB_FILTER] ?? '');
   useEffect(() => { useUi.setState((s) => ({ filter: { ...s.filter, [LIB_FILTER]: text } })); }, [text]);
+  const sort = useSettings((s) => s.albumSort);
+  const cardSize = useSettings((s) => s.albumCardSize);
+  // «Часто слушаю» follows the play counts; every other order only the library itself.
+  const statsVersion = useLibrary((s) => (sort === 'plays' ? s.statsVersion : 0));
   const scoped = useMemo(() => {
-    if (!artist) return albumList;
-    const ids = artists.find((a) => a.name === artist)?.albumIds ?? [];
-    const m = useLibrary.getState().albums;
-    return ids.map((id) => m.get(id)!).filter(Boolean);
-  }, [albumList, artists, artist]);
+    let list = albumList;
+    if (artist) {
+      const ids = artists.find((a) => a.name === artist)?.albumIds ?? [];
+      const m = useLibrary.getState().albums;
+      list = ids.map((id) => m.get(id)!).filter(Boolean);
+    }
+    const tracks = useLibrary.getState().tracks;
+    return sortAlbums(list, sort, (id) => tracks.get(id));
+  }, [albumList, artists, artist, sort, statsVersion]);
   const albums = useMemo(() => {
     const toks = queryTokens(text);
     return toks.length ? scoped.filter((a) => matchesTokens(hayOf(a), toks)) : scoped;
@@ -172,8 +201,11 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
   const cur = curRaw < albums.length ? curRaw : -1;
   const typed = useRef({ buf: '', at: 0 });
 
-  const cols = Math.max(1, Math.floor((cw + COL_GAP) / (MIN_CARD + COL_GAP)));
-  const cardW = cw ? (cw - COL_GAP * (cols - 1)) / cols : MIN_CARD;
+  // As many columns as bring the cards closest to the chosen size — the same width gives the same cards in
+  // «Все альбомы» and on an artist page (the scroller keeps its scrollbar gutter, so it does not flip either).
+  const target = CARD_TARGET[cardSize] ?? CARD_TARGET.m;
+  const cols = Math.max(1, Math.round((cw + COL_GAP) / (target + COL_GAP)));
+  const cardW = cw ? (cw - COL_GAP * (cols - 1)) / cols : target;
   const rowH = Math.round(cardW + TEXT_H);
   const rows = Math.ceil(albums.length / cols);
   // (the real width, coarsely: Cover picks the thumbnail bucket from it — rounding up by 40 px crossed buckets)
@@ -209,6 +241,9 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
   // New filter text → start from the top of the results.
   const firstText = useRef(text);
   useEffect(() => { if (text !== firstText.current) { firstText.current = text; setCur(-1); if (scrollRef.current) scrollRef.current.scrollTop = 0; } }, [text]);
+  // New order → from the top too.
+  const firstSort = useRef(sort);
+  useEffect(() => { if (sort !== firstSort.current) { firstSort.current = sort; setCur(-1); if (scrollRef.current) scrollRef.current.scrollTop = 0; } }, [sort]);
 
   const open = (a: Album) => {
     const art = scrollRef.current?.querySelector(`[data-aid="${a.id}"] .cover`);
@@ -297,11 +332,11 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
         e.preventDefault(); useUi.setState({ menu: { kind: 'album', albumId: a.id, x, y } });
       }}
       onPointerDown={(e) => { const a = albumOf(e.target); if (a) beginTrackDrag(e, { trackIds: a.trackIds }, { label: `${a.title} · ${tracksWord(a.trackIds.length)}` }); }}>
-      <div ref={headRef} className="lib-head">
+      <div ref={headRef} className={artist != null ? 'lib-head has-actions' : 'lib-head'}>
         <div className="lib-head-l">
           {artistMenu
             ? <button className="label lib-artist-pick" aria-haspopup="menu" title={t('library.pickArtist')} onClick={(e) => { e.stopPropagation(); openArtistMenu(e.currentTarget, artist); }}>{t('library.artists')}<Icon name="chevronDown" size={12} /></button>
-            : <div className="label">{t('library.title')}</div>}
+            : <div className="label">{artist != null ? t('library.artistPage.label') : t('library.title')}</div>}
           <h1 className="h1 lib-h1">{artist ?? t('library.allAlbums')}</h1>
           <div className="lib-meta">
             {text
@@ -309,17 +344,31 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
               : t('library.meta', { albums: t('common.count.albums', { n: albums.length }), tracks: tracksWord(trackCount) })}
           </div>
         </div>
-        <label className="field lib-filter">
-          <Icon name="filter" size={14} />
-          <input value={text} placeholder={t('library.filterPlaceholder')} spellCheck={false} data-lib-filter
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && text) { e.preventDefault(); e.stopPropagation(); setText(''); }
-              else if (e.key === 'Enter' && albums[0]) { e.preventDefault(); open(albums[0]); }
-              else if (e.key === 'ArrowDown' && albums.length) { e.preventDefault(); enterGrid(); }
-            }} />
-          {text && <button className="pl-filter-x" title={t('library.clear')} onClick={() => setText('')}><Icon name="close" size={13} /></button>}
-        </label>
+        {/* artist page: one row under the title — actions on the left, sort + filter on the right */}
+        {artist != null && (
+          <div className="alb-actions lib-artist-actions">
+            <button className="btn btn-primary" onClick={() => void playArtist(artist)}><Icon name="playSmall" size={14} />{t('common.action.listen')}</button>
+            <button className="btn" onClick={() => void playArtist(artist, true)}><Icon name="shuffle" size={15} />{t('overlays.menu.shuffle')}</button>
+            <button className="btn" onClick={() => void enqueueArtist(artist)}>{t('library.album.toQueue')}</button>
+            <button className="btn alb-more" onClick={(e) => openArtistMore(e.currentTarget, artist)} title={t('library.artistPage.moreTitle')} aria-label={t('library.album.more')} aria-haspopup="menu"><Icon name="more" size={16} /></button>
+          </div>
+        )}
+        <div className="lib-tools">
+          <button className="btn btn-sm lib-sort" aria-haspopup="menu" title={t('library.sort.label')} onClick={(e) => openSortMenu(e.currentTarget)}>
+            <span className="ellipsis">{t('library.sort.button', { by: sortLabel(sort) })}</span><Icon name="chevronDown" size={12} />
+          </button>
+          <label className="field lib-filter">
+            <Icon name="filter" size={14} />
+            <input value={text} placeholder={t('library.filterPlaceholder')} spellCheck={false} data-lib-filter
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && text) { e.preventDefault(); e.stopPropagation(); setText(''); }
+                else if (e.key === 'Enter' && albums[0]) { e.preventDefault(); open(albums[0]); }
+                else if (e.key === 'ArrowDown' && albums.length) { e.preventDefault(); enterGrid(); }
+              }} />
+            {text && <button className="pl-filter-x" title={t('library.clear')} onClick={() => setText('')}><Icon name="close" size={13} /></button>}
+          </label>
+        </div>
       </div>
       {albums.length === 0 ? (
         <div className="tt-empty">

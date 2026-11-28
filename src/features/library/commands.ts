@@ -1,13 +1,17 @@
 /** Commands owned by the library feature. */
 import { t } from '@/i18n';
 import { enqueue, playTracks } from '@/actions';
-import { registerCommands } from '@/commands/registry';
+import { registerCommands, type Command } from '@/commands/registry';
 import { useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
+import { ALBUM_SORTS, CARD_SIZES, setAlbumSort, setCardSize } from './albumSort';
+import { enqueueArtist, playArtist, playArtistRadio } from './libActions';
 
 const inLibrary = () => useSettings.getState().view === 'library';
 const openAlbum = () => { const id = useUi.getState().library.albumId; return id != null ? useLibrary.getState().albums.get(id) : undefined; };
+/** Artist whose page is shown (library view, an artist chosen, no album open). */
+const openArtistName = () => { const l = useUi.getState().library; return inLibrary() && l.albumId == null ? l.artist : null; };
 
 registerCommands([
   {
@@ -41,4 +45,30 @@ registerCommands([
     enabled: () => inLibrary() && !!openAlbum(),
     run: () => { const a = openAlbum(); if (a) void enqueue(a.trackIds); },
   },
+  // the open artist page (the grid of one artist, no album open)
+  {
+    id: 'library.playArtist', title: () => t('library.cmd.playArtist'), group: 'library', keywords: () => t('library.cmd.artistKw'),
+    enabled: () => openArtistName() != null, run: () => { const a = openArtistName(); if (a != null) void playArtist(a); },
+  },
+  {
+    id: 'library.shuffleArtist', title: () => t('library.cmd.shuffleArtist'), group: 'library', keywords: () => t('library.cmd.artistKw'),
+    enabled: () => openArtistName() != null, run: () => { const a = openArtistName(); if (a != null) void playArtist(a, true); },
+  },
+  {
+    id: 'library.enqueueArtist', title: () => t('library.cmd.enqueueArtist'), group: 'library', keywords: () => t('library.cmd.artistKw'),
+    enabled: () => openArtistName() != null, run: () => { const a = openArtistName(); if (a != null) void enqueueArtist(a); },
+  },
+  {
+    id: 'library.artistRadio', title: () => t('library.cmd.artistRadio'), group: 'library', keywords: () => t('library.cmd.artistKw'),
+    enabled: () => openArtistName() != null, run: () => { const a = openArtistName(); if (a != null) void playArtistRadio(a); },
+  },
+  // album grid order / card size (the size's home is «Оформление»)
+  ...ALBUM_SORTS.map(([k, l]): Command => ({
+    id: `library.sort.${k}`, title: () => t('library.cmd.sortAlbums', { by: t(l) }), group: 'library', keywords: () => t('library.cmd.sortAlbumsKw'),
+    run: () => setAlbumSort(k),
+  })),
+  ...CARD_SIZES.map(([k, l]): Command => ({
+    id: `library.cards.${k}`, title: () => t('library.cmd.cardSize', { size: t(l) }), group: 'library', keywords: () => t('library.cmd.cardSizeKw'),
+    run: () => setCardSize(k),
+  })),
 ]);

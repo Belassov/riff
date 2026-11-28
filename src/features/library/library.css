@@ -16,6 +16,22 @@
 .lib-head{padding-bottom:20px;display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap}
 .lib-head-l{flex:1;min-width:200px}
 .lib-filter{width:200px}
+/* sort + filter wrap as one group */
+.lib-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+/* «Сортировка: Год ▾» next to the filter */
+.lib-sort{gap:4px;max-width:240px;padding:0 8px 0 10px}
+.lib-sort>.ellipsis{min-width:0}
+/* artist page: Слушать / Перемешать / В очередь / ⋯ under the meta line */
+.lib-head.has-actions{row-gap:14px;align-items:center}
+.lib-head.has-actions .lib-head-l{flex-basis:100%}
+.lib-artist-actions{flex:1 1 auto;margin-top:0}
+/* album page rows: the track artist when it differs from the album artist (compilations, feat.) */
+.al-row .c-title.al-t{display:flex;align-items:baseline;gap:0;min-width:0}
+/* the title gives way first (down to a few letters); the artist keeps up to about half the cell */
+.al-t-name{flex:0 1000 auto;min-width:4ch}
+.al-t-artist{flex:0 1 auto;min-width:0;color:var(--mu);max-width:55%}
+.al-t-artist::before{content:'\00a0·\00a0'}
+.al-row.playing .al-t-artist,.al-row.sel .al-t-artist{color:inherit;opacity:.75}
 .lib-h1{margin:6px 0 4px}
 .lib-meta{font-size:13px;line-height:18px;color:var(--mu)}
 .lib-head .label,.alb-info .label,.lib-artists-l{line-height:14px}
@@ -27,7 +43,7 @@
 .lib-card{display:flex;flex-direction:column;gap:0;padding:0;text-align:left;min-width:0;color:var(--tx);transition:transform var(--dur-2) var(--ease-out)}
 .lib-card:hover{transform:translateY(-2px)}
 /* keyboard cursor card — only while the grid (one tab stop) has focus */
-.lib-gridwrap{outline:none}
+.lib-gridwrap{outline:none;scrollbar-gutter:stable}
 .lib-card-art{outline:2px solid transparent;outline-offset:2px;transition:outline-color var(--dur-1) var(--ease-out)}
 .lib-gridwrap:focus .lib-card.cur .lib-card-art,.lib-card.cur:focus .lib-card-art{outline-color:var(--acc-fg)}
 .lib-gridwrap:focus .lib-card.cur .lib-card-t{text-decoration:underline;text-decoration-color:var(--acc-fg);text-underline-offset:3px}
@@ -61,7 +77,7 @@
 .lib-empty{flex:1;padding:72px 24px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;color:var(--mu);min-width:0}
 .lib-empty-ico{width:56px;height:56px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line2);border-radius:var(--r2);color:var(--tx);margin-bottom:4px}
 .lib-empty-bar{width:min(320px,80%);height:4px;background:var(--s3);border-radius:2px;overflow:hidden}
-.lib-empty-bar i{display:block;height:100%;background:var(--acc);transition:width .2s}
+.lib-empty-bar i{display:block;height:100%;background:var(--acc-gfx);transition:width .2s}
 .lib-empty-n{font-size:12px}
 .lib-empty-path{max-width:min(520px,90%);font-size:11px;opacity:.8}
 .lib-empty-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}

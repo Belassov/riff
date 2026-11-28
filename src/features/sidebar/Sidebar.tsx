@@ -2,10 +2,11 @@
  * Sidebar «Плейлисты» (DESIGN_BRIEF §3.2): list of playlists with mosaic / initials thumb, meta,
  * playing indicator. Click → open, double-click → play it, F2 / menu → rename, right-click → playlist
  * menu. Keyboard (sidebar focused, see commands.ts): ↑/↓ → open prev/next, Enter → focus the track
- * table, Delete → delete. Normal playlists are drop targets for dragged tracks;
+ * table, Delete → delete. Normal playlists are drop targets for dragged tracks; tracks dropped on the empty
+ * space below the list or on «+» make a new playlist of them (name asked, like «Новый плейлист…»);
  * playlists themselves can be dragged to reorder («Все треки» stays first).
  */
-import { memo, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { PlaylistId, TrackId } from '@/api/types';
 import { addToPlaylist, createPlaylist, openPlaylist, playPlaylist } from '@/actions';
@@ -14,7 +15,7 @@ import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { useT } from '@/i18n';
 import { beginDrag, useDropTarget } from '@/lib/dnd';
-import { coverSlot, initials, tracksWord } from '@/lib/format';
+import { coverSlot, initials, tracksGen, tracksWord } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { savePlaylistOrder, usePlaylists } from '@/store/playlists';
@@ -23,6 +24,7 @@ import { useUi } from '@/store/ui';
 import { firstAlbums, usePlaylistIds } from '@/features/playlist/data';
 import { moveIndices } from '@/features/playlist/selection';
 import { Bars } from '@/features/playlist/rows';
+import { createSmartFromTemplate } from '@/features/smart/quick';
 import './sidebar.css';
 
 const FIXED_FIRST = 'all';
@@ -80,18 +82,24 @@ export function Sidebar() {
     },
   });
 
+  // «+» takes dropped tracks too: a new playlist of them.
+  const addRef = useRef<HTMLButtonElement>(null);
+  useDropTarget(addRef, { accepts: (d) => d.kind === 'tracks', onDrop: (d) => { if (d.kind === 'tracks') void createPlaylist(d.trackIds); } });
+
   const pidOf = (t: EventTarget | null) => (t instanceof Element ? (t.closest('[data-pid]') as HTMLElement | null)?.dataset.pid : undefined);
 
   return (
     <div className="sb">
       <div className="sb-head">
         <span className="label">{t('sidebar.title')}</span>
-        <button className="sb-add" title={t('sidebar.addTitle')} aria-haspopup="menu"
+        <button className="sb-add" ref={addRef} title={t('sidebar.addTitle')} aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             useUi.setState({ menu: { kind: 'custom', x: r.left, y: r.bottom + 4, title: t('sidebar.createMenu'), items: [
               { label: t('sidebar.newPlaylist'), hint: 'Ctrl N', run: () => void createPlaylist() },
               { label: t('sidebar.newSmart'), run: () => runCommand('playlist.newSmart') },
+              { t: 'sep' },
+              { label: t('smart.tpl.recentName'), run: () => void createSmartFromTemplate('recent-played') },
             ] } });
           }}><Icon name="plus" size={14} /></button>
       </div>
@@ -111,12 +119,30 @@ export function Sidebar() {
         <div className="sb-ind" ref={indRef} aria-hidden />
         {ids.map((id) => <SidebarItem key={id} id={id} />)}
         {libraryEmpty && !ids.length && <div className="sb-empty">{t('sidebar.empty')}</div>}
+        <NewFromDrop />
         <div className="sb-line" ref={lineRef} />
       </div>
       <SidebarFoot />
     </div>
   );
 }
+
+/**
+ * The empty space below the last playlist (at least one item tall): dropping tracks there makes a new playlist
+ * of them. While tracks hover it, it shows the ring and «Новый плейлист из N треков».
+ */
+const NewFromDrop = memo(function NewFromDrop() {
+  const t = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  const [over, setOver] = useState(0);
+  useDropTarget(ref, {
+    accepts: (d) => d.kind === 'tracks',
+    onEnter: (d) => { if (d.kind === 'tracks') setOver(d.trackIds.length); },
+    onLeave: () => setOver(0),
+    onDrop: (d) => { setOver(0); if (d.kind === 'tracks') void createPlaylist(d.trackIds); },
+  });
+  return <div className="sb-drop" ref={ref} aria-hidden>{over > 0 && <span className="sb-drop-t"><Icon name="plus" size={13} />{t('sidebar.dropNew', { tracks: tracksGen(over) })}</span>}</div>;
+});
 
 /** Tiny footer link to the «Статистика» page (no header tab on purpose; also `view.stats` in the palette). */
 const SidebarFoot = memo(function SidebarFoot() {

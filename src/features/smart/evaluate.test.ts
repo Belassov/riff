@@ -165,7 +165,7 @@ describe('rule storage', () => {
 
 describe('builder helpers', () => {
   it('templates are valid rules', () => {
-    expect(TEMPLATES).toHaveLength(3);
+    expect(TEMPLATES).toHaveLength(4);
     for (const t of TEMPLATES) {
       expect(sanitizeRule(t.rule)).toEqual(t.rule);
       expect(t.rule.conditions.every(conditionReady)).toBe(true);
@@ -173,6 +173,7 @@ describe('builder helpers', () => {
     expect(run(TEMPLATES[0].rule)).toEqual([2, 6]); // 0 plays
     expect(run(TEMPLATES[1].rule)).toEqual([1, 6]); // hi-res
     expect(run(TEMPLATES[2].rule)).toEqual([1]); // loved + played within a year
+    expect(run(TEMPLATES[3].rule)).toEqual([1, 5]); // recently played: last 30 days, newest play first
   });
 
   it('switching the field keeps a compatible value', () => {

@@ -45,6 +45,7 @@ export function LibraryEmpty() {
         <div className="tt-empty-t">{t('library.empty.chooseTitle')}</div>
         <div className="tt-empty-s">{t('library.empty.chooseText')}</div>
         <button className="btn btn-primary tt-empty-b" onClick={() => void addLibraryFolder()}><Icon name="folder" size={15} />{t('library.empty.chooseButton')}</button>
+        <div className="tt-empty-s">{t('library.empty.chooseDrop')}</div>
         <div className="lib-empty-lang"><LanguageSelect compact /></div>
       </div>
     );

@@ -55,4 +55,9 @@ export const TEMPLATES: SmartTemplate[] = [
     id: 'loved-year', label: 'smart.tpl.lovedYear', name: 'smart.tpl.lovedYear',
     rule: { v: 1, match: 'all', conditions: [{ field: 'loved', op: 'true' }, { field: 'lastPlayed', op: 'inLast', value: 365 }], sort: { by: 'playCount', dir: 'desc' } },
   },
+  {
+    // «what was that song on Tuesday»: also one click from the sidebar «+» (createFromTemplate)
+    id: 'recent-played', label: 'smart.tpl.recent', name: 'smart.tpl.recentName',
+    rule: { v: 1, match: 'all', conditions: [{ field: 'lastPlayed', op: 'inLast', value: 30 }], sort: { by: 'lastPlayed', dir: 'desc' }, limit: { n: 200, unit: 'tracks' } },
+  },
 ];

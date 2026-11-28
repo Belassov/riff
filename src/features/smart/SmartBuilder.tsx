@@ -66,7 +66,8 @@ export function SmartBuilder() {
   });
   const applyTemplate = (id: string) => {
     const tpl = TEMPLATES.find((x) => x.id === id); if (!tpl) return;
-    setRule(structuredClone(tpl.rule)); setLimitN('');
+    const { limit, ...rest } = structuredClone(tpl.rule);
+    setRule(rest); setLimitN(limit ? String(limit.n) : ''); if (limit) setLimitUnit(limit.unit);
     if (!name.trim() || TEMPLATES.some((x) => t(x.name) === name.trim())) setName(t(tpl.name));
   };
 
