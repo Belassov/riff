@@ -29,6 +29,9 @@ describe('format', () => {
     expect(formatBadge({ codec: 'FLAC', sampleRate: 96000, bitDepth: 24, bitrate: 2000, lossless: true })).toBe('FLAC 24/96');
     expect(formatBadge({ codec: 'FLAC', sampleRate: 44100, bitDepth: 16, bitrate: 900, lossless: true })).toBe('FLAC 16/44.1');
     expect(formatBadge({ codec: 'MP3', sampleRate: 44100, bitDepth: null, bitrate: 320, lossless: false })).toBe('MP3 320');
+    // unreadable file (the scanner got no stream info)
+    expect(formatBadge({ codec: 'FLAC', sampleRate: 0, bitDepth: null, bitrate: null, lossless: true })).toBe('FLAC');
+    expect(formatTech({ codec: 'FLAC', sampleRate: 0, bitDepth: null, bitrate: null, lossless: true, channels: 2 })).toBe('FLAC · файл не читается');
   });
   it('tech', () => { expect(formatTech({ codec: 'FLAC', sampleRate: 96000, bitDepth: 24, bitrate: 1, lossless: true, channels: 2 })).toBe('FLAC · 24 бит · 96 кГц · стерео'); });
 });

@@ -1,9 +1,11 @@
 .app{height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--tx);overflow:hidden}
 .app-body{flex:1;min-height:0;display:flex}
-.app-sidebar{flex:none;background:var(--s1);display:flex;flex-direction:column;min-height:0;min-width:0}
-.app-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
+/* Side panels yield to the main area: in a narrow window they shrink (down to the splitter minimums) so the track
+   table keeps at least 460 px — a wide saved sidebar + right panel used to squeeze the title column out at 1100 px. */
+.app-sidebar{flex:0 1 auto;background:var(--s1);display:flex;flex-direction:column;min-height:0;min-width:min(190px,40%)}
+.app-main{flex:1 0 0;min-width:min(460px,100%);min-height:0;display:flex;flex-direction:column;background:var(--bg)}
 .main-view{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
-.app-right{flex:none;background:var(--s1);display:flex;flex-direction:column;min-height:0;min-width:0}
+.app-right{flex:0 1 auto;background:var(--s1);display:flex;flex-direction:column;min-height:0;min-width:min(280px,40%)}
 .splitter{width:1px;flex:none;background:var(--line2);position:relative;z-index:5;cursor:col-resize;transition:background-color var(--dur-2) var(--ease-out)}
 .splitter::after{content:"";position:absolute;inset:0 -4px}
 .splitter:hover,.splitter:active{background:var(--acc-fg)}

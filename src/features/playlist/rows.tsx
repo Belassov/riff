@@ -56,6 +56,9 @@ export function dupInfo(ids: TrackId[]): { occ: Int32Array; cnt: Int32Array } | 
   return { occ, cnt };
 }
 
+/** Row duration; «—» for a file the scanner could not measure (0 s) instead of a misleading «0:00». */
+const dur = (seconds: number) => (seconds > 0 ? formatTime(seconds) : '—');
+
 /** `playing` and `sel` are independent (a selected playing row gets a ring); `cur` = keyboard cursor row. */
 function rowClass(base: string, playing: number, selected: boolean, cursor: boolean, missing: boolean) {
   return base + (playing ? ' playing' : '') + (selected ? ' sel' : '') + (cursor ? ' cur' : '') + (missing ? ' missing' : '');
@@ -72,7 +75,7 @@ function RowButtons({ q }: { q: number }) {
   return (
     <>
       <button className={q >= 0 ? 'rb rb-q queued' : 'rb rb-q'} data-act="queue" tabIndex={-1}
-        title={q >= 0 ? `В очереди №${q + 1} — убрать` : 'Добавить в очередь'}>{q >= 0 ? q + 1 : '+'}</button>
+        title={q >= 0 ? `В очереди №${q + 1} — убрать` : 'Добавить в очередь'}>{q < 0 ? '+' : q < 99 ? q + 1 : '99+'}</button>
       <button className="rb rb-more" data-act="more" tabIndex={-1} title="Ещё…"><Icon name="more" size={16} /></button>
     </>
   );
@@ -111,7 +114,7 @@ export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showN
       <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title ?? 'Нет в библиотеке'}</div>
       {showAlbum && <div className="c-album ellipsis" role="gridcell">{t?.album}</div>}
       {showYear && <div className="c-year" role="gridcell">{t?.year ?? ''}</div>}
-      <div className="c-dur" role="gridcell">{t ? formatTime(t.duration) : ''}</div>
+      <div className="c-dur" role="gridcell">{t ? dur(t.duration) : ''}</div>
       <RowButtons q={q} />
     </div>
   );
@@ -129,7 +132,7 @@ export const AlbumRow = memo(function AlbumRow({ i, k, id, sel }: AlbumRowProps)
     <div className={rowClass('al-row', playing, selected, cursor, !!bad)} data-i={i} role="row" aria-rowindex={i + 1} aria-selected={selected} aria-current={playing ? 'true' : undefined}>
       <div className="c-no" role="gridcell">{playing ? <Bars paused={playing === 1} /> : (t?.trackNo ?? k + 1)}</div>
       <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title}</div>
-      <div className="c-dur" role="gridcell">{t ? formatTime(t.duration) : ''}</div>
+      <div className="c-dur" role="gridcell">{t ? dur(t.duration) : ''}</div>
       <RowButtons q={q} />
     </div>
   );

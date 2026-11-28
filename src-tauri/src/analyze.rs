@@ -9,6 +9,11 @@
 //! (`kick`). Album Auto-EQ curves are recomputed from the stored spectra after the first album
 //! (usually the playing one), every [`CURVES_EVERY`] albums and at the end of the pass.
 //! Progress → `library:analyze` (throttled). The engine call sits behind [`measure_album`].
+//!
+//! A track that could not be measured is stored as «analysed, failed» (not retried until the file
+//! changes) — but only when its file is there. Files that cannot be reached at that moment
+//! (unplugged drive, offline share) stay pending, their album is skipped for the rest of the pass,
+//! and three such albums in a row end the pass ([`unreachable_failures`], [`OFFLINE_ALBUMS`]).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -71,6 +76,27 @@ fn measure_album(job: &AnalysisJob) -> Measured {
         }
     }
 }
+
+/// Which tracks of a job came back without a result *because their file cannot be reached right
+/// now* (drive unplugged, network share offline, file moved a second ago). That is not a
+/// measurement: the library records a failed analysis as «done — do not retry until the file
+/// changes», so storing it would silently exclude the track (with an unplugged music drive: the
+/// whole library) from ReplayGain and Auto-EQ for good. Such tracks are left pending instead.
+/// A file that is there but cannot be decoded still counts as analysed-and-failed.
+fn unreachable_failures(job: &AnalysisJob, m: &Measured, reachable: impl Fn(&std::path::Path) -> bool) -> Vec<bool> {
+    job.tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let failed = (t.loudness && m.loudness.get(i).is_none_or(|l| l.is_none())) || (t.spectrum && m.spectra.get(i).is_none_or(|s| s.is_none()));
+            failed && !reachable(&t.path)
+        })
+        .collect()
+}
+
+/// After this many albums in a row whose files are all unreachable the pass ends (the library is
+/// offline; the next scan / start kicks a new pass).
+const OFFLINE_ALBUMS: usize = 3;
 
 // Thread priority: this thread itself runs at NORMAL priority. Only the decode + measure step is
 // in Windows background mode — the engine enters it for the duration of `analyze_album_full_with`
@@ -143,7 +169,8 @@ impl AppState {
     }
 
     /// Next album to analyse: playing album, then albums of the playing context, then the rest.
-    fn next_analysis_job(&self) -> Option<AnalysisJob> {
+    /// `skip` = albums this pass has given up on (files unreachable).
+    fn next_analysis_job(&self, skip: &std::collections::HashSet<riff_core::AlbumId>) -> Option<AnalysisJob> {
         let (cur, ctx) = {
             let s = self.last.lock();
             (s.track_id, s.context.as_ref().map(|c| c.track_ids.iter().take(500).copied().collect::<Vec<_>>()).unwrap_or_default())
@@ -154,7 +181,7 @@ impl AppState {
                 continue; // not a library track (e.g. Spotify)
             }
             if let Ok(Some(album)) = self.lib.album_of(id) {
-                if seen.insert(album) {
+                if !skip.contains(&album) && seen.insert(album) {
                     if let Ok(Some(job)) = self.lib.analysis_job(album) {
                         return Some(job);
                     }
@@ -162,7 +189,7 @@ impl AppState {
             }
         }
         let albums = self.lib.analysis_pending_albums().ok()?;
-        albums.into_iter().find_map(|a| self.lib.analysis_job(a).ok().flatten())
+        albums.into_iter().filter(|a| !skip.contains(a)).find_map(|a| self.lib.analysis_job(a).ok().flatten())
     }
 
     fn emit_analyze(&self, force: bool, last: &mut Instant) {
@@ -203,6 +230,9 @@ impl AppState {
         let t0 = Instant::now();
         let mut last = Instant::now() - Duration::from_secs(1);
         let (mut albums, mut spectra_albums, mut since_curves) = (0usize, 0usize, 0usize);
+        // albums with unreachable files (tried once per pass) / how many in a row were all gone
+        let mut skipped: std::collections::HashSet<riff_core::AlbumId> = std::collections::HashSet::new();
+        let mut offline_run = 0usize;
         // stay out of the way of startup (first paint, initial scan, cover thumbnails)
         let since = crate::logging::since_start_ms() as u64;
         if since < 15_000 {
@@ -221,7 +251,7 @@ impl AppState {
                 return; // app exit: no further album, no curve pass (the pass is resumable)
             }
             crate::recover::fault_point("analysis");
-            let Some(job) = self.next_analysis_job() else { break };
+            let Some(job) = self.next_analysis_job(&skipped) else { break };
             let name = self.lib.track(job.tracks[0].id).ok().flatten().map(|t| {
                 let who = if t.album_artist.is_empty() { t.artist } else { t.album_artist };
                 if who.is_empty() { t.album } else { format!("{who} — {}", t.album) }
@@ -229,10 +259,21 @@ impl AppState {
             self.set_status(true, AnalyzePhase::Tracks, name.clone());
             self.emit_analyze(albums == 0, &mut last);
             let m = measure_album(&job);
+            // files that are not there right now stay pending (see `unreachable_failures`)
+            let gone = unreachable_failures(&job, &m, |p| p.is_file());
+            let n_gone = gone.iter().filter(|g| **g).count();
+            if n_gone > 0 {
+                skipped.insert(job.album_id);
+                offline_run = if n_gone == job.tracks.len() { offline_run + 1 } else { 0 };
+                log::warn!("analysis: {n_gone} of {} files of album {} are not reachable right now — left for a later pass", job.tracks.len(), job.album_id);
+            } else {
+                offline_run = 0;
+            }
+            let kept = |i: usize| !gone.get(i).copied().unwrap_or(false);
             let loud: Vec<_> =
-                job.tracks.iter().zip(&m.loudness).filter(|(t, _)| t.loudness).map(|(t, l)| (t.id, *l)).collect();
+                job.tracks.iter().zip(&m.loudness).enumerate().filter(|(i, (t, _))| t.loudness && kept(*i)).map(|(_, (t, l))| (t.id, *l)).collect();
             let spec: Vec<_> =
-                job.tracks.iter().zip(&m.spectra).filter(|(t, _)| t.spectrum).map(|(t, s)| (t.id, *s)).collect();
+                job.tracks.iter().zip(&m.spectra).enumerate().filter(|(i, (t, _))| t.spectrum && kept(*i)).map(|(_, (t, s))| (t.id, *s)).collect();
             if !loud.is_empty() || !spec.is_empty() {
                 // one transaction per album: loudness + spectra together
                 match self.lib.put_analysis(job.album_id, &loud, m.album, &spec) {
@@ -257,6 +298,10 @@ impl AppState {
                 }
             }
             albums += 1;
+            if offline_run >= OFFLINE_ALBUMS {
+                log::warn!("analysis: the music files are not reachable (drive unplugged / share offline?) — pass stopped, nothing was marked as failed");
+                break;
+            }
         }
         if since_curves > 0 {
             self.set_status(true, AnalyzePhase::Curves, None);
@@ -333,6 +378,30 @@ mod tests {
         let s = m.spectra[0].unwrap();
         assert!((s.bands_db[17] + 9.0).abs() < 1.0, "{:?}", s.bands_db);
         assert!(m.spectra[1].is_none() && m.spectra[2].is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An unplugged drive must not turn the library into "analysed, failed, never retry": only a
+    /// file that is there and cannot be decoded is a failed analysis.
+    #[test]
+    fn a_file_that_is_not_there_right_now_is_not_a_failed_analysis() {
+        let dir = std::env::temp_dir().join(format!("riff-analyze-offline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (good, garbage, gone) = (dir.join("good.wav"), dir.join("garbage.flac"), dir.join("unplugged").join("x.flac"));
+        write_wav(&good, 2.0, 0.5);
+        std::fs::write(&garbage, vec![0x5Au8; 4096]).unwrap();
+        let t = |id, p: &std::path::Path, loudness, spectrum| AnalysisTrack { id, path: p.to_path_buf(), cue_start: None, cue_end: None, duration: 2.0, loudness, spectrum };
+        let job = AnalysisJob { album_id: 7, tracks: vec![t(1, &good, true, true), t(2, &garbage, true, true), t(3, &gone, true, false), t(4, &gone, false, true)] };
+        let m = measure_album(&job);
+        assert!(m.loudness[0].is_some() && m.spectra[0].is_some());
+        assert!(m.loudness[1].is_none() && m.loudness[2].is_none() && m.spectra[3].is_none());
+        assert_eq!(unreachable_failures(&job, &m, |p| p.is_file()), [false, false, true, true], "good · undecodable (stored as failed) · gone · gone");
+        // the whole drive away: everything stays pending, whatever the engine reported
+        assert_eq!(unreachable_failures(&job, &m, |_| false), [false, true, true, true], "a measured track is never dropped");
+        // a result vector that is too short (the engine failed as a whole) counts as failed
+        let none = Measured { loudness: vec![], album: None, spectra: vec![] };
+        assert_eq!(unreachable_failures(&job, &none, |p| p.is_file()), [false, false, true, true]);
+        assert_eq!(unreachable_failures(&job, &none, |_| false), [true, true, true, true]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

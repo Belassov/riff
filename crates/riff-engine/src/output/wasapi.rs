@@ -14,7 +14,7 @@
 //! `DeviceWatcher` registers an `IMMNotificationClient` so the controller can follow default-device
 //! changes in shared mode.
 
-use super::{OpenRequest, OpenedFormat, OutputError, OutputStream, PROBE_RATES};
+use super::{DeviceEvent, OpenRequest, OpenedFormat, OutputError, OutputStream, PROBE_RATES};
 use crate::dsp::{Converter, SampleFormat};
 use crate::render::Renderer;
 use anyhow::{anyhow, bail, Context};
@@ -212,7 +212,15 @@ struct Setup {
     render: IAudioRenderClient,
     event: HANDLE,
     buffer_frames: u32,
+    /// Frames between two device wake-ups (exclusive: the buffer; shared: the engine period).
+    period_frames: u32,
+    /// Stream latency reported by the device, in frames (0 when unknown).
+    latency_frames: u32,
     fmt: OpenedFormat,
+}
+
+fn hns_to_frames(hns: i64, rate: u32) -> u32 {
+    (hns.max(0) as f64 * rate as f64 / 10_000_000.0).round() as u32
 }
 
 /// A WASAPI error as a classified `OutputError` (kind + English detail for the log).
@@ -277,9 +285,10 @@ fn setup(req: &OpenRequest) -> anyhow::Result<Setup> {
             let mut r = unsafe { client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, flags, period, period, fp, None) };
             // Re-opening right after closing (rate change between tracks) can briefly report the
             // device as busy while the driver finishes releasing our previous stream.
-            for _ in 0..3 {
+            for attempt in 1..=3 {
                 match &r {
                     Err(e) if e.code() == E_IN_USE => {
+                        log::info!("WASAPI: exclusive open says the device is in use — retry {attempt}/3 in 60 ms");
                         std::thread::sleep(std::time::Duration::from_millis(60));
                         client = activate()?;
                         r = unsafe { client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, flags, period, period, fp, None) };
@@ -316,11 +325,25 @@ fn setup(req: &OpenRequest) -> anyhow::Result<Setup> {
             return Err(e);
         }
     };
+    // Diagnostics only (never fatal): the wake-up period and the latency the device reports.
+    let period_frames = match req.mode {
+        OutputMode::Exclusive => buffer_frames,
+        OutputMode::Shared => {
+            let mut def_p = 0i64;
+            match unsafe { client.GetDevicePeriod(Some(&mut def_p), None) } {
+                Ok(()) => hns_to_frames(def_p, rate),
+                Err(_) => 0,
+            }
+        }
+    };
+    let latency_frames = unsafe { client.GetStreamLatency() }.map_or(0, |hns| hns_to_frames(hns, rate));
     Ok(Setup {
         client,
         render,
         event,
         buffer_frames,
+        period_frames,
+        latency_frames,
         fmt: OpenedFormat {
             device_id: id,
             device_name: name,
@@ -395,6 +418,20 @@ pub(crate) fn open(
         };
         let mut task = 0u32;
         let mmcss = unsafe { AvSetMmThreadCharacteristicsW(windows::core::w!("Pro Audio"), &mut task) }.ok();
+        r.shared().cb.begin(s.fmt.rate, s.buffer_frames, s.period_frames, s.latency_frames);
+        log::info!(
+            "WASAPI stream: {:?} {} Hz {} ch {:?}, buffer {} frames ({:.1} ms), period {} frames ({:.1} ms), device latency {:.1} ms, MMCSS {}",
+            s.fmt.mode,
+            s.fmt.rate,
+            s.fmt.channels,
+            s.fmt.sample,
+            s.buffer_frames,
+            s.buffer_frames as f64 * 1000.0 / s.fmt.rate as f64,
+            s.period_frames,
+            s.period_frames as f64 * 1000.0 / s.fmt.rate as f64,
+            s.latency_frames as f64 * 1000.0 / s.fmt.rate as f64,
+            if mmcss.is_some() { "on" } else { "OFF" },
+        );
         // No denormal slow path on the real-time thread (silence decaying through the biquads).
         crate::dsp::flush_denormals_on_this_thread();
         // A panic in the loop is reported as a fault (the controller pauses and retries) and the
@@ -463,10 +500,16 @@ fn render_loop(s: &Setup, r: &mut Renderer, stop: &AtomicBool) -> anyhow::Result
     fill(total, 0, r)?;
     unsafe { s.client.Start().map_err(err)? };
     let mut stalls = 0u32;
+    // Callback timing (`Player::render_stats`): two QueryPerformanceCounter reads and a few
+    // relaxed atomic stores per period.
+    let mut last_wake: Option<std::time::Instant> = None;
     while !stop.load(Ordering::Acquire) {
         let w = unsafe { WaitForSingleObject(s.event, 200) };
         if stop.load(Ordering::Acquire) {
             break;
+        }
+        if r.shared().inject_fault.load(Ordering::Relaxed) && r.shared().inject_fault.swap(false, Ordering::AcqRel) {
+            return Err(typed(PlayerErrorKind::DeviceLost, "output device disconnected (simulated)"));
         }
         if w != WAIT_OBJECT_0 {
             stalls += 1;
@@ -478,12 +521,16 @@ fn render_loop(s: &Setup, r: &mut Renderer, stop: &AtomicBool) -> anyhow::Result
             continue;
         }
         stalls = 0;
+        let woke = std::time::Instant::now();
         if exclusive {
             fill(total, total, r)?;
         } else {
             let pad = unsafe { s.client.GetCurrentPadding().map_err(err)? };
             fill(total.saturating_sub(pad), pad, r)?;
         }
+        let gap = last_wake.map_or(0, |t| woke.duration_since(t).as_nanos() as u64);
+        last_wake = Some(woke);
+        r.shared().cb.record(woke.elapsed().as_nanos() as u64, gap);
     }
     Ok(())
 }
@@ -493,11 +540,14 @@ fn render_loop(s: &Setup, r: &mut Renderer, stop: &AtomicBool) -> anyhow::Result
 
 #[windows_core::implement(IMMNotificationClient)]
 struct Notif {
-    tx: Sender<()>,
+    tx: Sender<DeviceEvent>,
 }
 
 impl IMMNotificationClient_Impl for Notif_Impl {
-    fn OnDeviceStateChanged(&self, _id: &PCWSTR, _state: DEVICE_STATE) -> windows::core::Result<()> {
+    fn OnDeviceStateChanged(&self, _id: &PCWSTR, state: DEVICE_STATE) -> windows::core::Result<()> {
+        if state == DEVICE_STATE_ACTIVE {
+            let _ = self.tx.try_send(DeviceEvent::Activated);
+        }
         Ok(())
     }
     fn OnDeviceAdded(&self, _id: &PCWSTR) -> windows::core::Result<()> {
@@ -508,7 +558,7 @@ impl IMMNotificationClient_Impl for Notif_Impl {
     }
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _id: &PCWSTR) -> windows::core::Result<()> {
         if flow == eRender && role == eConsole {
-            let _ = self.tx.try_send(());
+            let _ = self.tx.try_send(DeviceEvent::DefaultChanged);
         }
         Ok(())
     }
@@ -525,7 +575,7 @@ pub(crate) struct DeviceWatcher {
 }
 
 impl DeviceWatcher {
-    pub fn new(tx: Sender<()>) -> anyhow::Result<DeviceWatcher> {
+    pub fn new(tx: Sender<DeviceEvent>) -> anyhow::Result<DeviceWatcher> {
         let c = com();
         let en = enumerator()?;
         let client: IMMNotificationClient = Notif { tx }.into();

@@ -29,6 +29,7 @@ pub mod cue;
 pub mod db;
 pub mod dupes;
 pub mod f2k;
+pub mod ffprobe;
 pub mod fsguard;
 pub mod history;
 pub mod loudness;
@@ -492,15 +493,26 @@ impl Library {
         Ok(())
     }
 
-    /// Count a play: `play_count += 1`, `last_played = now`.
+    /// Count a play that happened now: `play_count += 1`, `last_played = now`.
+    /// (The app calls [`record_play_at`](Self::record_play_at) when a play *counts* — the scrobble
+    /// rule of `history::counts_as_play` — not when a track merely starts.)
     pub fn record_play(&self, id: TrackId) -> Result<()> {
-        let now = util::now_ms();
-        self.writer().execute("UPDATE tracks SET play_count=play_count+1, last_played=?2 WHERE id=?1", params![id, now])?;
+        self.record_play_at(id, util::now_ms()).map(|_| ())
+    }
+
+    /// Count a play that began at `at` (unix ms): `play_count += 1`; `last_played` moves forward
+    /// to `at` (never backwards — plays can be reported out of order). Returns whether the track
+    /// exists.
+    pub fn record_play_at(&self, id: TrackId, at: i64) -> Result<bool> {
+        let n = self.writer().execute(
+            "UPDATE tracks SET play_count=play_count+1, last_played=MAX(COALESCE(last_played, 0), ?2) WHERE id=?1",
+            params![id, at],
+        )?;
         self.patch_track(id, |t| {
             t.play_count += 1;
-            t.last_played = Some(now);
+            t.last_played = Some(t.last_played.unwrap_or(0).max(at));
         });
-        Ok(())
+        Ok(n > 0)
     }
 
     // ------------------------------------------------------------ waveforms
@@ -672,6 +684,12 @@ impl Library {
 
     /// Import one playlist file. `name`/`eq_preset` override what the file says.
     pub fn import_m3u(&self, path: &Path, name: Option<&str>, eq_preset: Option<&str>) -> Result<(Playlist, M3uImportStats)> {
+        // A playlist is text: 100 000 entries are ≈ 15 MB. Anything that merely has the extension
+        // (a renamed video dropped on the window) must not be slurped into memory.
+        let size = std::fs::metadata(path)?.len();
+        if size > playlists::MAX_PLAYLIST_FILE_BYTES {
+            return Err(anyhow!("{}: not a playlist ({} MB)", path.display(), size >> 20));
+        }
         let text = playlists::decode_playlist_bytes(&std::fs::read(path)?);
         let m = playlists::parse_m3u(&text, path.parent().unwrap_or(Path::new(".")));
         let mut stats = M3uImportStats { entries: m.entries.len(), ..Default::default() };

@@ -78,6 +78,12 @@ mod imp {
             let _ = self.smtc.SetPlaybackStatus(s);
         }
 
+        /// «Changing»: the next track is selected but not audible yet (a slow source is still
+        /// being opened) — Windows does not run the position forward in this state.
+        pub fn set_changing(&self) {
+            let _ = self.smtc.SetPlaybackStatus(MediaPlaybackStatus::Changing);
+        }
+
         pub fn set_meta(&self, m: &NowPlayingMeta) -> windows::core::Result<()> {
             let u = self.smtc.DisplayUpdater()?;
             u.SetType(MediaPlaybackType::Music)?;

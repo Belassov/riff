@@ -42,7 +42,7 @@ export interface SmartTemplate { id: string; label: string; name: string; rule: 
 /** Ready-made starting points shown in the builder (nothing is created automatically). */
 export const TEMPLATES: SmartTemplate[] = [
   {
-    id: 'unheard', label: 'Недослушанное: 0 прослушиваний', name: 'Недослушанное',
+    id: 'unheard', label: 'Ещё не слушал: 0 прослушиваний', name: 'Ещё не слушал',
     rule: { v: 1, match: 'all', conditions: [{ field: 'playCount', op: 'is', value: 0 }] },
   },
   {

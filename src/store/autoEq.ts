@@ -72,7 +72,7 @@ export function effectiveCurve(info: AlbumAutoEq | null, strength: number): Auto
 }
 
 /** The backend words its reasons with «dB»; the UI writes «дБ» everywhere. */
-export const ruDb = (s: string) => s.replace(/(\d)\s*dB/g, '$1 дБ');
+export const ruDb = (s: string) => s.replace(/(\d)\s*dB\b/g, '$1 дБ');
 
 /** One-line explanation for tooltips. */
 export function explainLine(info: AlbumAutoEq | null): string {

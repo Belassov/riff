@@ -1,6 +1,8 @@
 /** EQ constants shared by UI, mock and (mirrored) Rust engine: crates/riff-engine/src/dsp/eq.rs */
 export const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 export const EQ_LABELS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'] as const;
+/** Band name with the unit: «31 Гц», «1 кГц» (tooltips, aria labels, the EQ modal's axis). */
+export const eqFreqLabel = (i: number) => (EQ_FREQS[i] >= 1000 ? `${EQ_FREQS[i] / 1000} кГц` : `${EQ_FREQS[i]} Гц`);
 export const EQ_MIN = -12;
 export const EQ_MAX = 12;
 export const EQ_STEP = 0.5;

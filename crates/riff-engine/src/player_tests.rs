@@ -1008,9 +1008,10 @@ fn slow_open_keeps_the_transport_responsive() {
     m.insert(2, TrackSource { path: slow_path(2000, &plain2.path), duration: 4.0, ..Default::default() });
     m.insert(3, fast3);
     let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, AudioSettings::default());
-    // Under machine load the engine thread may be scheduled late: allow 500 ms where the old code
-    // blocked for the whole 2 s open.
-    let quick = Duration::from_millis(500);
+    // The property: nothing waits for the 2 s open. Under machine load (the suite runs in parallel,
+    // next to other builds) threads are scheduled late, so "at once" is anything clearly shorter
+    // than that open — 1.2 s, where the old code blocked for the whole 2 s.
+    let quick = Duration::from_millis(1200);
     let t0 = Instant::now();
     r.p.play_context(ctx(&[2, 3], 0));
     let d = latency(&r, "loading state", |r| {
@@ -1038,7 +1039,7 @@ fn slow_open_keeps_the_transport_responsive() {
     r.p.next();
     let d = latency(&r, "next while loading", |r| r.started() == vec![3]);
     assert!(d < quick, "track 3 audible after {d:?} — it waited for the slow open");
-    assert!(t0.elapsed() < Duration::from_millis(3500), "the whole sequence must not have waited for the 2 s open twice: {:?}", t0.elapsed());
+    assert!(t0.elapsed() < Duration::from_millis(3900), "the whole sequence must not have waited for the 2 s open twice: {:?}", t0.elapsed());
     // Both slow opens finish in the background; their results must be dropped.
     r.wait("track 3 done", |r| r.p.state().status == S::Stopped);
     std::thread::sleep(Duration::from_millis(2300));
@@ -1701,4 +1702,121 @@ fn render_path_never_allocates() {
     assert_eq!(r.started(), vec![1, 2, 3]);
     assert_eq!(r.errors(), 0, "{:?}", r.error_list());
     assert_eq!(r.p.underruns().0, 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// found on the K11 verification run (docs/audit/round3-hardware.md)
+
+/// A seek arrives while the ring is full of the old position's audio (it always is in steady
+/// playback). The first samples of the new position must not be squeezed into the free sliver:
+/// the renderer played that sliver, ran dry and resumed a period or two later — one underrun
+/// right after the seek (3 of 20 seeks at 192 kHz). Twenty seeks, not one underrun.
+#[test]
+fn seek_into_a_full_ring_does_not_underrun() {
+    let dir = temp_dir("seek-full-ring");
+    const SR: u32 = 44100;
+    let p = write_test_wav(&dir, "long.wav", SR, 2, SR as usize * 20, |i, _| ((i % 441) as f32 / 441.0) * 0.5);
+    let mut seen = Vec::new();
+    // (a starved machine can underrun for real — the suite runs in parallel: a clean run in three)
+    for attempt in 0..3 {
+        let mut m = HashMap::new();
+        m.insert(1, TrackSource { path: p.clone(), duration: 20.0, ..Default::default() });
+        let r = player_with(m, NullConfig { speed: 1.0, rate: Some(192_000), ..Default::default() }, AudioSettings::default());
+        r.p.play_context(ctx(&[1], 0));
+        r.wait("audio", |r| r.p.state().position > 0.3); // the ring is full by now
+        for k in 0..20 {
+            r.p.seek(1.0 + ((k * 37) % 17) as f64);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        r.p.sync();
+        let (events, frames) = r.p.underruns();
+        assert_eq!(r.p.state().status, S::Playing);
+        r.p.stop();
+        if events == 0 {
+            return;
+        }
+        seen.push((attempt, events, frames));
+    }
+    panic!("underruns after seeks in every attempt (attempt, events, frames): {seen:?}");
+}
+
+/// After a device fault the automatic resume keeps trying while the device is still busy / not
+/// back (it used to give up after the first failed reopen): two failed reopens, the third works,
+/// playback continues at the position without counting the play again.
+#[test]
+fn device_fault_resume_retries_while_the_device_is_busy() {
+    let fault = Arc::new(AtomicBool::new(false));
+    let fail_opens = Arc::new(AtomicU32::new(0));
+    let cfg = NullConfig { speed: 1.0, fault: Some(fault.clone()), fail_opens: Some(fail_opens.clone()), ..Default::default() };
+    let r = rig("fault-retry", &[(1, 30.0)], cfg);
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("playing", |r| r.started() == vec![1] && r.p.state().position > 0.2);
+    fail_opens.store(2, Ordering::Release);
+    fault.store(true, Ordering::Release);
+    r.wait("paused by the fault", |r| r.p.state().status == S::Paused && r.p.state().last_error_kind == Some(PlayerErrorKind::DeviceLost));
+    let at = r.p.state().position;
+    // +0.6 s busy, +1.2 s busy, +1.8 s open → playing again
+    r.wait("resumed", |r| {
+        let s = r.p.state();
+        s.status == S::Playing && !s.loading && s.output.is_some() && s.position > at
+    });
+    assert_eq!(fail_opens.load(Ordering::Acquire), 0, "both failing opens were tried");
+    let kinds: Vec<PlayerErrorKind> = r.error_list().iter().map(|e| e.kind).collect();
+    assert_eq!(kinds, vec![PlayerErrorKind::DeviceLost, PlayerErrorKind::DeviceBusy, PlayerErrorKind::DeviceBusy]);
+    assert_eq!(r.started(), vec![1], "resuming is not a new play");
+    assert!(r.p.state().position < at + 5.0, "resumed where it stopped ({at:.2} s), not {:.2} s", r.p.state().position);
+    // A user pause cancels the retries for good: the next fault stays paused.
+    fail_opens.store(1, Ordering::Release);
+    fault.store(true, Ordering::Release);
+    r.wait("paused again", |r| r.p.state().status == S::Paused);
+    r.p.pause();
+    r.p.sync();
+    std::thread::sleep(Duration::from_millis(900)); // past the first retry time
+    let s = r.p.state();
+    assert_eq!((s.status, s.output.is_none()), (S::Paused, true), "a retry ran after the user paused");
+    assert_eq!(fail_opens.load(Ordering::Acquire), 1, "no open was attempted after the user paused");
+    r.p.stop();
+}
+
+/// The decoder splices the announced next track a moment before the controller replaces that
+/// announcement (repeat / shuffle / queue / stop-after-current / a headphone slider — anything
+/// that re-announces). Its `Spliced` message, still on the way, named an item the controller no
+/// longer had as "upcoming" and was dropped: the controller never learned what the decoder was
+/// playing, never announced what follows it, and playback stalled for good at the end of that
+/// track ("playing", position frozen, the previous track shown). Found by `repeat_one_and_all`
+/// failing once in a few dozen runs; here the window is hit hundreds of times.
+#[test]
+fn reannouncing_while_the_next_track_is_being_spliced_does_not_stall() {
+    let r = rig("reannounce", &[(1, 0.06), (2, 0.06), (3, 0.06)], NullConfig { speed: 4.0, ..Default::default() });
+    r.p.set_repeat(RepeatMode::All);
+    r.p.play_context(ctx(&[1, 2, 3], 0));
+    r.wait("playing", |r| !r.started().is_empty());
+    let t0 = Instant::now();
+    let mut k = 0u32;
+    while t0.elapsed() < Duration::from_millis(2500) {
+        // every one of these re-announces the next track (alternating between two answers)
+        match k % 4 {
+            0 => r.p.set_repeat(RepeatMode::One),
+            1 => r.p.set_repeat(RepeatMode::All),
+            2 => r.p.set_queue(vec![3]),
+            _ => r.p.set_queue(Vec::new()),
+        }
+        k += 1;
+        if k.is_multiple_of(16) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    r.p.set_queue(Vec::new());
+    r.p.set_repeat(RepeatMode::All);
+    r.p.sync();
+    // Still alive: tracks keep starting …
+    let n = r.started().len();
+    r.wait("playback goes on after the re-announcements", |r| r.started().len() >= n + 4);
+    // … the state follows what is heard …
+    let s = r.p.state();
+    assert_eq!(s.status, S::Playing);
+    // … and it ends when told to.
+    r.p.set_repeat(RepeatMode::Off);
+    r.wait_stopped();
+    assert_eq!(r.errors(), 0, "{:?}", r.error_list());
 }

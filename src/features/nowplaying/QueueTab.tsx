@@ -210,7 +210,7 @@ export function QueueTab() {
       {!queue.length && <div className="np-empty">Очередь пуста. «+» у трека ставит его в конец очереди, Ctrl + клик по «+» — следующим. Треки можно перетащить и сюда.</div>}
       {ctxName != null && (
         <>
-          <div className="label np-next-label ellipsis">Далее из «{ctxName}»</div>
+          <div className="label np-next-label ellipsis">{ctxName ? `Далее из «${ctxName}»` : 'Далее'}</div>
           {repeatOne ? (
             <div className="np-next-note">Повтор трека: этот трек сыграет снова (R — сменить режим).</div>
           ) : shuffle ? (

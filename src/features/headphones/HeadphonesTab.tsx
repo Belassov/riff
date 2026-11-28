@@ -234,7 +234,7 @@ function SearchSection() {
         </div>
         <button className="btn btn-sm" onClick={() => void doImport()} title="ParametricEQ.txt из AutoEQ или конфиг Equalizer APO"><Icon name="folder" size={14} />Импорт файла…</button>
       </div>
-      <div className="set-hint">База AutoEQ: около 8800 моделей, список загружается с GitHub при первом поиске.</div>
+      <div className="set-hint">База AutoEQ: около 8 800 моделей, список загружается с GitHub при первом поиске.</div>
       {err && <div className="set-warn"><Icon name="warning" size={14} /><span>{err}</span></div>}
       {res && (
         <div className="hp-results" role="listbox" aria-label="Найденные профили">

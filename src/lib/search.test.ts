@@ -72,6 +72,13 @@ describe('sortOrder', () => {
     expect(sortOrder([0, 1, 2], [999, base[1], base[0]], { key: 'artist', dir: 1 }, get)).toEqual([2, 1, 0]);
     expect(sortOrder([0, 1], [999, base[0]], { key: 'year', dir: 1 }, get)).toEqual([1, 0]);
   });
+  it('puts untagged tracks (no artist / album) after the tagged ones (asc)', () => {
+    const untagged = T({ title: '15 Third Eye' });
+    const get2 = (id: number) => (id === untagged.id ? untagged : byId.get(id));
+    const ids = [untagged.id, base[1], base[0]];
+    expect(sortOrder([0, 1, 2], ids, { key: 'artist', dir: 1 }, get2)).toEqual([2, 1, 0]);
+    expect(sortOrder([0, 1, 2], ids, { key: 'album', dir: 1 }, get2)).toEqual([2, 1, 0]);
+  });
   it('pos desc reverses', () => { expect(sortOrder(all, base, { key: 'pos', dir: -1 }, get)).toEqual([4, 3, 2, 1, 0]); });
   it('year sort is stable on ties', () => { expect(sortOrder(all, base, { key: 'year', dir: 1 }, get)).toEqual([1, 0, 4, 2, 3]); });
   it('computeOrder filters then sorts', () => { expect(computeOrder(base, 'linkin', { key: 'title', dir: 1 }, get)).toEqual([4, 0]); });

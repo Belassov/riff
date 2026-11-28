@@ -6,7 +6,8 @@
  * - The query is also tried with the keyboard layout swapped (ЙЦУКЕН ↔ QWERTY), so «ыгзук» finds
  *   "super" and "ghbdtn" finds «привет». Swapped hits score slightly lower.
  * - Query = space-separated tokens, ALL must match (in any field). Per token:
- *   prefix of field (100) > word start (80) > substring (50) > subsequence starting at a word start (≤45).
+ *   prefix of field (100) > word start (80) > substring (50) > subsequence starting at a word start (≤45;
+ *   letters close together or at word starts — see MAX_GAP).
  * - Typing more characters only narrows the previous result, so the scan is restricted to the
  *   previous candidates (incremental search).
  */
@@ -47,6 +48,11 @@ export function swapLayout(s: string): string {
 const SPACE = 32;
 /** Shorter tokens only match as substrings (2-letter subsequences are noise and the slowest case). */
 const MIN_SUBSEQ = 3;
+/** Subsequence matching: letters that may be skipped between two matched letters inside a word. */
+const MAX_GAP = 2;
+/** Scratch buffers of the subsequence matcher (fields are scanned up to this length). */
+const REACH_LEN = 256;
+const REACH_A = new Uint8Array(REACH_LEN), REACH_B = new Uint8Array(REACH_LEN);
 
 /** Score one token against one normalized field. 0 = no match. */
 export function tokenScore(field: string, tok: string): number {
@@ -62,22 +68,42 @@ export function tokenScore(field: string, tok: string): number {
     return 50;
   }
   if (tok.length < MIN_SUBSEQ) return 0;
-  // Subsequence that starts at a word start: "lnkn" → "linkin park", "hbt" → "hybrid theory".
-  const c0 = tok.charCodeAt(0);
+  // Subsequence that starts at a word start: "lnkn" → "linkin park", "hbt" → "hybrid theory", "spmsv" → "supermassive".
+  // Each next letter must be close to the previous one (≤ MAX_GAP letters skipped) or start a word — letters scattered
+  // over a long title are noise («кино» used to "find" «Коррекция наушников» and an English remix title).
+  const c0 = tok.charCodeAt(0), m = Math.min(n, REACH_LEN), len = tok.length;
   let best = 0;
-  for (let s = 0; s < n; s++) {
+  for (let s = 0; s + len <= m; s++) {
     if (field.charCodeAt(s) !== c0 || (s > 0 && field.charCodeAt(s - 1) !== SPACE)) continue;
-    let i = 1, last = s, words = 1;
-    for (let j = s + 1; j < n && i < tok.length; j++) {
-      if (field.charCodeAt(j) === tok.charCodeAt(i)) {
-        if (field.charCodeAt(j - 1) === SPACE) words++;
-        last = j; i++;
+    // cur[j] = most word starts used by a match of tok[0..i] ending at j (0 = unreachable); only [lo, hi] is valid.
+    let cur = REACH_A, nxt = REACH_B, lo = s, hi = s;
+    cur[s] = 1;
+    for (let i = 1; i < len && lo >= 0; i++) {
+      const c = tok.charCodeAt(i);
+      let nlo = -1, nhi = -1, pm = 0;
+      for (let j = lo + 1; j < m; j++) {
+        if (j - 1 <= hi && cur[j - 1] > pm) pm = cur[j - 1];
+        nxt[j] = 0;
+        if (j - 1 - MAX_GAP > hi && field.charCodeAt(j - 1) !== SPACE && pm) { // past the reach of a gap: only word starts can match
+          const sp = field.indexOf(' ', j);
+          if (sp < 0 || sp + 1 >= m) break;
+          for (let k = j + 1; k <= sp; k++) nxt[k] = 0;
+          j = sp; continue;
+        }
+        if (field.charCodeAt(j) !== c) continue;
+        let w = 0;
+        if (field.charCodeAt(j - 1) === SPACE) w = pm ? pm + 1 : 0;
+        else for (let k = Math.max(lo, j - 1 - MAX_GAP); k < j && k <= hi; k++) if (cur[k] > w) w = cur[k];
+        if (w) { nxt[j] = w; if (nlo < 0) nlo = j; nhi = j; }
       }
+      const t = cur; cur = nxt; nxt = t; lo = nlo; hi = nhi;
     }
-    if (i < tok.length) break; // later starts only have fewer chars left
-    const span = last - s + 1;
-    const sc = Math.min(45, 12 + (24 * tok.length) / span + 3 * words);
-    if (sc > best) best = sc;
+    if (lo < 0) continue;
+    for (let e = lo; e <= hi; e++) {
+      if (!cur[e]) continue;
+      const sc = Math.min(45, 12 + (24 * len) / (e - s + 1) + 3 * cur[e]);
+      if (sc > best) best = sc;
+    }
   }
   return best;
 }

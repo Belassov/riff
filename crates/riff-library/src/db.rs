@@ -287,6 +287,12 @@ const MIGRATIONS: &[&str] = &[
 /// Schema version this build reads and writes (= number of migrations).
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
+/// The SQL that created the schema of a shipped build (tests build "old" databases from it).
+#[cfg(test)]
+pub(crate) fn shipped_schema(version: usize) -> &'static [&'static str] {
+    &MIGRATIONS[..version]
+}
+
 /// The migration that rebuilds `tracks` / `albums` (the file is compacted once after it).
 const REBUILD_VERSION: i64 = 5;
 

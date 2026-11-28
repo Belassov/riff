@@ -53,8 +53,8 @@ use crate::decoder_thread::{self, DecCmd, DecErr, DecMsg, Item, TargetFormat};
 use crate::dsp::headphone::{correction, scaled_filters};
 use crate::dsp::{replaygain_gain, volume_gain, AutoEq, CrossfeedParams, EqParams, HpParams, ParametricEq, PeqFilter, RgInfo, TrackCorr};
 use crate::opener::{self, panic_text, OpenResult};
-use crate::output::{self, choose_exclusive_rate, OpenRequest, OpenedFormat, OutputBackend, OutputError, OutputStream};
-use crate::pipeline::{ring_seconds, AudioEvent, Marker, OutCmd, Shared, CTL_CAP, MARKER_CAP};
+use crate::output::{self, choose_exclusive_rate, DeviceEvent, OpenRequest, OpenedFormat, OutputBackend, OutputError, OutputStream};
+use crate::pipeline::{ring_seconds, AudioEvent, Marker, OutCmd, RenderStats, Shared, CTL_CAP, MARKER_CAP};
 use crate::render::{Renderer, RendererInit};
 use crate::shuffle::{self, ShuffleHint};
 use crate::viz::{self, VizCmd};
@@ -81,6 +81,9 @@ const PAUSE_RELEASE: Duration = Duration::from_secs(180);
 const VOLUME_EVENT_GAP: Duration = Duration::from_millis(50);
 /// Fade-out time given to the device at shutdown (5 ms fade + what is still queued).
 const SHUTDOWN_FADE: Duration = Duration::from_millis(70);
+/// After a device fault interrupted playback: a device that (re)appears within this time resumes
+/// it (USB DAC re-plugged, switched off and on) — later it stays paused until the user plays.
+const DEVICE_WAIT: Duration = Duration::from_secs(60);
 
 /// What the engine needs to play a track. Implemented by the app (library lookup).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -210,8 +213,7 @@ enum Cmd {
     Sync(Sender<()>),
     /// Answered as soon as it is read (liveness probe).
     Ping(Sender<()>),
-    /// Tests: shorten timeouts.
-    #[cfg(test)]
+    /// Tests / `riff-play`: shorten timeouts.
     Tune { open_timeout: Option<Duration>, pause_release: Option<Duration>, next_open_timeout: Option<Duration> },
     /// Tests: panic on the engine thread while handling a command.
     #[cfg(test)]
@@ -295,9 +297,10 @@ impl Player {
                     }
                 }
                 let _alive = Alive(view2.clone());
+                decoder_thread::raise_priority();
                 let (audio_tx, audio_rx) = bounded::<AudioEvent>(256);
                 let (fault_tx, fault_rx) = unbounded::<OutputError>();
-                let (dev_tx, dev_rx) = bounded::<()>(16);
+                let (dev_tx, dev_rx) = bounded::<DeviceEvent>(16);
                 #[cfg(windows)]
                 let _watcher = match opts.backend {
                     OutputBackend::Wasapi => output::wasapi::DeviceWatcher::new(dev_tx).ok(),
@@ -333,6 +336,7 @@ impl Player {
                     cur: None,
                     spliced: VecDeque::new(),
                     upcoming: None,
+                    replaced: VecDeque::new(),
                     pending_start: None,
                     pending_open: None,
                     open_token: 0,
@@ -352,6 +356,7 @@ impl Player {
                     rng: (now_ms() as u64) | 1,
                     reopen_at: None,
                     resume_at: None,
+                    fault_at: None,
                     pause_release_at: None,
                     pause_release: PAUSE_RELEASE,
                     deferred_emit: None,
@@ -580,9 +585,31 @@ impl Player {
         }
     }
 
+    /// Device-callback timing of the output stream (diagnostics): how long a period takes on the
+    /// audio thread, the longest gap between device wake-ups, buffer / period sizes.
+    pub fn render_stats(&self) -> RenderStats {
+        self.view.shared.cb.snapshot()
+    }
+
+    /// Diagnostics (tests, `riff-play`): shorten the timeouts — user-initiated open, release of
+    /// the device after a pause (default 3 min), open of the next track.
+    #[doc(hidden)]
+    pub fn debug_tune(&self, open_timeout: Option<Duration>, pause_release: Option<Duration>, next_open_timeout: Option<Duration>) {
+        self.send(Cmd::Tune { open_timeout, pause_release, next_open_timeout })
+    }
+
+    /// Diagnostics (`riff-play`): make the running WASAPI stream fail on its next period exactly
+    /// like an unplugged device (`AUDCLNT_E_DEVICE_INVALIDATED`): fault → paused at the heard
+    /// position → automatic reopen. Nothing happens with the null output or while no stream is open
+    /// (the request then hits the next stream that opens).
+    #[doc(hidden)]
+    pub fn debug_inject_device_fault(&self) {
+        self.view.shared.inject_fault.store(true, Ordering::Release);
+    }
+
     #[cfg(test)]
     fn tune(&self, open_timeout: Option<Duration>, pause_release: Option<Duration>, next_open_timeout: Option<Duration>) {
-        self.send(Cmd::Tune { open_timeout, pause_release, next_open_timeout })
+        self.debug_tune(open_timeout, pause_release, next_open_timeout)
     }
 
     #[cfg(test)]
@@ -671,6 +698,10 @@ struct Ctl {
     cur: Option<Entry>,
     spliced: VecDeque<Entry>,
     upcoming: Option<Entry>,
+    /// Items that were announced to the decoder and then replaced by a newer announcement, with
+    /// the epoch they belonged to. The decoder may have spliced one a moment before the
+    /// replacement reached it; its `Spliced` message is then still on the way (see `dec_msg`).
+    replaced: VecDeque<(u32, Entry)>,
     /// Current track is selected but not loaded (restore / device lost): start here on play.
     pending_start: Option<f64>,
     /// Current track is being opened (`PlayerState::loading`).
@@ -700,6 +731,9 @@ struct Ctl {
     /// Playback was interrupted by a device fault / stalled stream: try to resume at this time
     /// (bounded retries).
     resume_at: Option<Instant>,
+    /// When a device fault interrupted playback (cleared by the next user transport command and
+    /// when audio is heard again) — see `waiting_for_device`.
+    fault_at: Option<Instant>,
     /// Paused with the device open: release it at this time.
     pause_release_at: Option<Instant>,
     pause_release: Duration,
@@ -721,7 +755,7 @@ impl Ctl {
         dmsg: &Receiver<DecMsg>,
         audio: &Receiver<AudioEvent>,
         faults: &Receiver<OutputError>,
-        dev: &Receiver<()>,
+        dev: &Receiver<DeviceEvent>,
     ) {
         loop {
             self.flush_sync();
@@ -741,16 +775,36 @@ impl Ctl {
                     Ok(Cmd::Shutdown) | Err(_) => return,
                     Ok(c) => self.command(c),
                 },
-                recv(audio) -> m => if let Ok(e) = m { self.audio_event(e) },
+                recv(audio) -> m => if let Ok(e) = m {
+                    // The decoder reports a splice before the spliced item can become audible,
+                    // but the two channels are not ordered against each other: with both ready
+                    // (this thread was busy, e.g. reopening the device) `select!` may hand over
+                    // `Heard` first — for an item this thread has not been told about yet, so
+                    // the track change would be lost. Decoder messages first.
+                    while let Ok(m) = dmsg.try_recv() {
+                        self.dec_msg(m);
+                    }
+                    self.audio_event(e)
+                },
                 recv(dmsg) -> m => if let Ok(m) = m { self.dec_msg(m) },
                 recv(faults) -> m => if let Ok(f) = m { self.fault(f) },
-                recv(dev) -> m => if m.is_ok() {
-                    if self.follows_default() {
-                        self.reopen_at = Some(Instant::now() + Duration::from_millis(400));
-                    } else if self.resume_at.is_some() && self.audio.device_id.is_none() {
-                        // Lost the device, Windows picked a new default: resume there soon.
-                        self.resume_at = Some(Instant::now() + Duration::from_millis(400));
+                recv(dev) -> m => match m {
+                    Ok(DeviceEvent::DefaultChanged) => {
+                        if self.follows_default() {
+                            self.reopen_at = Some(Instant::now() + Duration::from_millis(400));
+                        } else if self.audio.device_id.is_none() && (self.resume_at.is_some() || self.waiting_for_device()) {
+                            // Lost the device, Windows picked a new default: resume there soon.
+                            self.resume_at = Some(Instant::now() + Duration::from_millis(400));
+                        }
                     }
+                    Ok(DeviceEvent::Activated) => {
+                        // An endpoint came (back) to life — the DAC was re-plugged / switched on
+                        // again shortly after it took playback down: pick up where it stopped.
+                        if self.waiting_for_device() {
+                            self.resume_at = Some(Instant::now() + Duration::from_millis(400));
+                        }
+                    }
+                    Err(_) => {}
                 },
                 default(timeout) => self.timers(),
             }
@@ -1064,6 +1118,17 @@ impl Ctl {
         self.audio.device_id.is_none() && self.audio.mode == OutputMode::Shared && self.out.is_some()
     }
 
+    /// Playback was taken down by a device fault a moment ago and is still parked there: a
+    /// device (re)appearing now may resume it. Bounded in time — music must not start by itself
+    /// when the DAC is plugged back in an hour later.
+    fn waiting_for_device(&self) -> bool {
+        self.fault_at.is_some_and(|t| t.elapsed() < DEVICE_WAIT)
+            && self.st.status == PlaybackStatus::Paused
+            && self.pending_start.is_some()
+            && self.out.is_none()
+            && self.pending_open.is_none()
+    }
+
     // ---- order / next computation ----------------------------------------------------------
 
     fn rebuild_order(&mut self) {
@@ -1216,8 +1281,22 @@ impl Ctl {
         }
         let entry = self.pick_next(base.1, base.2);
         let item = entry.as_ref().map(|e| self.item(e));
-        self.upcoming = entry;
+        self.set_upcoming(entry);
         let _ = self.dec_tx.send(DecCmd::SetNext { after_seq: base.0, item });
+    }
+
+    /// Replace the announced next item. The one it replaces is remembered for a while: the
+    /// decoder works ahead of this thread and may already have spliced it.
+    fn set_upcoming(&mut self, entry: Option<Entry>) {
+        if let Some(old) = self.upcoming.take() {
+            if entry.as_ref().is_none_or(|e| e.seq != old.seq) {
+                if self.replaced.len() >= 8 {
+                    self.replaced.pop_front();
+                }
+                self.replaced.push_back((self.epoch, old));
+            }
+        }
+        self.upcoming = entry;
     }
 
     /// The entry that follows (`origin`, `track`) at a natural track end. A track the library no
@@ -1261,10 +1340,27 @@ impl Ctl {
 
     // ---- output lifecycle ------------------------------------------------------------------
 
+    /// Close the device. Audio that is audible right now is faded out first (5 ms, in the
+    /// renderer) and given time to leave the device buffer: a stream cut in the middle of the
+    /// waveform pops — in exclusive mode straight into the DAC (stop, a manual skip to a track
+    /// with another sample rate, a device / mode change). Costs nothing when nothing is audible
+    /// (paused, the natural end of a track, a fade that already finished).
     fn close_output(&mut self) {
+        if self.out.is_some() && self.view.shared.heard().4 {
+            self.out_cmd(OutCmd::Pause);
+            std::thread::sleep(SHUTDOWN_FADE);
+        }
+        self.drop_output();
+    }
+
+    /// Close the device at once (it failed, or its state is unknown after a panic).
+    fn drop_output(&mut self) {
         self.pause_release_at = None;
         if let Some(o) = self.out.take() {
             o.stream.close();
+            // The output thread is gone (joined): nothing is audible any more. (Otherwise the
+            // flag keeps the dead stream's last value until the next stream renders.)
+            self.view.shared.publish_heard(None, false);
             let _ = self.dec_tx.send(DecCmd::Detach);
             let _ = self.viz_tx.send(VizCmd::Detach);
         }
@@ -1456,6 +1552,12 @@ impl Ctl {
             Err(e) => {
                 let err = self.source_error(cur.track_id, &cur.src.path, &e, Phase::Open);
                 self.report(err);
+                if e.downcast_ref::<opener::OpenerBusy>().is_some() {
+                    // Sixteen opens are hanging (a dead share / network): this track was never
+                    // even tried. Skipping on would run through the whole queue the same way —
+                    // stay on it, paused.
+                    return self.park(po.pos, true);
+                }
                 return self.open_failed(&cur, po, false);
             }
         };
@@ -1464,7 +1566,15 @@ impl Ctl {
         if let Err(e) = self.ensure_output(&info) {
             let err = self.device_error(OutputError::of(&e), true);
             self.report(err);
-            return self.park(po.pos, false);
+            self.park(po.pos, false);
+            if po.stay && self.fault_retries < 3 {
+                // An automatic resume after a device fault, and the device is not back yet (a USB
+                // DAC re-enumerating, another application still holding it exclusively): keep
+                // trying with back-off instead of giving up after the first attempt.
+                self.fault_retries += 1;
+                self.resume_at = Some(Instant::now() + Duration::from_millis(600 * self.fault_retries as u64));
+            }
+            return;
         }
         self.epoch += 1;
         let epoch = self.epoch;
@@ -1561,6 +1671,7 @@ impl Ctl {
                     return;
                 }
                 self.fault_retries = 0;
+                self.fault_at = None;
                 if self.cur.as_ref().is_some_and(|c| c.seq == seq) {
                     let c = self.cur.as_mut().unwrap();
                     if !c.started {
@@ -1615,8 +1726,12 @@ impl Ctl {
                     return self.park(pos, true);
                 }
                 if let Some(up) = self.upcoming.take() {
-                    // Not spliced (exclusive rate change / gapless off): start it fresh.
-                    self.start(up.track_id, up.origin, 0.0, true, true, 0);
+                    // Not spliced (exclusive rate change / gapless off): start it fresh. Paused in
+                    // the last few milliseconds of the track (its tail was already in the device
+                    // buffer, so `Ended` still arrives): the next track is selected, still paused —
+                    // a pause must never turn into playback by itself.
+                    let play = self.st.status == PlaybackStatus::Playing;
+                    self.start(up.track_id, up.origin, 0.0, play, true, 0);
                 } else {
                     let ran_out = self.can_auto_continue() && self.st.queue.is_empty();
                     self.st.stop_after_current = false;
@@ -1633,14 +1748,26 @@ impl Ctl {
     fn dec_msg(&mut self, m: DecMsg) {
         match m {
             DecMsg::Spliced { seq, info } => {
-                if let Some(mut u) = self.upcoming.take() {
-                    if u.seq == seq {
-                        u.info = Some(info);
-                        self.spliced.push_back(u);
-                        self.announce_next();
-                    } else {
-                        self.upcoming = Some(u);
+                let entry = match self.upcoming.take() {
+                    Some(u) if u.seq == seq => Some(u),
+                    other => {
+                        self.upcoming = other;
+                        // Not the item announced last: one that was announced and then replaced
+                        // (repeat / shuffle / queue / stop-after-current / a settings change
+                        // re-announce) while the decoder was already splicing it. The decoder
+                        // plays it — so it is what comes next, and what follows *it* has to be
+                        // announced; the replacement never reached the decoder as such (it named
+                        // the previous item as its base). Dropping this message left the decoder
+                        // waiting forever at the end of that track: playback stalled, "playing".
+                        let epoch = self.epoch;
+                        let at = self.replaced.iter().position(|(e, r)| *e == epoch && r.seq == seq);
+                        at.and_then(|i| self.replaced.remove(i)).map(|(_, e)| e)
                     }
+                };
+                if let Some(mut u) = entry {
+                    u.info = Some(info);
+                    self.spliced.push_back(u);
+                    self.announce_next();
                 }
             }
             DecMsg::Error { seq, err, kind: DecErr::Open } => {
@@ -1660,7 +1787,9 @@ impl Ctl {
                     // A remote source failing twice in a row: the network is gone — let the
                     // current track finish instead of burning through the queue.
                     let dead_remote = is_scheme_path(&u.src.path) && self.fail_streak >= 2;
-                    let entry = if self.fail_streak > 20 || dead_remote || u.origin == Origin::Same {
+                    // (opener saturated by hanging opens: the following track would fare the same)
+                    let busy = err.downcast_ref::<opener::OpenerBusy>().is_some();
+                    let entry = if self.fail_streak > 20 || dead_remote || busy || u.origin == Origin::Same {
                         None
                     } else {
                         self.pick_next(u.origin, u.track_id)
@@ -1737,14 +1866,19 @@ impl Ctl {
         let pos = self.pending_open.as_ref().map_or_else(|| self.heard_position(), |p| p.pos);
         let was_playing = self.st.status == PlaybackStatus::Playing;
         self.cancel_open();
-        self.close_output();
+        self.drop_output(); // the stream is dead: nothing to fade
         let err = self.device_error(f, false);
         self.report(err);
         // Device invalidated (unplugged, format changed in Windows settings, exclusive grab by
         // another app…): retry a few times with back-off; a default-device change retries sooner.
-        if was_playing && self.cur.is_some() && self.fault_retries < 3 {
-            self.fault_retries += 1;
-            self.resume_at = Some(Instant::now() + Duration::from_millis(600 * self.fault_retries as u64));
+        if was_playing && self.cur.is_some() {
+            // (first fault of an interruption: a device that comes back within `DEVICE_WAIT`
+            // resumes playback even after the timed retries below have run out)
+            self.fault_at.get_or_insert_with(Instant::now);
+            if self.fault_retries < 3 {
+                self.fault_retries += 1;
+                self.resume_at = Some(Instant::now() + Duration::from_millis(600 * self.fault_retries as u64));
+            }
         }
         if self.cur.is_some() && self.st.status != PlaybackStatus::Stopped {
             self.pending_start = Some(pos);
@@ -1769,7 +1903,7 @@ impl Ctl {
         self.pause_release_at = None;
         self.deferred_emit = None;
         self.resume_on_extend = None;
-        self.close_output();
+        self.drop_output();
         self.epoch = self.epoch.wrapping_add(1);
         let _ = self.dec_tx.send(DecCmd::Stop { epoch: self.epoch });
         self.spliced.clear();
@@ -1808,7 +1942,7 @@ impl Ctl {
             self.out_cmd(OutCmd::Pause);
             std::thread::sleep(SHUTDOWN_FADE);
         }
-        self.close_output();
+        self.drop_output();
         let _ = self.dec_tx.send(DecCmd::Shutdown);
         let _ = self.viz_tx.send(VizCmd::Shutdown);
         for w in self.sync_waiters.drain(..) {
@@ -1828,6 +1962,7 @@ impl Ctl {
         }
         if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Pause | Cmd::Stop | Cmd::Toggle | Cmd::Next | Cmd::Prev | Cmd::Restore(_)) {
             self.resume_at = None;
+            self.fault_at = None; // the user took over: no automatic resume any more
         }
         if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Pause | Cmd::Stop | Cmd::Toggle | Cmd::Next | Cmd::Prev | Cmd::Seek(_) | Cmd::Restore(_)) {
             self.resume_on_extend = None; // the user took over
@@ -1838,7 +1973,6 @@ impl Ctl {
             Cmd::Ping(tx) => {
                 let _ = tx.send(());
             }
-            #[cfg(test)]
             Cmd::Tune { open_timeout, pause_release, next_open_timeout } => {
                 if let Some(t) = open_timeout {
                     self.open_timeout = t;

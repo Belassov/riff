@@ -147,6 +147,11 @@ impl Renderer {
         }
     }
 
+    /// The atomics shared with the controller (the device loop records its timing there).
+    pub fn shared(&self) -> &Shared {
+        &self.shared
+    }
+
     fn drain_ctl(&mut self) {
         while let Ok(c) = self.ctl.pop() {
             match c {

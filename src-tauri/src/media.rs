@@ -41,11 +41,15 @@ pub fn sync_smtc(state: &Arc<AppState>, s: &PlayerState, track_changed: bool) {
     {
         let g = state.smtc.lock();
         let Some(smtc) = g.as_ref() else { return };
-        smtc.set_status(match s.status {
-            PlaybackStatus::Playing => Some(true),
-            PlaybackStatus::Paused => Some(false),
-            PlaybackStatus::Stopped => None,
-        });
+        if s.loading && s.status == PlaybackStatus::Playing {
+            smtc.set_changing(); // not audible yet: the system flyout must not count time
+        } else {
+            smtc.set_status(match s.status {
+                PlaybackStatus::Playing => Some(true),
+                PlaybackStatus::Paused => Some(false),
+                PlaybackStatus::Stopped => None,
+            });
+        }
         smtc.set_timeline(s.position, s.duration);
     }
     if !track_changed {

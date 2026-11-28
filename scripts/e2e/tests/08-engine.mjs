@@ -1,4 +1,7 @@
 // Engine behaviour through the real IPC: auto-advance, play counts, stop-after-current, queue order, rapid skips.
+// Play counts follow the scrobble rule (>= 50 % of the track or 4 min really listened, counted when the play ends):
+// starting a track or skipping through it does not make it "played". The counting itself is covered in
+// 40-library-tools.mjs (a short track heard to its end).
 import { test } from '../lib/test.mjs';
 
 const P = (riff) => riff.eval(() => {
@@ -19,19 +22,23 @@ async function startPlaylist(riff) {
   return pl;
 }
 
-test('auto-advance at the end of a track; the play count of the new track goes up', async ({ riff, page, assert, note }) => {
+test('auto-advance at the end of a track; tracks that were only started or skipped through are not counted as played', async ({ riff, page, assert, note }) => {
   const pl = await startPlaylist(riff);
-  const next = pl.trackIds[1];
-  const before = await track(riff, next);
+  const [first, next] = pl.trackIds;
+  const before = { first: await track(riff, first), next: await track(riff, next) };
   const a = await P(riff);
   await riff.eval((d) => window.__riffTest.api.seek(d - 3), a.dur);
   const b = await riff.poll(() => P(riff), (p) => p.id === next && p.status === 'playing' && p.pos > 0.5, { what: 'the next track playing by itself', timeout: 15_000 });
   assert.equal(b.idx, 1);
   assert.equal(b.err, null);
   assert.ok(b.pos < 6, `the next track starts from its beginning (pos ${b.pos.toFixed(1)})`);
-  // library:patch → the store has the new play count without a full reload
-  const after = await riff.poll(() => track(riff, next), (t) => t.playCount === before.playCount + 1, { what: `play count ${before.playCount} → ${before.playCount + 1}` });
-  note('auto-advanced to', `${after.title} (plays ${before.playCount} → ${after.playCount})`);
+  // the first track was heard for ~3 s, the next one has only just started: neither is a play yet
+  await riff.sleep(800); // (a wrongly counted play would have arrived as `library:patch` by now)
+  const now = { first: await track(riff, first), next: await track(riff, next) };
+  if (a.dur > 20) assert.equal(now.first.playCount, before.first.playCount, 'a track skipped to its last seconds is not counted as played');
+  assert.equal(now.next.playCount, before.next.playCount, 'a track that has just started is not counted as played');
+  const after = now.next;
+  note('auto-advanced to', `${after.title} (plays stay ${before.first.playCount} / ${before.next.playCount})`);
   // the UI followed (the playing row may be outside the virtual window only if the playlist is not shown)
   await riff.click(`.sb-item[data-pid="${pl.id}"]`);
   await riff.waitFor((title) => document.querySelector('.tt-row.playing .c-title')?.textContent.trim() === title, { arg: after.title });

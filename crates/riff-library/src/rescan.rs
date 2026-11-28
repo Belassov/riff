@@ -30,6 +30,10 @@ use std::time::Instant;
 /// Two cue positions closer than this are the same INDEX (1 frame = 1/75 s).
 const CUE_START_EPS: f64 = 0.01;
 
+/// Library setting: the one-time re-read of duration-0 rows through ffmpeg has run (`ffprobe.rs`).
+const PROBE_RETRY_KEY: &str = "ffprobe_retry";
+const PROBE_RETRY_DONE: &str = "1";
+
 fn ext_of(key: &str) -> String {
     Path::new(key).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -382,6 +386,10 @@ impl Library {
 
         // existing rows
         let existing = self.existing_rows()?;
+        // Rows that a version without the ffmpeg fallback (ffprobe.rs) left at duration 0 — files
+        // its tag reader could not parse — are read once more, by the first scan that has ffmpeg
+        // at hand. Once: what ffmpeg cannot read either stays as it is until the file changes.
+        let retry_zero = !full && crate::ffprobe::ffmpeg_path().is_some() && self.get_setting(PROBE_RETRY_KEY)?.as_deref() != Some(PROBE_RETRY_DONE);
 
         // diff
         let mut jobs: Vec<Job> = Vec::new();
@@ -403,7 +411,8 @@ impl Library {
                 Some(p) => Job::Image(f.clone(), p.clone()),
                 None => Job::Normal(f.clone()),
             };
-            if !full && scan::is_unchanged(&job, ex) {
+            let retry = retry_zero && matches!(job, Job::Normal(_)) && ex.is_some_and(|rows| rows.iter().any(|r| r.cue_index == 0 && r.in_library && r.duration <= 0.0));
+            if !full && !retry && scan::is_unchanged(&job, ex) {
                 rep.unchanged += 1;
                 let want = job.wanted();
                 for r in ex.into_iter().flatten() {
@@ -582,6 +591,9 @@ impl Library {
             let covered = |k: &str| walked.dir_covered(k);
             (rep.albums_total, rep.albums_changed) = store::rebuild_albums(&tx, &ArtScope { images: &walked.images, covered: &covered })?;
             rep.albums_ms = t3.elapsed().as_millis() as u64;
+            if retry_zero || (full && crate::ffprobe::ffmpeg_path().is_some()) {
+                crate::db::set_setting(&tx, PROBE_RETRY_KEY, Some(PROBE_RETRY_DONE))?; // (a full scan reread everything)
+            }
             tx.commit()?;
             rep.tracks_total = conn.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))? as usize;
             rep.cue_tracks = conn.query_row("SELECT COUNT(*) FROM tracks WHERE cue_index>0", [], |r| r.get::<_, i64>(0))? as usize;

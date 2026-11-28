@@ -93,8 +93,7 @@ pub(crate) enum DecCmd {
     Settings { gapless: bool, crossfade_ms: u32 },
     /// Result of an open this thread requested from `opener.rs`.
     Opened { token: u64, result: OpenResult },
-    /// Tests: shorten the open timeout.
-    #[cfg(test)]
+    /// Tests / `riff-play`: shorten the open timeout.
     Tune { open_timeout: Duration },
     Shutdown,
 }
@@ -187,7 +186,24 @@ struct St {
     /// `read_buf` holds a chunk that crosses the crossfade start and was held back; this is the
     /// current decoder's `remaining_frames()` from before that read.
     held_rem: Option<u64>,
+    /// A new epoch began (`Play`) while the ring may still be full of the previous epoch's audio
+    /// (it is, in steady playback): hold the new samples back until the renderer has thrown the
+    /// old ones away — see `primed`. Set at the time of the `Play`.
+    prime: Option<Instant>,
+    /// When the next track's open was last requested (see `NEXT_OPEN_GAP`).
+    last_next_open: Option<Instant>,
 }
+
+/// Opens of the *next* track are requested at most this often. Every re-announcement with a
+/// different item (repeat / queue / shuffle toggled back and forth) would otherwise start another
+/// opener thread at once; a burst of them hit the opener's in-flight cap, which failed the open of
+/// a perfectly good track.
+const NEXT_OPEN_GAP: Duration = Duration::from_millis(15);
+
+/// While priming, the ring is polled this often (it frees up within one device period) …
+const PRIME_POLL: Duration = Duration::from_millis(1);
+/// … but not for longer than this (a renderer that is not running must not cost a busy thread).
+const PRIME_FAST_FOR: Duration = Duration::from_millis(300);
 
 pub(crate) fn spawn(rx: Receiver<DecCmd>, self_tx: Sender<DecCmd>, msgs: Sender<DecMsg>) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
@@ -219,7 +235,9 @@ pub(crate) fn spawn(rx: Receiver<DecCmd>, self_tx: Sender<DecCmd>, msgs: Sender<
 
 /// The producer must keep a 1 s ring filled while the library scans / analyzes loudness on every
 /// core: run slightly above normal priority (the output thread itself is MMCSS "Pro Audio").
-fn raise_priority() {
+/// The engine thread uses it too: a transport command (pause, seek, next) must not wait a
+/// scheduler quantum or two behind a library scan — it does very little work per message.
+pub(crate) fn raise_priority() {
     #[cfg(windows)]
     unsafe {
         use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
@@ -269,7 +287,27 @@ impl St {
             bad_logged_seq: None,
             hold: false,
             held_rem: None,
+            prime: None,
+            last_next_open: None,
         }
+    }
+
+    /// May samples go into the ring? Not while a new epoch has just begun and the ring is still
+    /// (more than half) full of the previous epoch's audio.
+    ///
+    /// In steady playback the ring is full when a seek / a new track arrives. Its stale content is
+    /// discarded by the renderer once it has faded out (≤ one device period later). Pushing the
+    /// first new samples into whatever sliver of space is free meanwhile meant: the renderer
+    /// plays that sliver (10–90 ms), runs dry — this thread was asleep waiting for room — and
+    /// resumes one or two periods later: a dropout with two hard edges right after every seek
+    /// (found on the K11 verification run as "1 underrun, 1920 frames" per seek). So the first
+    /// samples wait until the old ones are gone and then go in in one piece, with this thread
+    /// awake and far ahead of real time.
+    fn primed(&self) -> bool {
+        if self.prime.is_none() {
+            return true;
+        }
+        self.out.as_ref().is_none_or(|o| o.ring.slots() * 2 >= o.ring.buffer().capacity())
     }
 
     /// Seconds of device audio waiting in the ring (plus what is pending for it).
@@ -295,6 +333,10 @@ impl St {
             } else if self.idle() {
                 // Nothing to produce until the controller says so: sleep (no idle wake-ups).
                 rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            } else if self.prime.is_some_and(|t| t.elapsed() < PRIME_FAST_FOR) {
+                // A new epoch waits for the renderer to discard the old audio (≤ one device
+                // period): look again soon — this wait is part of the seek latency.
+                rx.recv_timeout(PRIME_POLL)
             } else {
                 // Ring full, waiting for `SetNext` or for an open: the ring holds ≥ 1 s; 10 ms
                 // polls cost nothing (an `Opened` result wakes the thread at once anyway).
@@ -345,6 +387,9 @@ impl St {
 
     fn has_work(&self) -> bool {
         let Some(out) = self.out.as_ref() else { return false };
+        if !self.primed() {
+            return false; // the previous epoch's audio is still in the ring (see `primed`)
+        }
         let space = out.ring.slots();
         if self.pending_len() > 0 {
             return space >= self.pending_len().min(4096);
@@ -391,17 +436,25 @@ impl St {
 
     /// Move pending markers/samples into the rings. Returns false if blocked by a full ring.
     fn pump(&mut self) -> bool {
+        let primed = self.primed();
         let Some(o) = self.out.as_mut() else {
             self.pending.clear();
             self.pend_off = 0;
+            self.prime = None;
             return true;
         };
+        // Markers always go first: the renderer needs the new epoch's `Start` to know where the
+        // stale audio ends.
         while let Some(m) = o.pend_markers.front() {
             if o.markers.push(*m).is_err() {
                 break;
             }
             o.pend_markers.pop_front();
         }
+        if !primed {
+            return false; // samples wait until the renderer has discarded the previous epoch
+        }
+        self.prime = None;
         let mut avail = self.pending.len() - self.pend_off;
         if let Some(m) = o.pend_markers.front() {
             // Never let samples run past an undelivered marker.
@@ -455,6 +508,10 @@ impl St {
         if self.next.as_ref().is_none_or(|n| n.continuation || n.dec.is_some() || n.opening.is_some()) {
             return;
         }
+        if self.last_next_open.is_some_and(|t| t.elapsed() < NEXT_OPEN_GAP) {
+            return; // asked a moment ago (for an item that was replaced since): the callers retry
+        }
+        self.last_next_open = Some(Instant::now());
         let token = self.new_token();
         let n = self.next.as_mut().expect("checked above");
         n.opening = Some((token, Instant::now()));
@@ -513,7 +570,6 @@ impl St {
                 self.gapless = gapless;
                 self.xfade_ms = crossfade_ms;
             }
-            #[cfg(test)]
             DecCmd::Tune { open_timeout } => self.open_timeout = open_timeout,
             DecCmd::SetNext { after_seq, item } => {
                 // During a crossfade the decoder's "current" for planning purposes is the incoming
@@ -625,6 +681,7 @@ impl St {
         }
         self.push_marker(MarkerKind::Start { seq: item.seq, start_sec: start_sec.max(0.0), rg: item.rg, corr: item.corr });
         self.cur = Some(Active { item, dec, eof: false });
+        self.prime = Some(Instant::now());
     }
 
     fn reset_stream(&mut self) {
@@ -633,6 +690,7 @@ impl St {
         self.xfade = None;
         self.hold = false;
         self.held_rem = None;
+        self.prime = None;
         if let Some(p) = self.proc.as_mut() {
             p.reset();
         }

@@ -32,6 +32,19 @@ impl Drop for Slot {
     }
 }
 
+/// Too many opens are hanging at once (`MAX_IN_FLIGHT`): the source of *this* request was never
+/// looked at. Not the track's fault — the player must not skip on because of it.
+#[derive(Debug)]
+pub(crate) struct OpenerBusy;
+
+impl std::fmt::Display for OpenerBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "too many sources are still being opened ({MAX_IN_FLIGHT})")
+    }
+}
+
+impl std::error::Error for OpenerBusy {}
+
 /// Text of a panic payload (`&str` / `String` payloads; anything else → a placeholder).
 pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown panic".into())
@@ -42,7 +55,7 @@ pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 pub(crate) fn open_async(path: PathBuf, start: f64, end: Option<f64>, done: impl FnOnce(OpenResult) + Send + 'static) {
     if IN_FLIGHT.fetch_add(1, Ordering::AcqRel) >= MAX_IN_FLIGHT {
         IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
-        return done(Err(anyhow::anyhow!("too many sources are still being opened ({MAX_IN_FLIGHT})")));
+        return done(Err(anyhow::Error::new(OpenerBusy)));
     }
     let slot = Slot;
     // `done` must run exactly once, also when the thread cannot be spawned: park it in a cell

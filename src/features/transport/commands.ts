@@ -7,7 +7,7 @@ import { cancelSleep, SLEEP_PRESETS, startSleep, useSleep } from './sleep';
 import { toggleRemaining } from './timeMode';
 
 registerCommands([
-  { id: 'player.volumeReset', title: 'Громкость 100%', group: 'Звук', keywords: 'громкость volume сброс', run: () => api.setVolume(1) },
+  { id: 'player.volumeReset', title: 'Громкость 100 %', group: 'Звук', keywords: 'громкость volume сброс', run: () => api.setVolume(1) },
   {
     id: 'player.trackDetails', title: 'Сведения об играющем треке', group: 'Воспроизведение', keywords: 'формат битрейт теги details info',
     enabled: () => usePlayer.getState().trackId != null,

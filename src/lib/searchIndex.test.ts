@@ -63,6 +63,17 @@ describe('tokenScore', () => {
     expect(tokenScore('linkin park', 'lnkn')).toBeGreaterThan(0);
     expect(tokenScore('olinkin', 'lnkn')).toBe(0);
   });
+  it('subsequence letters stay close together or start a word (no scattered-letter noise)', () => {
+    expect(tokenScore('hybrid theory', 'hbt')).toBeGreaterThan(0);
+    expect(tokenScore('supermassive black hole', 'spmsv')).toBeGreaterThan(0);
+    expect(tokenScore('metallica', 'mtlca')).toBeGreaterThan(0);
+    // «кино» is not «КоррекцИя НаушникОв», and its layout twin "rbyj" is not "Right … Billy … Jak"
+    expect(tokenScore('коррекция наушников вкл выкл', 'кино')).toBe(0);
+    expect(tokenScore('act right feat billy dean thomas vaaal future funk squad s jak 100 remix', 'rbyj')).toBe(0);
+    expect(tokenScore('почти монохром как e ink ничего не отвлекает', 'кино')).toBe(0);
+    // a later word start can succeed where the first one fails
+    expect(tokenScore('la lnk linkin', 'lnkn')).toBeGreaterThan(0);
+  });
 });
 
 describe('SearchIndex', () => {

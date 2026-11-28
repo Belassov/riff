@@ -107,7 +107,8 @@ function buildGroups(query: string): Group[] {
       run: () => { close(); useUi.setState((s) => ({ filter: { ...s.filter, [all.id]: q } })); A.openPlaylist(all.id); },
     });
   }
-  const albums: Item[] = ix.albums.search(q, 4).map(({ item: a }) => ({
+  const albumHits = ix.albums.search(q, 4), artistHits = ix.artists.search(q, 3), playlistHits = playlistIndex().search(q, 4);
+  const albums: Item[] = albumHits.map(({ item: a }) => ({
     key: `a${a.id}`, primary: a.title, secondary: `Альбом · ${a.artist}${a.year ? ` · ${a.year}` : ''}`, right: tracksWord(a.trackIds.length),
     thumb: { kind: 'cover', coverKey: a.coverKey, artist: a.artist, album: a.title },
     run: ({ shift, ctrl }) => {
@@ -117,7 +118,7 @@ function buildGroups(query: string): Group[] {
       else A.openAlbum(a.id);
     },
   }));
-  const artists: Item[] = ix.artists.search(q, 3).map(({ item: ar }) => ({
+  const artists: Item[] = artistHits.map(({ item: ar }) => ({
     key: `r:${ar.name}`, primary: ar.name, secondary: 'Исполнитель', right: `${ar.albumIds.length} ${plural(ar.albumIds.length, ['альбом', 'альбома', 'альбомов'])}`,
     thumb: { kind: 'glyph', text: ar.name.slice(0, 1) },
     run: ({ shift, ctrl }) => {
@@ -128,7 +129,7 @@ function buildGroups(query: string): Group[] {
       else { useSettings.getState().set({ view: 'library' }); useUi.setState({ library: { artist: ar.name, albumId: null } }); }
     },
   }));
-  const playlists: Item[] = playlistIndex().search(q, 4).map(({ item: p }) => ({
+  const playlists: Item[] = playlistHits.map(({ item: p }) => ({
     key: `p:${p.id}`, primary: p.name, secondary: p.kind !== 'auto' ? 'Плейлист' : isSmartRule(p.rule) ? 'Умный плейлист' : 'Автоплейлист', right: tracksWord(resolvePlaylistIds(p).length),
     thumb: { kind: 'cover', coverKey: null, artist: '', album: p.name },
     run: ({ shift, ctrl }) => {
@@ -138,7 +139,11 @@ function buildGroups(query: string): Group[] {
       else A.openPlaylist(p.id);
     },
   }));
-  const commands = commandIndex().search(q, 5).map((h) => h.item).filter((c) => c.enabled?.() ?? true).map(commandItem);
+  // Near-ties keep the registry order (views and core actions are registered first): «экв» → «Эквалайзер и Авто-EQ»
+  // (opens it) before «Эквалайзер вкл/выкл», which only won by being one letter shorter.
+  const commandHits = commandIndex().search(q, 5).filter((h) => h.item.enabled?.() ?? true)
+    .sort((a, b) => Math.round(b.score / 2) - Math.round(a.score / 2) || a.index - b.index);
+  const commands = commandHits.map((h) => h.item).map(commandItem);
   const groups = [
     { name: 'Треки', items: tracks }, { name: 'Альбомы', items: albums }, { name: 'Исполнители', items: artists },
     { name: 'Плейлисты', items: playlists }, { name: 'Spotify', items: useSettings.getState().spotifyEnabled ? spotifyPaletteItems(q) : [] }, { name: 'Команды', items: commands },
@@ -147,6 +152,15 @@ function buildGroups(query: string): Group[] {
   const nq = normalize(q);
   const exact = groups.findIndex((g) => g.name !== 'Треки' && g.name !== 'Команды' && normalize(g.items[0].primary) === nq);
   if (exact > 0) groups.unshift(...groups.splice(exact, 1));
+  else if (exact < 0) {
+    // A command whose title starts (or has a word starting) with the query beats weaker music hits — «экв» + Enter
+    // must open the equalizer, not a track that only matched through the swapped keyboard layout or scattered letters.
+    const tokens = nq.split(' ').length || 1;
+    const top = (hits: Array<{ score: number }>) => (hits[0]?.score ?? 0) / tokens;
+    const music = Math.max(top(trackHits), top(albumHits), top(artistHits), top(playlistHits));
+    const ci = groups.findIndex((g) => g.name === 'Команды');
+    if (ci > 0 && top(commandHits) >= 76 && top(commandHits) > music + 8) groups.unshift(...groups.splice(ci, 1));
+  }
   return groups;
 }
 

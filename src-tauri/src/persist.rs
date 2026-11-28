@@ -51,10 +51,15 @@ fn write_impl(path: &Path, bytes: &[u8], keep_bak: bool) -> std::io::Result<()> 
         std::fs::create_dir_all(d)?;
     }
     let tmp = with_suffix(path, ".tmp");
-    {
-        let mut f = std::fs::File::create(&tmp)?;
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
         f.write_all(bytes)?;
-        f.sync_all()?; // the data must be on disk before the rename makes it the settings file
+        f.sync_all() // the data must be on disk before the rename makes it the settings file
+    });
+    if let Err(e) = written {
+        // full disk / pulled drive: the settings file itself is untouched; do not leave half a
+        // temp file behind (on a full disk it would hold the very space the next try needs)
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     if keep_bak && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) {
         // The previous version becomes the backup (a rename: no data is copied). A crash right
@@ -229,6 +234,26 @@ mod tests {
         write_atomic(&c, b"a").unwrap();
         write_atomic(&c, b"b").unwrap();
         assert!(!bak_path(&c).exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// The temp file cannot be written (full disk, a folder in its place): the save fails, the
+    /// settings file and its backup stay exactly as they were.
+    #[test]
+    fn failed_write_leaves_the_settings_file_alone() {
+        let d = tmp("fail");
+        let p = d.join("audio.json");
+        write_settings(&p, br#"{"v":1}"#).unwrap();
+        write_settings(&p, br#"{"v":2}"#).unwrap();
+        std::fs::create_dir(d.join("audio.json.tmp")).unwrap();
+        assert!(write_settings(&p, br#"{"v":3}"#).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), br#"{"v":2}"#);
+        assert_eq!(std::fs::read(bak_path(&p)).unwrap(), br#"{"v":1}"#);
+        // the obstacle gone → the next save works again
+        std::fs::remove_dir(d.join("audio.json.tmp")).unwrap();
+        write_settings(&p, br#"{"v":3}"#).unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), br#"{"v":3}"#);
+        assert!(!d.join("audio.json.tmp").exists());
         let _ = std::fs::remove_dir_all(d);
     }
 

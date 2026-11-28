@@ -84,6 +84,6 @@ export function interpCurve(freqs: number[], vals: number[], f: number): number 
 }
 
 const KIND: Record<PeqFilter['kind'], string> = { peaking: 'PK', lowShelf: 'LSC', highShelf: 'HSC' };
-/** Short "LSC 105 Hz −3.0 dB Q 0.70" label. */
+/** Short «LSC 105 Гц −3.0 дБ Q 0.70» label (units in Russian like everywhere else; the filter kind stays the APO code). */
 export const filterLabel = (f: PeqFilter) =>
-  `${KIND[f.kind]} ${f.freqHz >= 1000 ? `${(f.freqHz / 1000).toFixed(f.freqHz >= 10000 ? 0 : 1)} k` : Math.round(f.freqHz)}Гц ${f.gainDb > 0 ? '+' : f.gainDb < 0 ? '−' : ''}${Math.abs(f.gainDb).toFixed(1)} dB Q ${f.q.toFixed(2)}`;
+  `${KIND[f.kind]} ${f.freqHz >= 1000 ? `${(f.freqHz / 1000).toFixed(f.freqHz >= 10000 ? 0 : 1)} кГц` : `${Math.round(f.freqHz)} Гц`} ${f.gainDb > 0 ? '+' : f.gainDb < 0 ? '−' : ''}${Math.abs(f.gainDb).toFixed(1)} дБ Q ${f.q.toFixed(2)}`;

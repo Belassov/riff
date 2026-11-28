@@ -200,6 +200,9 @@ pub fn set_eq_preset(conn: &Connection, id: &str, preset: Option<&str>) -> Resul
     must_exist(conn.execute("UPDATE playlists SET eq_preset=?2 WHERE id=?1", params![id, preset])?, id)
 }
 
+/// Largest file `Library::import_m3u` reads as a playlist.
+pub const MAX_PLAYLIST_FILE_BYTES: u64 = 64 << 20;
+
 /// Result of importing one playlist file.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

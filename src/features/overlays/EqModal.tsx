@@ -5,7 +5,7 @@
 import { memo, useEffect, useRef } from 'react';
 import { api } from '@/api';
 import { Icon } from '@/components/Icon';
-import { EQ_FREQS, EQ_LABELS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP, isClipping } from '@/lib/eq';
+import { EQ_FREQS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP, eqFreqLabel, isClipping } from '@/lib/eq';
 import type { AutoEqMode } from '@/api/types';
 import { explainLine, useActiveAutoEq } from '@/store/autoEq';
 import { CUSTOM_PRESET, snapDb, useEq } from '@/store/eq';
@@ -84,10 +84,10 @@ export function EqModal() {
               <path d={path} className="eq-curve-line" />
             </svg>
             <div className="eq-sliders">
-              {eq.bands.map((v, i) => <VSlider key={i} index={i} value={v} onChange={setBand} label={`${EQ_LABELS[i]} Гц`} />)}
+              {eq.bands.map((v, i) => <VSlider key={i} index={i} value={v} onChange={setBand} label={eqFreqLabel(i)} />)}
             </div>
           </div>
-          <div className="eq-row">{EQ_FREQS.map((f, i) => <div key={f} className="eq-freq mono">{EQ_LABELS[i]}<span className="eq-unit">{f >= 1000 ? 'Гц' : ' Гц'}</span></div>)}</div>
+          <div className="eq-row">{EQ_FREQS.map((f) => <div key={f} className="eq-freq mono">{f >= 1000 ? f / 1000 : f}{f >= 1000 && <span className="eq-k">k</span>}<span className="eq-unit">{f >= 1000 ? ' кГц' : ' Гц'}</span></div>)}</div>
         </div>
       </div>
 

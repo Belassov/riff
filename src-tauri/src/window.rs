@@ -298,13 +298,33 @@ pub fn geom_on_screen(g: &WindowGeom, monitors: &[(i32, i32, u32, u32)]) -> bool
         })
 }
 
+/// Riff 0.1.0 saved the geometry of the *maximized* window as the normal one (`x = y = -8`, the
+/// size of the whole work area). Restoring that and maximizing looks right — until the user
+/// un-maximizes and gets a "normal" window that still covers the screen. For a saved rectangle
+/// that is flagged maximized and spans a whole monitor: a centred ¾-size rectangle on that
+/// monitor to use as the normal geometry instead.
+pub fn normal_geom_for_maximized(g: &WindowGeom, monitors: &[(i32, i32, u32, u32)]) -> Option<WindowGeom> {
+    if !g.maximized {
+        return None;
+    }
+    // (saved = outer position, which sits a border width outside the monitor, + client size: as
+    // wide as the monitor, a caption and a taskbar less high)
+    let &(mx, my, mw, mh) = monitors.iter().find(|&&(mx, my, mw, mh)| {
+        (mx - 16..=mx).contains(&g.x) && (my - 16..=my).contains(&g.y) && g.width as u64 * 100 >= mw as u64 * 95 && g.height as u64 * 100 >= mh as u64 * 85
+    })?;
+    let (w, h) = (mw * 3 / 4, mh * 3 / 4);
+    Some(WindowGeom { x: mx + ((mw - w) / 2) as i32, y: my + ((mh - h) / 2) as i32, width: w, height: h, ..*g })
+}
+
 /// Apply the saved geometry (call while the window is still hidden).
 pub fn restore_window_geom(w: &WebviewWindow) {
     let Some(g) = read_window_file() else { return };
-    if !geom_on_screen(&g, &monitors_of(w)) {
+    let monitors = monitors_of(w);
+    if !geom_on_screen(&g, &monitors) {
         log::info!("window.json geometry off-screen, ignored: {g:?}");
         return;
     }
+    let g = normal_geom_for_maximized(&g, &monitors).unwrap_or(g);
     let _ = w.set_size(tauri::PhysicalSize::new(g.width, g.height));
     let _ = w.set_position(tauri::PhysicalPosition::new(g.x, g.y));
     if g.maximized {
@@ -366,6 +386,28 @@ mod tests {
         assert!(!geom_on_screen(&g(-1400, -850, 1440, 900), &mons), "only a sliver visible");
         assert!(!geom_on_screen(&g(10, 10, 50, 50), &mons), "degenerate size");
         assert!(!geom_on_screen(&g(10, 10, 1440, 900), &[]));
+    }
+
+    /// window.json exactly as the user's 0.1.0 left it: the maximized window's own rectangle.
+    #[test]
+    fn maximized_geometry_from_0_1_0_gets_a_real_normal_size() {
+        let mons = [(0, 0, 2560, 1440), (2560, 0, 1920, 1080)];
+        let old: WindowGeom = serde_json::from_str(r#"{"x":-8,"y":-8,"width":2560,"height":1369,"maximized":true,"miniX":-1394,"miniY":562}"#).unwrap();
+        assert!(geom_on_screen(&old, &mons));
+        let n = normal_geom_for_maximized(&old, &mons).unwrap();
+        assert_eq!((n.x, n.y, n.width, n.height), (320, 180, 1920, 1080), "centred, three quarters of the monitor");
+        assert!(n.maximized, "still starts maximized");
+        assert_eq!((n.mini_x, n.mini_y), (Some(-1394), Some(562)), "the rest is untouched");
+        assert!(geom_on_screen(&n, &mons));
+        // maximized on the second monitor → normal size on that monitor
+        let second = WindowGeom { x: 2552, y: -8, width: 1920, height: 1009, maximized: true, ..Default::default() };
+        let n = normal_geom_for_maximized(&second, &mons).unwrap();
+        assert_eq!((n.x, n.y, n.width, n.height), (2800, 135, 1440, 810));
+        // a proper normal rectangle (what 0.2.0 saves) and a non-maximized window are left alone
+        let ok = WindowGeom { x: 100, y: 80, width: 1440, height: 900, maximized: true, ..Default::default() };
+        assert_eq!(normal_geom_for_maximized(&ok, &mons), None);
+        assert_eq!(normal_geom_for_maximized(&WindowGeom { maximized: false, ..old }, &mons), None);
+        assert_eq!(normal_geom_for_maximized(&old, &[]), None);
     }
 
     #[test]

@@ -35,6 +35,8 @@ test('a track heard to the end is recorded with its listened time; a skipped one
   note('shortest track', `${pick.title} · ${pick.dur.toFixed(1)} s`);
   assert.ok(pick.dur <= 45, `the library has a track ≤ 45 s to listen to the end (shortest: ${pick.dur.toFixed(1)} s)`);
   shortId = pick.short; shortDur = pick.dur; longId = pick.long;
+  const playCounts = () => riff.eval(({ short, long }) => { const t = window.__riffTest.useLibrary.getState().tracks; return [t.get(short).playCount, t.get(long).playCount]; }, pick);
+  const countsBefore = await playCounts();
 
   await riff.eval(async ({ short, long }) => {
     const { api, actions } = window.__riffTest;
@@ -63,9 +65,10 @@ test('a track heard to the end is recorded with its listened time; a skipped one
   await riff.eval(() => window.__riffTest.api.stop());
   await riff.sleep(800);
   assert.equal((await stats(riff)).totalPlays, 1, 'a skipped track is not recorded');
-  // play counts keep their old meaning: every start counts
-  const counts = await riff.eval(({ short, long }) => { const t = window.__riffTest.useLibrary.getState().tracks; return [t.get(short).playCount, t.get(long).playCount]; }, pick);
-  assert.ok(counts[0] >= 1 && counts[1] >= 1, `play counts bumped on start: ${counts}`);
+  // play counts follow the same rule as the history: the track heard to its end is +1 (it reaches the store as
+  // `library:patch`, no reload), the one that was started and stopped after 1.5 s is not "played"
+  const counts = await riff.poll(playCounts, (c) => c[0] === countsBefore[0] + 1, { timeout: 5000, what: 'play count of the finished track +1' });
+  assert.deepEqual(counts, [countsBefore[0] + 1, countsBefore[1]], `play counts ${countsBefore} → ${counts}`);
 });
 
 test('«Статистика» page shows the totals and plays the top list', async ({ riff, page, assert }) => {
@@ -93,10 +96,14 @@ test('history off: nothing is recorded; clear empties the stats', async ({ riff,
   await riff.command('history.toggle');
   await riff.waitFor(() => window.__riffTest.useSettings.getState().historyEnabled === false);
   await riff.waitFor(() => !!document.querySelector('.st-note'));
+  const playCount = () => riff.eval((id) => window.__riffTest.useLibrary.getState().tracks.get(id).playCount, shortId);
+  const countBefore = await playCount();
   await riff.eval((id) => window.__riffTest.actions.playTracks([id], 0, 'e2e-history', 'E2E история'), shortId);
   await riff.poll(() => player(riff), (p) => p.status === 'playing', { timeout: 10_000, what: 'playing' });
   await riff.poll(() => player(riff), (p) => p.status !== 'playing', { timeout: shortDur * 1000 + 15_000, interval: 200, what: 'track finished' });
-  await riff.sleep(800);
+  // the play count does not depend on the history switch — only the history rows do
+  await riff.poll(playCount, (n) => n === countBefore + 1, { timeout: 5000, what: 'play counted while the history is off' });
+  await riff.sleep(500);
   assert.equal((await stats(riff)).totalPlays, 2, 'no row while history is off');
   await page.locator('.st-note').getByRole('button', { name: 'Включить' }).click();
   await riff.waitFor(() => window.__riffTest.useSettings.getState().historyEnabled === true);
@@ -137,9 +144,11 @@ test('smart playlist: builder → stored rule → live contents → edit → exp
   // edit the rules from the playlist menu: limit to 7 tracks
   // (the new playlist is last in the sidebar: scroll it into view first and let the scroll settle — the context
   // menu closes on any scroll outside it, so the click's own auto-scroll would close the menu it has just opened)
+  // Click by coordinates: a locator click that is retried (item still animating in) re-scrolls with a forced alignment.
   await page.locator(`.sb-item[data-pid="${p.id}"]`).scrollIntoViewIfNeeded();
-  await riff.sleep(200);
-  await page.locator(`.sb-item[data-pid="${p.id}"]`).click({ button: 'right' });
+  await riff.waitFor((id) => { const el = document.querySelector(`.sb-item[data-pid="${id}"]`); return !!el && el.getAnimations({ subtree: true }).every((a) => a.playState !== 'running'); }, { arg: p.id });
+  const at = await riff.eval((id) => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => { const r = document.querySelector(`.sb-item[data-pid="${id}"]`).getBoundingClientRect(); res({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); }))), p.id);
+  await page.mouse.click(at.x, at.y, { button: 'right' });
   await page.getByRole('menuitem', { name: /Изменить правила/ }).click();
   await riff.waitFor(() => !!document.querySelector('.sm'));
   await page.locator('.sm input[aria-label="Лимит"]').fill('7');

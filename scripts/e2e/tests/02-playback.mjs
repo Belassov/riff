@@ -40,7 +40,8 @@ test('double-click plays the track; position, time text and waveform advance', a
   const row = page.locator('.tt-row[data-i="2"]');
   const rowTitle = (await row.locator('.c-title').innerText()).trim();
   await row.locator('.c-title').dblclick();
-  await riff.waitFor(() => window.__riffTest.usePlayer.getState().status === 'playing', { timeout: 10_000 });
+  // (`loading`: the engine already says "playing" while the source is still being opened — no output yet)
+  await riff.waitFor(() => { const s = window.__riffTest.usePlayer.getState(); return s.status === 'playing' && !s.loading && !!s.output; }, { timeout: 10_000 });
   const s = await riff.player();
   assert.equal(s.output?.deviceName, 'Null output', 'playing through the null backend');
   assert.equal(await titleOf(riff, s.trackId), rowTitle, 'the double-clicked row is the playing track');

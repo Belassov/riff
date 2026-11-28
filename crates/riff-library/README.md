@@ -127,6 +127,14 @@ A scan holds no DB lock while it walks and reads tags; reads use a second connec
 reader, so two reads still wait for each other). `Library::cancel_scan()` stops the scan in flight
 (`Err` carrying `ScanCancelled`; a scan only writes in its last step, so nothing is half-done).
 
+**ffmpeg fallback** (`ffprobe.rs`): a file lofty cannot parse (WMA, MP4s with atoms it rejects) or
+parses without a duration is described by `ffmpeg -hide_banner -nostdin -i <file>` instead — no
+output file, nothing decoded; the printed banner gives duration, codec, sample rate, channels and
+the tags. One process per such file, killed after 10 s, at most 4 at a time; no ffmpeg → the plain
+extension fallback as before. The result is stored like any tag read (not looked at again until
+the file changes). Rows an older version left at duration 0 are re-read by the first scan that
+has ffmpeg (setting `ffprobe_retry` = done afterwards, also after a full scan), never again.
+
 ### What a scan may never do (data-safety rules)
 
 - **Unknown is not deleted.** A directory that fails to list (`walkdir` error, access denied, a

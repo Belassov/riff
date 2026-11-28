@@ -10,6 +10,7 @@ import { registerCommands } from './registry';
 import { getActiveList } from '@/features/playlist/trackList';
 import { clearQueue } from '@/features/nowplaying/queueActions';
 import { expectScanFeedback } from '@/features/header/scanFeedback';
+import { dismissWhatsNew, useWhatsNew } from '@/features/whatsnew/store';
 
 const setStyle = (style: StyleName) => useSettings.getState().set({ style });
 
@@ -70,6 +71,7 @@ registerCommands([
       if (u.menu) useUi.setState({ menu: null });
       else if (u.modal) { u.modal.resolve(null); useUi.setState({ modal: null }); }
       else if (u.overlay) closeOverlay();
+      else if (useWhatsNew.getState().open) dismissWhatsNew(); // the corner card is not modal, but Esc still puts it away
       else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     },
   },

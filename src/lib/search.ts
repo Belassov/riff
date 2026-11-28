@@ -93,6 +93,7 @@ export function sortOrder(order: number[], base: TrackId[], sort: SortState, get
   if (sort.key === 'pos') return dir === 1 ? order : [...order].reverse();
   const key = sort.key, n = base.length;
   // Compare chain: s1, n1, s2, n2, n3 (unused slots stay equal).
+  // Rows without the sorted tag (untagged / unreadable files) sort after everything else instead of topping the list.
   const s1: string[] = new Array(n), s2: string[] = new Array(n);
   const n1 = new Float64Array(n), n2 = new Float64Array(n), n3 = new Float64Array(n);
   for (const i of order) {
@@ -100,9 +101,9 @@ export function sortOrder(order: number[], base: TrackId[], sort: SortState, get
     if (!t) { if (key === 'artist' || key === 'album') s1[i] = LAST; else if (key === 'year') n1[i] = Infinity; continue; }
     const k = sortKeys(t);
     switch (key) {
-      case 'artist': s1[i] = k.artist; n1[i] = t.year ?? 0; s2[i] = k.album; n2[i] = t.discNo ?? 0; n3[i] = t.trackNo ?? 0; break;
+      case 'artist': s1[i] = k.artist || LAST; n1[i] = t.year ?? 0; s2[i] = k.album; n2[i] = t.discNo ?? 0; n3[i] = t.trackNo ?? 0; break;
       case 'title': s1[i] = k.title; break;
-      case 'album': s1[i] = k.album; n1[i] = t.discNo ?? 0; n2[i] = t.trackNo ?? 0; break;
+      case 'album': s1[i] = k.album || LAST; n1[i] = t.discNo ?? 0; n2[i] = t.trackNo ?? 0; break;
       case 'year': n1[i] = t.year ?? Infinity; break;
       case 'dur': n1[i] = t.duration; break;
     }

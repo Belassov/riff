@@ -67,15 +67,22 @@ Ring of interleaved f32 at the device rate/channels: 1 s, 2 s for devices at ≥
 192 kHz shared format, DSD at 176.4 kHz — every second of audio costs 4× the decode / resample
 work there). A parallel marker queue carries `Start{seq, start_sec, rg, corr}` / `Eos{seq}` at
 absolute sample indices. Seek / new track = new *epoch*: the renderer fades out (5 ms), discards
-everything before the new epoch's `Start` marker, fades in. `Player::underruns()` → (events, frames
-of silence): the ring running dry in the middle of a stream (end of stream / pause / seek excluded).
+everything before the new epoch's `Start` marker, fades in. The decoder holds the first samples of
+a new epoch back until the renderer has done that (the ring is full of the old epoch when a seek
+arrives; samples squeezed into the free sliver used to be played and then run dry — a 10–20 ms
+hole right after every seek). `Player::underruns()` → (events, frames of silence): the ring running
+dry in the middle of a stream (end of stream / pause / seek excluded). `Player::render_stats()` →
+device-callback timing of the open stream (period count, p50 / p99 / max time on the audio thread,
+longest wake-up gap, buffer / period / latency) — a few relaxed atomics on the WASAPI thread.
 
 Heard position: the renderer records how many audio frames each device write contained; with the
 device queue length (WASAPI padding) it maps "frame playing now" → track + second. Published as one
 consistent snapshot (sequence lock over the atomics); `Player::state()` reads it (UI interpolates
 from `position` + `positionAt`). The track change is reported within one device period of the
 audible boundary (never early); with a crossfade the next track is current from the *start* of the
-fade, i.e. `crossfadeMs` before the end of the outgoing track.
+fade, i.e. `crossfadeMs` before the end of the outgoing track. (A fresh start — play, seek, skip —
+reports `TrackStarted` when its first frame is handed to the device, one device buffer ≈ 20–40 ms
+before it is audible; the position itself stands still until then.)
 
 ## Gapless
 
@@ -108,6 +115,11 @@ the exact frame. The next decoder is pre-opened ~15 s before the end.
   panics within ten seconds). `Player::is_responsive(timeout)`: it answers (detects a blocked
   resolver / sink). A dead engine ignores commands: build a new `Player` and `restore` the state.
 - `Player::shutdown()`: fade out (no cut waveform), release the device, end the threads.
+- The device is never closed in the middle of audible audio: stop, a manual skip to a track with
+  another sample rate (exclusive), a device / mode change first fade out (5 ms) and wait 70 ms for
+  the tail to leave the device buffer. Nothing audible (paused, natural track end) → no wait.
+- Paused in the last milliseconds of a track whose successor is not spliced (exclusive rate
+  change, gapless off): the next track is selected paused — a pause never turns into playback.
 - Paused for 3 minutes → the device is released (`output: null`; `play` reopens at the position):
   exclusive mode would keep every other application silent, and an open stream keeps Windows awake.
 - A track the resolver does not know (removed from the library meanwhile) is skipped and reported
@@ -117,10 +129,19 @@ the exact frame. The next decoder is pre-opened ~15 s before the end.
 
 WASAPI `AUDCLNT_E_DEVICE_INVALIDATED` (unplug, format changed in Windows settings, exclusive grab
 by another app) or a stalled device → fault → paused at the heard position with `last_error`. If it
-was playing, the engine retries up to 3× with back-off (0.6 / 1.2 / 1.8 s); a default-device change
-(Windows picked a new default) retries after 0.4 s. Any transport command cancels the retry. Shared
-mode with `deviceId = None` also follows default-device changes while playing (reopen at position).
-Exclusive reopen retries `AUDCLNT_E_DEVICE_IN_USE` briefly (driver still releasing the last stream).
+was playing, the engine retries up to 3× with back-off (0.6 / 1.2 / 1.8 s) — also when a retry
+finds the device still gone or busy (verified on the K11: another process took the DAC exclusively
+for 2.5 s, the third attempt resumed at the position). After that, for 60 s, a default-device
+change or an endpoint becoming active again (DAC re-plugged / switched on) triggers one more
+attempt 0.4 s later; later the player stays paused until the user plays. Any transport command
+cancels all of it. Shared mode with `deviceId = None` also follows default-device changes while
+playing (reopen at position). Exclusive reopen retries `AUDCLNT_E_DEVICE_IN_USE` briefly (driver
+still releasing the last stream). `Player::debug_inject_device_fault()` makes the running WASAPI
+stream fail like an unplugged device (the real fault path, no hardware / settings involved).
+
+Measured on the K11 (2026-11-28, `docs/audit/round3-hardware.md`): shared 192 kHz float, 30 ms
+buffer / 10 ms period; exclusive 32-bit integer at the source rate, 20 ms buffer = period. Device
+callback with every DSP stage on at 192 kHz: p50 0.39 ms, max 0.52 ms of the 10 ms period.
 
 ## DSP order (output thread, per frame)
 
@@ -249,6 +270,22 @@ cargo run -p riff-engine --bin riff-play -- --hp-profile dt770 [--hp-strength 0.
 `--hp-profile <ParametricEQ.txt | dt770>` prints the filters, the effective correction curve and the
 automatic headroom; together with a file it also plays through the correction.
 
+Hardware verification (how `docs/audit/round3-hardware.md` was measured): several files = one
+context; `--tail s` starts s seconds before the end of the first track; `--script "t:cmd[=arg];…"`
+runs timed commands (`pause play toggle stop next prev seek=S vol=V mute=0|1 eq=<preset>|off
+hp=on|off xfeed=<level> autoeq=on|off rg=<mode> rgpreamp=dB gapless=0|1 crossfade=ms
+mode=shared|exclusive fault release=ms stats ping expect=playing|paused|stopped expectout=open|none
+storm=<seek|next|prev|nextprev|pauseplay|vol|mute|eq|hp|xfeed>,<count>,<ms>` …) and reports with
+timestamps: state / output changes, how fast each command showed in the state and when audio
+followed, position drift against the wall clock, silent gaps, track-boundary gaps, underruns,
+callback timing, CPU. `--null-rt [--rate R]` = the same on a paced null sink (dry run of a script).
+```
+RIFF_PLAY_VOLUME_CAP=0.01 RIFF_PLAY_MAX_SECONDS=8 riff-play a.flac b.flac --exclusive --tail 3 \
+    --seconds 7 --volume 0.01 --log info --script "1:storm=seek,20,2000;4.5:next;6:stats"
+```
+The two variables are the safety net for unattended runs: every volume the tool sets is clamped,
+and the process ends after that long whatever the engine is doing.
+
 ## Tests
 
 `cargo test -p riff-engine` — DSP math, conversion, resampler, viz, waveform, WAV/CUE decoding, and
@@ -259,6 +296,14 @@ errors, panics on every engine thread, track-change timing ±50 ms) on the null 
 The unit-test binary runs under a counting allocator (`alloc_guard.rs`): the null output wraps
 every `render` call in a no-allocation scope, so each player test also checks the real-time rule
 for what it exercises (`render_does_not_touch_the_heap`, `render_path_never_allocates`).
+`soak_tests.rs`: four seeds × 2 000 random commands (transport, queue, shuffle flavours, repeat,
+stop-after-current, gapless / crossfade / mode changes, restore, extend-context, device faults,
+missing / garbage / 30 ms tracks, CUE ranges, three device rates) — no deadlock, no caught panic,
+sane state throughout, cleanly stopped at the end and still able to play; more with
+`RIFF_SOAK_SEEDS=10..40 RIFF_SOAK_STEPS=5000 cargo test -p riff-engine soak_many -- --ignored --nocapture`.
+`every_source_format_plays_through_every_stage`: mono / stereo / 5.1 × 8-bit / 16 / 24 / float (with
+NaN, Inf and samples above full scale) × 8 kHz … 384 kHz through all DSP stages, native rate and
+resampled to 48 / 192 kHz: finite output within ±1.0, no errors.
 Benches: `cargo test -p riff-engine --release limiter_bench -- --ignored --nocapture` (limiter path,
 parameter-block cost), `… dsp_chain_bench …` (headphone chain, crossfeed).
 Real-file seek check: `RIFF_TEST_FILE=<path> cargo test -p riff-engine --release real_file_ -- --ignored --nocapture`.

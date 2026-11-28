@@ -99,14 +99,15 @@ export function LibraryTab() {
             hint={stats.tagged >= stats.tracks
               ? `Данные ReplayGain есть у всех ${tracksGen(stats.tracks)}${p?.curves ? ` · кривых Авто-EQ: ${n(p.curves)}` : ''}`
               : `Данные ReplayGain есть у ${n(stats.tagged)} из ${tracksGen(stats.tracks)} — остальные Riff измерит сам, в фоне`} />
-          {p && (running || p.total > 0) && (
+          {/* Only while it runs: an idle «Громкость измерена 955 / 4 333» under a full bar contradicted the hint above. */}
+          {p && running && (
             <div className="set-scan">
               <div className="set-scan-line mono">
-                <span>{running ? 'Громкость' : 'Громкость измерена'}</span>
+                <span>Громкость</span>
                 {p.total > 0 && <span>{n(p.done)} / {n(p.total)}</span>}
               </div>
-              <div className="set-bar"><i style={{ width: `${running ? apct : 100}%` }} /></div>
-              {running && p.currentAlbum && <div className="set-hint mono ellipsis" title={p.currentAlbum}>{p.currentAlbum}</div>}
+              <div className="set-bar"><i style={{ width: `${apct}%` }} /></div>
+              {p.currentAlbum && <div className="set-hint mono ellipsis" title={p.currentAlbum}>{p.currentAlbum}</div>}
             </div>
           )}
           {p && p.spectraTotal > 0 && (running || p.phase === 'curves') && (

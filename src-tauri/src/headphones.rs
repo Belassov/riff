@@ -170,17 +170,44 @@ fn http() -> &'static reqwest::Client {
         reqwest::Client::builder()
             .user_agent("Riff-music-player")
             .timeout(Duration::from_secs(25))
+            .connect_timeout(Duration::from_secs(10))
+            .https_only(true) // also for redirects: never downgraded to plain http
             .build()
             .expect("http client")
     })
 }
 
-async fn fetch_text(url: &str) -> anyhow::Result<Option<String>> {
+/// The whole AutoEQ index is ≈ 1 MB; a profile or a response curve a few KB.
+const INDEX_MAX_BYTES: usize = 8 << 20;
+const PROFILE_MAX_BYTES: usize = 1 << 20;
+// the real index (≈ 1 MB, ~9000 entries) and a profile fit with room to spare
+const _: () = assert!(INDEX_MAX_BYTES >= 4 << 20 && PROFILE_MAX_BYTES >= 256 << 10);
+
+/// Append a body chunk, refusing to grow past `max` (a wrong / hostile server must not be able
+/// to make the app buffer an endless response).
+fn push_capped(body: &mut Vec<u8>, chunk: &[u8], max: usize) -> anyhow::Result<()> {
+    if body.len() + chunk.len() > max {
+        anyhow::bail!("ответ сервера больше {} КБ", max / 1024);
+    }
+    body.extend_from_slice(chunk);
+    Ok(())
+}
+
+/// GET `url` as text, at most `max` bytes. `None` = 404.
+async fn fetch_text(url: &str, max: usize) -> anyhow::Result<Option<String>> {
     let r = http().get(url).send().await?;
     if r.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    Ok(Some(r.error_for_status()?.text().await?))
+    let mut r = r.error_for_status()?;
+    if r.content_length().is_some_and(|n| n > max as u64) {
+        anyhow::bail!("ответ сервера больше {} КБ", max / 1024);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = r.chunk().await? {
+        push_capped(&mut body, &chunk, max)?;
+    }
+    Ok(Some(String::from_utf8_lossy(&body).into_owned()))
 }
 
 impl Headphones {
@@ -196,7 +223,7 @@ impl Headphones {
         let text = if let (Some(c), true) = (&cached, fresh) {
             c.clone()
         } else {
-            match fetch_text(&format!("{RESULTS_BASE}INDEX.md")).await {
+            match fetch_text(&format!("{RESULTS_BASE}INDEX.md"), INDEX_MAX_BYTES).await {
                 Ok(Some(t)) if t.contains("](./") => {
                     let _ = std::fs::create_dir_all(dir());
                     if let Err(err) = crate::window::write_atomic(&path, t.as_bytes()) {
@@ -297,7 +324,9 @@ fn import_file(path: &Path) -> anyhow::Result<HeadphoneProfile> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let name = stem.trim_end_matches(" ParametricEQ").trim_end_matches("ParametricEQ").trim().to_string();
     let csv = path.with_file_name(format!("{name}.csv"));
-    let curve = std::fs::read_to_string(&csv).ok().and_then(|t| parse_autoeq_csv(&t));
+    // (same size rule for the optional response curve next to it)
+    let small = std::fs::metadata(&csv).is_ok_and(|m| m.is_file() && m.len() <= PROFILE_MAX_BYTES as u64);
+    let curve = if small { std::fs::read_to_string(&csv).ok().and_then(|t| parse_autoeq_csv(&t)) } else { None };
     Ok(HeadphoneProfile {
         id: format!("file:{}", path.display()),
         name: if name.is_empty() { "Импортированный профиль".into() } else { name },
@@ -362,12 +391,12 @@ pub async fn download_headphone_profile(st: S<'_>, id: String) -> R<HeadphonePro
     let entry = st.headphones.index().await.ok().and_then(|i| i.iter().find(|x| x.id == id).cloned());
     let last = id.rsplit('/').next().unwrap_or(&id).to_string();
     let base = format!("{RESULTS_BASE}{}/{}", url_path(&id), url_path(&last));
-    let apo = fetch_text(&format!("{base}%20ParametricEQ.txt"))
+    let apo = fetch_text(&format!("{base}%20ParametricEQ.txt"), PROFILE_MAX_BYTES)
         .await
         .map_err(|err| format!("не удалось скачать профиль: {err:#}"))?
         .ok_or("у этой модели нет параметрического профиля AutoEQ")?;
     let eq = parse_apo(&apo).map_err(e)?;
-    let curve = match fetch_text(&format!("{base}.csv")).await {
+    let curve = match fetch_text(&format!("{base}.csv"), PROFILE_MAX_BYTES).await {
         Ok(Some(t)) => parse_autoeq_csv(&t),
         _ => None,
     };
@@ -440,6 +469,15 @@ mod tests {
         assert!(search(&idx, "  ").is_empty());
         assert_eq!(bundled_hits("dt 770").len(), 2);
         assert_eq!(percent_decode("a%20b%28c%29"), "a b(c)");
+    }
+
+    #[test]
+    fn downloads_are_size_capped() {
+        let mut body = Vec::new();
+        push_capped(&mut body, &[0u8; 600], 1000).unwrap();
+        assert!(push_capped(&mut body, &[0u8; 600], 1000).is_err(), "an endless response is cut off");
+        assert_eq!(body.len(), 600, "nothing past the cap is buffered");
+        push_capped(&mut body, &[0u8; 400], 1000).unwrap();
     }
 
     #[test]

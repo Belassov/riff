@@ -90,6 +90,8 @@
 .eq-row>*{flex:1;min-width:0;text-align:center}
 .eq-val{font-size:11px;color:var(--tx);white-space:nowrap;height:16px;line-height:16px}
 .eq-freq{font-size:10.5px;color:var(--mu);white-space:nowrap;text-transform:none}
+/* narrow windows drop the unit: «1 кГц» → «1k» (so 1 kHz does not read as «1») */
+.eq-k{display:none}
 .eq-preamp .eq-freq{text-transform:uppercase}
 .eq-field{position:relative;height:240px}
 .eq-grid{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none}
@@ -171,6 +173,8 @@
 .drawer-checks button{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--s2);font-size:12.5px;font-weight:600;color:var(--mu)}
 .drawer-checks button:hover{border-color:var(--line2)}
 .drawer-checks button.on{background:var(--s3);border-color:var(--line2);color:var(--tx)}
+/* shown columns carry a tick: on/off differed only by a shade of grey */
+.drawer-checks button.on::before{content:"✓";margin-right:6px;font-size:11px;font-family:var(--font-mono)}
 .drawer .set-adv-body{gap:2px}
 .drawer .set-choice{padding:8px 0 10px;border-bottom:1px solid var(--line)}
 
@@ -348,6 +352,7 @@ button.set-group-t:hover{color:var(--acc-fg)}
   .eq-val{font-size:10px}
   .eq-freq{font-size:9.5px}
   .eq-unit{display:none}
+  .eq-k{display:inline}
   .eq-knob{width:22px;margin-left:-11px}
   .eq-auto,.ov-foot,.aeq-body,.aeq-note{padding-left:12px;padding-right:12px}
   .eq-album{justify-content:flex-start}

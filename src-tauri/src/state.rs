@@ -163,10 +163,12 @@ fn gated_sink(base: riff_engine::EventSink, gen: &Arc<std::sync::atomic::AtomicU
 /// Did anything the system media controls show change: status, track, duration, or a position
 /// jump (seek)? Volume ticks, queue edits and the like leave the timeline where it was.
 fn transport_changed(prev: &PlayerState, s: &PlayerState) -> bool {
-    if prev.status != s.status || prev.track_id != s.track_id || (prev.duration - s.duration).abs() > 0.01 {
+    // (`loading`: the track is selected and "playing", but nothing is audible and the position
+    // stands still until the source is open — the media controls show that as «changing»)
+    if prev.status != s.status || prev.track_id != s.track_id || prev.loading != s.loading || (prev.duration - s.duration).abs() > 0.01 {
         return true;
     }
-    let expected = if prev.status == riff_core::PlaybackStatus::Playing {
+    let expected = if prev.status == riff_core::PlaybackStatus::Playing && !prev.loading {
         prev.position + (s.position_at - prev.position_at) as f64 / 1000.0
     } else {
         prev.position
@@ -378,27 +380,16 @@ impl AppState {
         crate::recover::engine_restarted(&self.app);
     }
 
-    /// Called on the engine thread → keep it short: the DB write may wait for a scan
-    /// transaction, so it runs on its own thread; then the UI gets the one changed track.
+    /// Called on the engine thread → keep it short. A library track's play count is NOT bumped
+    /// here: it goes up when the play has passed the scrobble rule (history.rs `count_play`),
+    /// so skipping through tracks does not mark them as played.
     fn on_track_started(&self, id: TrackId) {
         crate::history::on_track_started(self, id); // a new play begins (history.rs)
         if id < 0 {
             if let Some(sp) = riff_spotify::get() {
                 sp.record_play(id); // Spotify track (play stats live in data/spotify/tracks.json)
             }
-            return; // not a library track
         }
-        let lib = self.lib.clone();
-        let app = self.app.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = lib.record_play(id) {
-                log::warn!("record_play {id}: {e:#}");
-                return;
-            }
-            if let Ok(Some(t)) = lib.track(id) {
-                let _ = app.emit("library:patch", &LibraryPatch { tracks: vec![t] });
-            }
-        });
     }
 
     /// `library:patch` for a few tracks (♥, play counts) — no full snapshot.
@@ -821,6 +812,10 @@ mod tests {
         assert!(transport_changed(&base, &at(500, 90.0)), "seek");
         assert!(transport_changed(&base, &PlayerState { status: Paused, ..at(500, 10.5) }));
         assert!(transport_changed(&base, &PlayerState { track_id: Some(2), ..at(0, 10.0) }));
+        // a slow source being opened: reported when it starts and when it ends, not while it lasts
+        let loading = PlayerState { loading: true, ..at(0, 0.0) };
+        assert!(transport_changed(&base, &loading) && transport_changed(&loading, &PlayerState { loading: false, ..at(700, 0.0) }));
+        assert!(!transport_changed(&loading, &PlayerState { loading: true, volume: 0.2, ..at(5000, 0.0) }), "still loading: the position is not expected to move");
         let paused = PlayerState { status: Paused, ..base.clone() };
         assert!(!transport_changed(&paused, &PlayerState { muted: true, position_at: 9_000_000, ..paused.clone() }), "paused: time passing is not a change");
     }

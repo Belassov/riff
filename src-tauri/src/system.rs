@@ -327,7 +327,14 @@ impl System {
         let text = meta.map(now_line).filter(|t| !t.is_empty()).unwrap_or_else(|| "Riff".into());
         // the shell truncates tooltips at 127 UTF-16 units
         let text: String = text.chars().take(120).collect();
-        let _ = tray.set_tooltip(Some(text));
+        // Posted, not awaited: `TrayIcon::set_tooltip` blocks its caller until the main thread
+        // has run it, and one caller is the engine's event thread (track → none). That thread
+        // must never wait for the UI thread — a busy main thread would stall the player's
+        // command loop, and at exit (main thread inside `lifecycle::shutdown`, waiting for the
+        // engine) the two would wait for each other until the shutdown time-out.
+        let _ = self.app.run_on_main_thread(move || {
+            let _ = tray.set_tooltip(Some(text));
+        });
     }
 
     fn was_foreground(&self, w: &tauri::WebviewWindow) -> bool {
@@ -404,6 +411,11 @@ impl System {
         let mut last = self.toast_cover.lock();
         if last.as_deref() != Some(path.as_path()) {
             std::fs::create_dir_all(&dir).ok()?;
+            if last.is_none() {
+                // first toast of this run: the cover file of the previous run is still there
+                // (one more per session would pile up for ever)
+                remove_toast_covers(&dir);
+            }
             std::fs::write(&path, bytes).ok()?;
             if let Some(old) = last.replace(path.clone()) {
                 let _ = std::fs::remove_file(old);
@@ -436,6 +448,9 @@ impl System {
         }
         let meta = self.now.lock().clone();
         match (s.status, meta) {
+            // a slow source still being opened: nothing is audible, the elapsed clock must not
+            // start yet — the state that ends the loading sends the presence
+            (PlaybackStatus::Playing, _) if s.loading => {}
             (PlaybackStatus::Playing, Some(m)) if Some(m.id) == s.track_id => {
                 let now = riff_core::now_ms();
                 let start_ms = now - (s.position.max(0.0) * 1000.0) as i64;
@@ -500,6 +515,20 @@ impl System {
         }
         self.status()
     }
+}
+
+/// Delete every `cover-*.jpg|png` this module wrote into `data/toast/` (regular files directly
+/// in that folder only; the app icon `riff.png` and anything else stays). Returns how many went.
+fn remove_toast_covers(dir: &Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    rd.flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("cover-") && (name.ends_with(".jpg") || name.ends_with(".png")) && e.file_type().is_ok_and(|t| t.is_file())
+        })
+        .filter(|e| std::fs::remove_file(e.path()).is_ok())
+        .count()
 }
 
 /// «Artist — Title» (or just the title).
@@ -847,6 +876,22 @@ mod tests {
         assert_eq!(now_line(&m("Deftones", "Mascara")), "Deftones — Mascara");
         assert_eq!(now_line(&m("", "Mascara")), "Mascara");
         assert_eq!(now_line(&m("Deftones", " ")), "Deftones");
+    }
+
+    #[test]
+    fn stale_toast_covers_are_removed_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("riff-toast-covers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("cover-folder.jpg")).unwrap();
+        for name in ["cover-a1.jpg", "cover-a2.png", "riff.png", "cover-notes.txt", "other.jpg"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        assert_eq!(remove_toast_covers(&dir), 2);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["cover-folder.jpg", "cover-notes.txt", "other.jpg", "riff.png"]);
+        assert_eq!(remove_toast_covers(&dir.join("missing")), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

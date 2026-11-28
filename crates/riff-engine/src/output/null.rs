@@ -22,6 +22,12 @@ pub(crate) fn open(
     make: &mut dyn FnMut(&OpenedFormat) -> Renderer,
     faults: Option<crossbeam_channel::Sender<OutputError>>,
 ) -> anyhow::Result<Box<dyn OutputStream>> {
+    if let Some(n) = cfg.fail_opens.as_ref() {
+        let left = n.load(Ordering::Acquire);
+        if left > 0 && n.compare_exchange(left, left - 1, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            return Err(anyhow::Error::new(OutputError::new(PlayerErrorKind::DeviceBusy, "output device is busy (simulated)")));
+        }
+    }
     let fmt = OpenedFormat {
         device_id: "null".into(),
         device_name: "Null output".into(),

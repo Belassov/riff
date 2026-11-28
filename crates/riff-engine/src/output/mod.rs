@@ -49,6 +49,10 @@ pub struct NullConfig {
     /// resets). The thread must report it as a fault instead of dying silently.
     #[doc(hidden)]
     pub panic: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Test hook: this many of the next opens fail with "device busy" (a DAC that is not back
+    /// yet after a fault, another application holding it exclusively).
+    #[doc(hidden)]
+    pub fail_opens: Option<Arc<std::sync::atomic::AtomicU32>>,
 }
 
 /// A device problem, classified for the user-facing message (`detail` is for the log).
@@ -94,6 +98,15 @@ pub(crate) fn guard_render_loop(faults: Option<&Sender<OutputError>>, f: impl Fn
             false
         }
     }
+}
+
+/// Endpoint notifications from Windows (`wasapi::DeviceWatcher`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeviceEvent {
+    /// The default render device changed.
+    DefaultChanged,
+    /// Some endpoint became active (plugged in / enabled / switched on).
+    Activated,
 }
 
 pub(crate) struct OpenRequest {

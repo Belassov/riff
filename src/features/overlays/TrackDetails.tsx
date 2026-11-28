@@ -72,7 +72,7 @@ export function TrackDetails() {
           </Block>
           <Block title="Звук">
             <Row k="Кодек" v={t.codec} mono />
-            <Row k="Частота" v={`${t.sampleRate.toLocaleString('ru-RU')} Гц`} mono />
+            <Row k="Частота" v={t.sampleRate ? `${t.sampleRate.toLocaleString('ru-RU')} Гц` : '—'} mono />
             <Row k="Разрядность" v={t.bitDepth ? `${t.bitDepth} бит` : '—'} mono />
             <Row k="Каналы" v={t.channels} mono />
             <Row k="Битрейт" v={t.bitrate ? `${t.bitrate} кбит/с` : '—'} mono />

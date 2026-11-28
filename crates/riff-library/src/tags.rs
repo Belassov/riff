@@ -172,10 +172,29 @@ fn read_file_inner(path: &Path, read_art: bool) -> (FileInfo, ReadStatus) {
         };
     }
     match open_tagged(path, parse_opts(read_art)) {
-        Ok(tf) => (read_lofty(path, read_art, &ext, &tf), ReadStatus::Ok),
+        Ok(tf) => {
+            let mut info = read_lofty(path, read_art, &ext, &tf);
+            if info.duration <= 0.0 {
+                // parsed, but no length: ffmpeg usually knows (see ffprobe.rs)
+                if let Some(p) = crate::ffprobe::probe(path) {
+                    p.apply(&mut info);
+                }
+            }
+            (info, ReadStatus::Ok)
+        }
         Err(status) => {
             log::debug!("lofty could not read {} ({status:?})", path.display());
-            (fallback(&ext), status)
+            let mut info = fallback(&ext);
+            // Readable but not parseable by the built-in reader (WMA, an MP4 with atoms it
+            // rejects …): what the player's ffmpeg decoder can play, ffmpeg can describe.
+            // Not for `Transient` — a file that cannot be read right now is retried anyway.
+            if status == ReadStatus::Unparsed {
+                if let Some(p) = crate::ffprobe::probe(path) {
+                    p.apply(&mut info);
+                    return (info, ReadStatus::Ok);
+                }
+            }
+            (info, status)
         }
     }
 }

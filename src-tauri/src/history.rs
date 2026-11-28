@@ -1,5 +1,8 @@
 //! Listening history glue: measures how long each track was really listened to and writes one
 //! `plays` row per play that passed the scrobble rule (≥ 50 % or ≥ 4 min; riff-library `history.rs`).
+//! The same moment — and the same rule — is when a track's **play count** and `last_played` are
+//! updated ([`count_play`]): a track that was only started or skipped through is not "played".
+//! That part does not depend on the history setting; only the `plays` rows do.
 //!
 //! The engine does not stream the position — it emits a `PlayerState` on every discontinuity
 //! (play / pause / seek / track change / stop) and `TrackStarted` once per play. [`Tracker`] turns
@@ -79,6 +82,13 @@ impl Session {
     }
 }
 
+/// Is the listener hearing the track? While a slow source is still being opened the engine
+/// already reports `Playing` (`PlayerState::loading`, position standing still) — that wait is
+/// not listening time, and a file that never opens must not become a play.
+fn audible(s: &PlayerState) -> bool {
+    s.status == PlaybackStatus::Playing && !s.loading
+}
+
 /// Pure listened-time state machine (no I/O; unit-tested below).
 #[derive(Debug, Default)]
 pub struct Tracker {
@@ -108,7 +118,7 @@ impl Tracker {
                     c.duration = s.duration;
                 }
                 c.last_pos = s.position; // a seek moves the position without listening
-                c.playing = s.status == PlaybackStatus::Playing;
+                c.playing = audible(s);
                 if stopped {
                     return self.finish(now); // playing it again after a stop is a new play
                 }
@@ -123,7 +133,7 @@ impl Tracker {
                     duration: s.duration.max(0.0),
                     last_pos: s.position,
                     last_at: now,
-                    playing: s.status == PlaybackStatus::Playing,
+                    playing: audible(s),
                 });
                 done
             }
@@ -167,20 +177,57 @@ fn enabled(lib: &Library) -> bool {
     }
 }
 
-fn write(lib: &Library, app: &tauri::AppHandle, p: &Finished) {
-    match lib.add_play(p.track_id, p.started_at, p.listened, p.completed()) {
-        Ok(()) => {
-            let _ = app.emit("history:changed", ());
+/// What [`count_play`] wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Counted {
+    /// `tracks.play_count` / `last_played` were updated.
+    pub play_count: bool,
+    /// A `plays` row was added.
+    pub history_row: bool,
+}
+
+/// A finished play that passed the scrobble rule: the track's play count goes up (and
+/// `last_played` moves to when the play began) — whether or not the history is being logged —
+/// and, with the history on, a `plays` row is written. A play that does not count changes
+/// nothing: skipping through twenty tracks leaves «Часто играю» / «Давно не играл» alone.
+pub fn count_play(lib: &Library, p: &Finished, history_on: bool) -> Counted {
+    let mut out = Counted::default();
+    if !p.counts() || p.track_id < 0 {
+        return out;
+    }
+    match lib.record_play_at(p.track_id, p.started_at) {
+        Ok(true) => out.play_count = true,
+        Ok(false) => return out, // the track was removed while it played: nothing to attach a play to
+        Err(e) => log::warn!("history: play count of {}: {e:#}", p.track_id),
+    }
+    if history_on {
+        match lib.add_play(p.track_id, p.started_at, p.listened, p.completed()) {
+            Ok(()) => out.history_row = true,
+            Err(e) => log::warn!("history: add play {}: {e:#}", p.track_id),
         }
-        Err(e) => log::warn!("history: add play {}: {e:#}", p.track_id),
+    }
+    out
+}
+
+/// [`count_play`] + the events the UI listens to: `library:patch` (the track with its new play
+/// count) and `history:changed`.
+fn write(lib: &Library, app: &tauri::AppHandle, p: &Finished) {
+    let done = count_play(lib, p, enabled(lib));
+    if done.play_count {
+        if let Ok(Some(t)) = lib.track(p.track_id) {
+            let _ = app.emit("library:patch", &riff_core::LibraryPatch { tracks: vec![t] });
+        }
+    }
+    if done.history_row {
+        let _ = app.emit("history:changed", ());
     }
 }
 
-/// A play ended: record it when it counts. Called on the engine thread → the DB write (which may
-/// wait for a scan transaction) runs on its own thread.
+/// A play ended: record it when it counts. Called on the engine thread → the DB writes (which may
+/// wait for a scan transaction) run on their own thread.
 fn record(st: &AppState, done: Option<Finished>) {
     let Some(p) = done else { return };
-    if !p.counts() || !enabled(&st.lib) {
+    if !p.counts() {
         return;
     }
     let (lib, app) = (st.lib.clone(), st.app.clone());
@@ -200,7 +247,7 @@ pub fn on_track_started(st: &AppState, id: TrackId) {
 /// App exit: the track that is playing right now still counts (written synchronously).
 pub fn flush(st: &AppState) {
     if let Some(p) = TRACKER.lock().flush(riff_core::now_ms()) {
-        if p.counts() && enabled(&st.lib) {
+        if p.counts() {
             write(&st.lib, &st.app, &p);
         }
     }
@@ -318,6 +365,88 @@ mod tests {
         assert!((done.listened - 250.0).abs() < 1e-6);
         assert!(done.counts());
         assert_eq!(t.flush(T0), None);
+    }
+
+    /// Minimal 16-bit mono WAV (the library needs a real file to make a track row).
+    fn write_wav(path: &std::path::Path, secs: f64) {
+        let rate = 8000u32;
+        let n = (rate as f64 * secs) as u32 * 2;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + n).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * 2).to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&n.to_le_bytes());
+        b.resize(b.len() + n as usize, 0);
+        std::fs::write(path, b).unwrap();
+    }
+
+    /// The play count follows the scrobble rule, not "the track was started" — with the history
+    /// switched off as well; a `plays` row is written only while the history is on.
+    #[test]
+    fn play_count_goes_up_when_the_play_counts_not_when_the_track_starts() {
+        let dir = std::env::temp_dir().join(format!("riff-history-count-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        let wav = dir.join("music").join("song.wav");
+        write_wav(&wav, 1.0);
+        let lib = Library::open(riff_library::LibraryPaths::in_dir(&dir.join("data"))).unwrap();
+        let id = lib.import_paths(std::slice::from_ref(&wav)).unwrap()[0];
+        let state = |lib: &Library| {
+            let t = lib.track(id).unwrap().unwrap();
+            (t.play_count, t.last_played, lib.history_stats(StatsRange::All).unwrap().plays)
+        };
+        assert_eq!(state(&lib), (0, None, 0));
+        let play = |listened: f64, started_at: i64| Finished { track_id: id, started_at, listened, duration: 200.0 };
+
+        // started and skipped after 20 s of 200 s: not a play — nothing changes
+        assert_eq!(count_play(&lib, &play(20.0, T0), true), Counted::default());
+        assert_eq!(state(&lib), (0, None, 0));
+        // more than half: counted, logged, `last_played` = when it began
+        assert_eq!(count_play(&lib, &play(120.0, T0 + 1000), true), Counted { play_count: true, history_row: true });
+        assert_eq!(state(&lib), (1, Some(T0 + 1000), 1));
+        // history switched off: the play still counts, no row
+        assert_eq!(count_play(&lib, &play(200.0, T0 + 500_000), false), Counted { play_count: true, history_row: false });
+        assert_eq!(state(&lib), (2, Some(T0 + 500_000), 1));
+        // an older play reported late does not move `last_played` back
+        assert!(count_play(&lib, &play(150.0, T0 + 2000), false).play_count);
+        assert_eq!(state(&lib), (3, Some(T0 + 500_000), 1));
+        // a track that is gone / a Spotify id: nothing to count, no panic
+        assert_eq!(count_play(&lib, &Finished { track_id: 9999, ..play(150.0, T0) }, true), Counted::default());
+        assert_eq!(state(&lib).2, 1, "no history row for a track that does not exist");
+        assert_eq!(count_play(&lib, &Finished { track_id: -5, ..play(150.0, T0) }, true), Counted::default());
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn time_spent_opening_a_slow_source_is_not_listening() {
+        let loading = |pos: f64, at: f64| PlayerState { loading: true, ..st(Some(1), Playing, pos, at, 20.0) };
+        let mut t = Tracker::new();
+        // a short track on a sleeping network drive: "playing" but still opening for 12 s …
+        assert_eq!(t.on_state(&loading(0.0, 0.0)), None);
+        // … then it fails and the engine moves on: nothing was heard → no play at all
+        assert_eq!(t.on_state(&st(Some(2), Playing, 0.0, 12.0, 200.0)), None);
+        // same wait, but the file opens: only what is heard afterwards counts
+        let mut t = Tracker::new();
+        t.on_state(&loading(0.0, 0.0));
+        assert_eq!(t.on_state(&st(Some(1), Playing, 0.0, 12.0, 20.0)), None);
+        let done = t.on_state(&st(Some(2), Playing, 0.0, 17.0, 200.0)).unwrap();
+        assert!((done.listened - 5.0).abs() < 1e-6, "{}", done.listened);
+        assert!(!done.counts(), "5 s of a 20 s track (it was 17 s = a play before)");
+        // a seek into a part that has to be opened again pauses the count as well
+        let mut t = Tracker::new();
+        t.on_state(&st(Some(1), Playing, 0.0, 0.0, 20.0));
+        t.on_state(&loading(10.0, 4.0));
+        let done = t.on_state(&st(Some(2), Playing, 0.0, 30.0, 200.0)).unwrap();
+        assert!((done.listened - 4.0).abs() < 1e-6, "{}", done.listened);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AlbumAutoEq } from '@/api/types';
-import { effectiveCurve, scaleCurve } from './autoEq';
+import { effectiveCurve, explainLine, ruDb, scaleCurve } from './autoEq';
 import { defaults, migrateAutoEq, type UiSettings } from './settings';
 
 const info = (over: Partial<AlbumAutoEq> = {}): AlbumAutoEq => ({
@@ -39,5 +39,14 @@ describe('effective album curve', () => {
     expect(effectiveCurve(info({ override: { kind: 'curve', bandsDb: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1], preampDb: -1 } }), 0.3)!.bandsDb[0]).toBe(1);
     expect(effectiveCurve(info({ auto: { bandsDb: Array(10).fill(0), preampDb: 0 } }), 1)).toBeNull();
     expect(effectiveCurve(info({ auto: null }), 1)).toBeNull();
+  });
+});
+
+describe('reason wording', () => {
+  it('writes the unit in Russian (the backend says dB)', () => {
+    expect(ruDb('гулкий низ (+4.5 dB)')).toBe('гулкий низ (+4.5 дБ)');
+    expect(ruDb('провал середины (−4.6dB), яркий верх (+3 dB)')).toBe('провал середины (−4.6 дБ), яркий верх (+3 дБ)');
+    expect(ruDb('тональный баланс в норме')).toBe('тональный баланс в норме');
+    expect(explainLine(info({ reasons: ['мало присутствия (−4.3 dB)'], reference: 'вся библиотека' }))).toBe('мало присутствия (−4.3 дБ) · эталон: вся библиотека');
   });
 });

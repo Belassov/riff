@@ -583,7 +583,9 @@ impl Library {
         let rows: Vec<Loaded> = conn
             .prepare(
                 "SELECT id, artist, album_artist, album_id, genre, year, spectrum, loudness_lufs,
-                        COALESCE(rg_track_gain, rg_calc_track_gain), missing=0 AND in_library=1
+                        COALESCE(rg_track_gain, rg_calc_track_gain),
+                        -- duration 0 = a file the scanner could not read (unfinished download): never suggest it
+                        missing=0 AND in_library=1 AND duration > 0
                  FROM tracks",
             )?
             .query_map([], |r| {

@@ -12,7 +12,7 @@
  * album. ↑/↓ pressed with nothing focused, or ↓ in the filter field, enter the grid. While the grid has focus
  * its keys win over the single-letter / arrow hotkeys (M, S, R, seek); Esc leaves the grid.
  */
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Album, AlbumId } from '@/api/types';
 import { enqueue, playTracks, startIndex } from '@/actions';
@@ -356,6 +356,12 @@ function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }
   const base = a.trackIds;
   const order = useMemo(() => base.map((_, i) => i), [base]);
   const sourceId = `album:${a.id}`;
+  // Multi-disc albums: a «Диск N» divider where the disc number changes (track numbers restart there).
+  const discs = useMemo(() => {
+    const tr = useLibrary.getState().tracks;
+    const d = base.map((id) => tr.get(id)?.discNo || 1);
+    return new Set(d).size > 1 ? d : null;
+  }, [base, version]);
   const { sel, controller, handlers } = useTrackList({
     base, order, sourceId, sourceName: a.title,
     containerRef: listRef,
@@ -413,7 +419,12 @@ function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }
       <div className="alb-list" ref={listRef} tabIndex={0} role="grid" aria-label={`Треки альбома «${a.title}»`} aria-rowcount={base.length} aria-multiselectable
         onPointerDown={handlers.onPointerDown} onMouseDown={handlers.onMouseDown} onClick={handlers.onClick}
         onDoubleClick={handlers.onDoubleClick} onContextMenu={handlers.onContextMenu} onKeyDown={handlers.onKeyDown}>
-        {base.map((id, i) => <AlbumRow key={i} i={i} k={i} id={id} sel={sel} />)}
+        {base.map((id, i) => (
+          <Fragment key={i}>
+            {discs && (i === 0 || discs[i] !== discs[i - 1]) && <div className="label alb-disc" role="presentation">Диск {discs[i]}</div>}
+            <AlbumRow i={i} k={i} id={id} sel={sel} />
+          </Fragment>
+        ))}
       </div>
     </div>
   );

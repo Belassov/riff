@@ -97,7 +97,7 @@ export function SmartBuilder() {
         <div className="sm-body">
           <div className="sm-sec">
             <label className="label" htmlFor="sm-name">Название</label>
-            <div className="field"><input id="sm-name" data-autofocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Например: Недослушанное" spellCheck={false} /></div>
+            <div className="field"><input id="sm-name" data-autofocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Например: Ещё не слушал" spellCheck={false} /></div>
           </div>
 
           {!existing && (

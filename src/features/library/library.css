@@ -48,6 +48,8 @@
 .alb-artist:hover{color:var(--tx);text-decoration:underline}
 .alb-actions{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
 .alb-list{border-top:1px solid var(--line2);outline:none;animation:riffViewIn var(--dur-4) var(--ease-out) 40ms backwards}
+/* «Диск N» divider of a multi-disc album */
+.alb-disc{padding:16px 12px 8px;border-bottom:1px solid var(--line);color:var(--mu)}
 
 /* empty library: first run / scanning / nothing found (LibraryEmpty.tsx) */
 .lib-empty{flex:1;padding:72px 24px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;color:var(--mu);min-width:0}

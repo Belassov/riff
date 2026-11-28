@@ -165,9 +165,16 @@ export function createMockBackend(): Backend {
   const pos = () => (st.status === 'playing' ? st.position + (Date.now() - st.positionAt) / 1000 : st.position);
   const push = () => { st.positionAt = Date.now(); emit('player:state', structuredClone(st)); };
   const load = (id: TrackId | null, play = true) => {
+    // Like the real backend: a play counts when ≥ 50 % or ≥ 4 min was heard (not at track start).
+    const prev = st.trackId ? byId.get(st.trackId) : undefined;
+    if (prev) {
+      const heard = pos();
+      if (heard >= 240 || (prev.duration > 0 && heard >= prev.duration * 0.5)) {
+        prev.playCount++; prev.lastPlayed = Date.now(); emit('library:patch', { tracks: [structuredClone(prev)] }); tools.onPlay(prev);
+      }
+    }
     st.trackId = id; st.position = 0; st.duration = id ? byId.get(id)!.duration : 0;
     st.status = id ? (play ? 'playing' : 'paused') : 'stopped';
-    if (id) { const t = byId.get(id)!; t.playCount++; t.lastPlayed = Date.now(); emit('library:patch', { tracks: [structuredClone(t)] }); tools.onPlay(t); }
     push();
   };
   const advance = (manual: boolean) => {

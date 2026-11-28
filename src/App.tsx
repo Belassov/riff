@@ -90,16 +90,19 @@ export function App() {
   );
 }
 
+/** Narrowest main area the side panels leave (keep in sync with `.app-main` min-width in app.css). */
+const MAIN_MIN = 460;
+
 /** 1px panel border that doubles as a drag handle to resize the side panels. Double-click resets. */
 const Splitter = memo(function Splitter({ side }: { side: 'left' | 'right' }) {
-  const drag = useRef<{ x: number; w: number } | null>(null);
+  const drag = useRef<{ x: number; w: number; cap: number } | null>(null);
   const key = side === 'left' ? 'sidebarWidth' : 'rightWidth';
   const [min, max, def] = side === 'left' ? [190, 400, 236] : [280, 460, 320];
   const onMove = useCallback((e: PointerEvent) => {
     const d = drag.current; if (!d) return;
-    const w = Math.round(Math.max(min, Math.min(max, d.w + (side === 'left' ? 1 : -1) * (e.clientX - d.x))));
+    const w = Math.round(Math.max(min, Math.min(d.cap, d.w + (side === 'left' ? 1 : -1) * (e.clientX - d.x))));
     useSettings.getState().set({ [key]: w });
-  }, [key, max, min, side]);
+  }, [key, min, side]);
   useEffect(() => () => window.removeEventListener('pointermove', onMove), [onMove]);
   return (
     <div
@@ -107,7 +110,17 @@ const Splitter = memo(function Splitter({ side }: { side: 'left' | 'right' }) {
       onLostPointerCapture={() => { drag.current = null; window.removeEventListener('pointermove', onMove); }}
       onDoubleClick={() => useSettings.getState().set({ [key]: def })}
       onPointerDown={(e) => {
-        drag.current = { x: e.clientX, w: useSettings.getState()[key] };
+        // In a narrow window the panels are narrower than their saved widths (app.css shrinks them to keep the main
+        // area usable). Start from what is on screen: store the visible widths of both panels first, then drag this
+        // one within the room that is left — so the panel follows the pointer 1:1 and the other one does not move.
+        const body = e.currentTarget.parentElement;
+        const left = body?.querySelector<HTMLElement>(':scope > .app-sidebar'), right = body?.querySelector<HTMLElement>(':scope > .app-right');
+        const mine = side === 'left' ? left : right, other = side === 'left' ? right : left;
+        const st = useSettings.getState();
+        const seen = { ...(left ? { sidebarWidth: left.offsetWidth } : {}), ...(right ? { rightWidth: right.offsetWidth } : {}) };
+        if ((left && st.sidebarWidth !== seen.sidebarWidth) || (right && st.rightWidth !== seen.rightWidth)) st.set(seen);
+        const room = (body?.clientWidth ?? 1e4) - (other?.offsetWidth ?? 0) - MAIN_MIN - 2;
+        drag.current = { x: e.clientX, w: mine?.offsetWidth ?? st[key], cap: Math.max(min, Math.min(max, room)) };
         (e.target as HTMLElement).setPointerCapture(e.pointerId);
         window.addEventListener('pointermove', onMove);
         // End on pointerup AND pointercancel (a cancelled drag used to leave `pointermove` attached until the next click).

@@ -218,6 +218,12 @@ fn playlists_crud_and_m3u_roundtrip() {
     assert_eq!(st.not_found.len(), 1);
     assert_eq!(pl.track_ids.len(), 2);
     assert_eq!(pl.track_ids[0], b);
+    // something huge that merely has the extension is refused before it is read
+    let huge = tmp.path().join("movie.m3u8");
+    std::fs::File::create(&huge).unwrap().set_len(crate::playlists::MAX_PLAYLIST_FILE_BYTES + 1).unwrap();
+    let before = lib.playlists().unwrap().len();
+    assert!(lib.import_m3u(&huge, None, None).unwrap_err().to_string().contains("not a playlist"));
+    assert_eq!(lib.playlists().unwrap().len(), before);
     let snap = lib.snapshot().unwrap();
     let x = by_title(&snap, "x");
     assert!(!snap.albums.iter().any(|al| al.track_ids.contains(&x.id)), "out-of-library track not in albums");
@@ -551,4 +557,280 @@ fn auto_eq_pass_curves_and_overrides() {
     assert_eq!(lib.spectrum_status().unwrap(), (5, 6));
     lib.reset_spectra().unwrap();
     assert_eq!(lib.spectrum_status().unwrap(), (0, 6));
+}
+
+/// Rewrite a cleanly closed database in the layout of a shipped build (`version` ≤ 3): the frozen
+/// migration SQL creates the old schema and every row is copied over, ids included. What that
+/// build did not have (`plays`, AUTOINCREMENT, the `dirty` flag …) is not in it.
+fn rewrite_as_shipped_schema(db: &Path, version: usize) {
+    let old = db.with_extension("old-schema");
+    let out = Connection::open(&old).unwrap();
+    for sql in crate::db::shipped_schema(version) {
+        out.execute_batch(sql).unwrap();
+    }
+    out.execute("ATTACH DATABASE ?1 AS cur", [db.to_string_lossy()]).unwrap();
+    for t in ["tracks", "albums", "playlists", "playlist_items", "waveforms", "settings", "album_eq", "eq_overrides"] {
+        let cols: Vec<String> = {
+            let mut st = out.prepare(&format!("SELECT name FROM main.pragma_table_info('{t}')")).unwrap();
+            let v = st.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+            v
+        };
+        let cols = cols.join(", ");
+        out.execute_batch(&format!("INSERT INTO main.{t} ({cols}) SELECT {cols} FROM cur.{t}")).unwrap();
+    }
+    out.execute_batch(&format!(
+        "DELETE FROM main.settings WHERE key IN ('dirty', 'auto_eq_curves_ver', 'history_enabled');
+         DETACH DATABASE cur;
+         PRAGMA user_version = {version};"
+    ))
+    .unwrap();
+    drop(out);
+    for ext in ["", "-wal", "-shm"] {
+        let mut p = db.as_os_str().to_owned();
+        p.push(ext);
+        let _ = std::fs::remove_file(PathBuf::from(p));
+    }
+    std::fs::rename(&old, db).unwrap();
+}
+
+/// The upgrade path through the whole `Library` (not just `db::open`): a library that a shipped
+/// build (schema v3) scanned and used — real rows, play counts, ♥, a playlist with a duplicate
+/// entry, a waveform — opened by this build. A backup is made first, nothing changes for the
+/// user, the first scan finds nothing to do, the new history works, new tracks get fresh ids,
+/// and the second open is a no-op.
+#[test]
+fn library_written_by_the_shipped_schema_upgrades_without_losing_anything() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music");
+    for (album, n) in [("Alpha", 3), ("Beta", 2)] {
+        for i in 1..=n {
+            let (title, no) = (format!("{album}-{i}"), i.to_string());
+            write_wav_tagged(&m.join(album).join(format!("{i}.wav")), 44100, 0.4, &[(b"INAM", &title), (b"IART", "Artist"), (b"IPRD", album), (b"ITRK", &no)]);
+        }
+    }
+    let db = tmp.path().join("data").join("library.sqlite");
+    type Facts = (Vec<(TrackId, String, u32, bool, i64)>, Vec<(String, String, Vec<TrackId>)>);
+    let facts = |lib: &Library| -> Facts {
+        let s = lib.snapshot().unwrap();
+        let mut tracks: Vec<_> = s.tracks.iter().map(|t| (t.id, t.path.clone(), t.play_count, t.loved, t.album_id)).collect();
+        tracks.sort();
+        let playlists = lib.playlists().unwrap().into_iter().map(|p| (p.id, p.name, p.track_ids)).collect();
+        (tracks, playlists)
+    };
+
+    // a library as the user had it
+    let (before, a, max_id) = {
+        let lib = lib_in(tmp.path());
+        lib.set_roots(&[root_of(tmp.path())]).unwrap();
+        assert_eq!(lib.rescan(false, |_| {}).unwrap().added, 5);
+        let s = lib.snapshot().unwrap();
+        let (a, b, c) = (by_title(&s, "Alpha-1").id, by_title(&s, "Alpha-3").id, by_title(&s, "Beta-2").id);
+        lib.record_play(a).unwrap();
+        lib.record_play(a).unwrap();
+        lib.record_play(c).unwrap();
+        lib.set_loved(b, true).unwrap();
+        lib.create_playlist("Мой плейлист", &[c, a, b, a]).unwrap();
+        lib.put_waveform(a, &[0.25, 0.5, 1.0]).unwrap();
+        (facts(&lib), a, s.tracks.iter().map(|t| t.id).max().unwrap())
+    };
+    rewrite_as_shipped_schema(&db, 3);
+    {
+        let c = Connection::open(&db).unwrap();
+        assert_eq!(c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 3);
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('plays', 'sqlite_sequence')", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    // first open by this build
+    let lib = lib_in(tmp.path());
+    let rep = lib.open_report().clone();
+    assert_eq!(rep.version_before, 3);
+    let backup = rep.backup.expect("a backup is made before migrating");
+    {
+        let b = Connection::open(&backup).unwrap();
+        assert_eq!(b.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 3, "the backup is the database as it was");
+        assert_eq!(b.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+        assert_eq!(b.query_row("SELECT COUNT(*) FROM playlist_items", [], |r| r.get::<_, i64>(0)).unwrap(), 4);
+    }
+    assert_eq!(facts(&lib), before, "ids, paths, play counts, ♥, albums and playlists are what they were");
+    assert_eq!(lib.get_waveform(a).unwrap(), Some(vec![0.25, 0.5, 1.0]));
+    let r = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!((r.audio_files, r.unchanged, r.added, r.updated, r.removed, r.marked_missing), (5, 5, 0, 0, 0, 0), "the first scan after the upgrade has nothing to do");
+    assert_eq!(facts(&lib), before);
+    // what the upgrade added works on the migrated database
+    lib.add_play(a, crate::util::now_ms(), 12.0, true).unwrap();
+    assert_eq!(lib.history_stats(riff_core::StatsRange::All).unwrap().plays, 1);
+    write_wav_tagged(&m.join("Alpha").join("4.wav"), 44100, 0.4, &[(b"INAM", "Alpha-4"), (b"IART", "Artist"), (b"IPRD", "Alpha"), (b"ITRK", "4")]);
+    assert_eq!(lib.rescan(false, |_| {}).unwrap().added, 1);
+    let new_id = by_title(&lib.snapshot().unwrap(), "Alpha-4").id;
+    assert!(new_id > max_id, "a new track gets an id above every old one ({new_id} vs {max_id})");
+    drop(lib);
+
+    // second open: nothing to migrate, no second backup, clean shutdown remembered
+    let lib = lib_in(tmp.path());
+    let rep = lib.open_report();
+    assert_eq!((rep.version_before, rep.backup.clone(), rep.was_dirty), (crate::db::SCHEMA_VERSION, None, false));
+    assert_eq!(crate::db::list_backups(&db), vec![backup]);
+    assert_eq!(lib.snapshot().unwrap().tracks.len(), 6);
+    assert_eq!(lib.history_stats(riff_core::StatsRange::All).unwrap().plays, 1);
+}
+
+/// App exit while everything is busy: full rescans in a loop, play counts, ♥, history rows and
+/// playlist edits from several threads. `cancel_scan` + `shutdown` (what the glue's exit path
+/// calls) must return quickly — no waiting for the scan, no deadlock with the writers — writes
+/// that land after it must be safe, and after a reopen every acknowledged write is there.
+#[test]
+fn shutdown_under_load_is_quick_and_loses_no_acknowledged_write() {
+    use std::sync::atomic::AtomicUsize;
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music");
+    for i in 0..40 {
+        let title = format!("T{i}");
+        write_wav_tagged(&m.join(format!("Album {}", i / 8)).join(format!("{i}.wav")), 44100, 0.1, &[(b"INAM", &title), (b"IART", "A"), (b"IPRD", "Alb")]);
+    }
+    let lib = Arc::new(lib_in(tmp.path()));
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    lib.rescan(false, |_| {}).unwrap();
+    let ids: Vec<TrackId> = lib.snapshot().unwrap().tracks.iter().map(|t| t.id).collect();
+    let pl = lib.create_playlist("load", &ids[..3]).unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let (plays, history, edits) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let mut threads = Vec::new();
+    {
+        // the scanner: full rescans back to back (cancelled ones write nothing)
+        let (lib, stop) = (lib.clone(), stop.clone());
+        threads.push(std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                match lib.rescan(true, |_| {}) {
+                    Ok(_) => {}
+                    Err(e) => assert!(e.downcast_ref::<ScanCancelled>().is_some(), "{e:#}"),
+                }
+            }
+        }));
+    }
+    for w in 0..3usize {
+        let (lib, stop, ids, pl) = (lib.clone(), stop.clone(), ids.clone(), pl.id.clone());
+        let (plays, history, edits) = (plays.clone(), history.clone(), edits.clone());
+        threads.push(std::thread::spawn(move || {
+            let mut i = w;
+            while !stop.load(Ordering::SeqCst) {
+                let id = ids[i % ids.len()];
+                match w {
+                    0 => {
+                        lib.record_play(id).unwrap();
+                        plays.fetch_add(1, Ordering::SeqCst);
+                    }
+                    1 => {
+                        lib.add_play(id, crate::util::now_ms(), 30.0, true).unwrap();
+                        history.fetch_add(1, Ordering::SeqCst);
+                    }
+                    _ => {
+                        lib.set_loved(id, i % 2 == 0).unwrap();
+                        lib.set_playlist_tracks(&pl, &ids[..(i % 7) + 1]).unwrap();
+                        edits.store((i % 7) + 1, Ordering::SeqCst);
+                    }
+                }
+                let _ = lib.snapshot().unwrap(); // the UI and the engine's resolver keep reading
+                i += 1;
+            }
+        }));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    // the exit path
+    let t = std::time::Instant::now();
+    lib.cancel_scan();
+    lib.shutdown();
+    let took = t.elapsed();
+    assert!(took < std::time::Duration::from_secs(2), "shutdown took {took:?}");
+    // the process is still alive for a moment: late writes must neither panic nor corrupt anything
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    stop.store(true, Ordering::SeqCst);
+    for t in threads {
+        t.join().expect("no thread panicked");
+    }
+    let (plays, history, last_len) = (plays.load(Ordering::SeqCst), history.load(Ordering::SeqCst), edits.load(Ordering::SeqCst));
+    assert!(plays > 0 && history > 0 && last_len > 0, "the writers really ran ({plays}, {history}, {last_len})");
+    drop(lib); // (the process would simply end here)
+
+    let lib = lib_in(tmp.path());
+    {
+        let c = lib.reader();
+        crate::db::quick_check(&c).unwrap();
+    }
+    let s = lib.snapshot().unwrap();
+    assert_eq!(s.tracks.len(), 40, "the cancelled / repeated full rescans removed nothing");
+    assert_eq!(s.tracks.iter().map(|t| t.play_count as usize).sum::<usize>(), plays, "every counted play is on disk");
+    assert_eq!(lib.history_stats(riff_core::StatsRange::All).unwrap().plays as usize, history, "every history row is on disk");
+    assert_eq!(lib.playlists().unwrap().into_iter().find(|p| p.id == pl.id).unwrap().track_ids, ids[..last_len].to_vec(), "the last playlist edit is on disk");
+}
+
+/// Files the tag reader could not parse sat in the library with duration 0 (0.1.0 had no ffmpeg
+/// fallback). The first scan of a build that has one reads exactly those rows again — once: what
+/// still has no duration afterwards is left alone until the file changes. Ids, play counts and
+/// everything else about the rows stay.
+#[test]
+fn rows_left_at_duration_zero_are_read_again_exactly_once() {
+    use crate::tags::{FileInfo, ReadStatus};
+    use std::sync::atomic::AtomicUsize;
+    if crate::ffprobe::ffmpeg_path().is_none() {
+        eprintln!("skipped: no ffmpeg on this machine (the retry only runs when the fallback can)");
+        return;
+    }
+    /// The real reader, except: `odd.wav` has no duration / tags until `fixed` (= the old reader
+    /// vs. the one with the fallback), `dead.wav` never has.
+    #[derive(Default)]
+    struct Io {
+        fixed: AtomicBool,
+        reads: AtomicUsize,
+    }
+    impl crate::scan::ScanIo for Io {
+        fn read_tags(&self, path: &Path, read_art: bool) -> (FileInfo, ReadStatus) {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let (info, status) = crate::tags::read_file_status(path, read_art);
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name == "dead.wav" || (name == "odd.wav" && !self.fixed.load(Ordering::SeqCst)) {
+                return (FileInfo { codec: "WAV".into(), lossless: true, channels: 2, ..Default::default() }, ReadStatus::Unparsed);
+            }
+            (info, status)
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music").join("Album");
+    for (file, title) in [("good.wav", "Good"), ("odd.wav", "Odd"), ("dead.wav", "Dead")] {
+        write_wav_tagged(&m.join(file), 44100, 0.5, &[(b"INAM", title), (b"IART", "Artist"), (b"IPRD", "Album")]);
+    }
+    let lib = lib_in(tmp.path());
+    let io = Arc::new(Io::default());
+    lib.set_scan_io(io.clone());
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(io.reads.load(Ordering::SeqCst), 3);
+    let s = lib.snapshot().unwrap();
+    let odd = by_title(&s, "odd").clone(); // no tags → the file name
+    assert_eq!((odd.duration, by_title(&s, "dead").duration, by_title(&s, "Good").duration > 0.0), (0.0, 0.0, true));
+    lib.record_play(odd.id).unwrap();
+    // … which is how the previous version left the database
+    lib.set_setting("ffprobe_retry", None).unwrap();
+
+    // the build with the fallback: both zero rows are read again, nothing else
+    io.fixed.store(true, Ordering::SeqCst);
+    let r = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!((io.reads.load(Ordering::SeqCst), r.unchanged, r.added, r.removed), (5, 1, 0, 0));
+    let s = lib.snapshot().unwrap();
+    let fixed = by_title(&s, "Odd");
+    assert_eq!((fixed.id, fixed.play_count, fixed.artist.as_str()), (odd.id, 1, "Artist"), "same row, now with its tags");
+    assert!(fixed.duration > 0.4);
+    assert_eq!(by_title(&s, "dead").duration, 0.0);
+
+    // later scans: the file that still has no duration is not read again and again
+    for _ in 0..2 {
+        let r = lib.rescan(false, |_| {}).unwrap();
+        assert_eq!((io.reads.load(Ordering::SeqCst), r.unchanged), (5, 3));
+    }
+    // … until it changes
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_wav_tagged(&m.join("dead.wav"), 44100, 0.7, &[(b"INAM", "Dead")]);
+    lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(io.reads.load(Ordering::SeqCst), 6);
 }

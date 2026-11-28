@@ -1,13 +1,23 @@
 //! Portable data layout. Everything user-specific lives in `<exe dir>/data/` (or `$RIFF_DATA_DIR`).
 //! In `tauri dev` the exe lives in target/, so dev builds use `<repo>/data/` via RIFF_DATA_DIR set by the app.
 //!
-//! data/
-//!   library.sqlite      tracks, albums, playlists, stats, waveform cache
+//! data/                                                        (growth bound)
+//!   library.sqlite      tracks, albums, playlists, stats, listening history, waveform cache
+//!     -wal / -shm       SQLite write-ahead log                 (≈ 4 MB, folded in on exit)
+//!     .pre-v<N>-<ts>.bak  copy made before a schema migration  (newest 3 kept)
+//!     .bad-<ts>         unreadable database moved aside from the startup error screen (user action)
 //!   ui.json             UI settings blob (theme, layout …)
-//!   audio.json          AudioSettings + EqState + last PlayerState (session restore)
-//!   covers/             cached cover thumbnails (webp/jpg) keyed by cover key + size
+//!   audio.json          AudioSettings + EqState + headphones + last PlayerState (session restore)
+//!   window.json         main window geometry + mini player position
+//!   system.json         Windows integration settings (written once one of them is changed)
+//!     *.json.bak / *.json.corrupt-<ts>   previous version / unreadable file kept aside (1 / 3 per file)
+//!   riff.log, riff.log.1  log incl. panics                     (≈ 8 MB each, rotated)
+//!   covers/             cached cover thumbnails (jpg) keyed by cover key + size (pruned after scans);
+//!                       covers/custom/ = masters of custom covers, covers/spotify/ = Spotify images
 //!   custom_covers/      optional stylized covers imported from F2K (album_covers/, artist_covers/)
 //!   headphones/         AutoEQ index cache (index.md) + downloaded headphone profiles (profiles/*.json)
+//!   toast/              app icon + the current cover for track notifications (2 files)
+//!   spotify/            login, id map, list cache, audio cache (≤ 1 GB) — only when the section is on
 
 use std::path::PathBuf;
 

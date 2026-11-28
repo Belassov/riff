@@ -43,7 +43,7 @@ export function SoundTab() {
           <div className="field set-select">
             <Icon name="volHigh" size={15} />
             <select value={audio.deviceId ?? ''} onChange={(e) => update({ deviceId: e.target.value || null })} aria-label="Устройство вывода">
-              <option value="">По умолчанию системы{def ? ` (${def.name})` : ''}</option>
+              <option value="">Как в Windows{def ? ` — ${def.name}` : ''}</option>
               {devices?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
             <Icon name="chevronDown" size={14} />

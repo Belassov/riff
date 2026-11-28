@@ -54,7 +54,7 @@ const VolumeSlider = memo(function VolumeSlider({ autoFocus }: { autoFocus?: boo
     const pct = `${(clamp01(v) * 100).toFixed(2)}%`;
     if (fillRef.current) fillRef.current.style.width = pct;
     if (knobRef.current) knobRef.current.style.left = pct;
-    if (sliderRef.current) { sliderRef.current.title = `Громкость ${Math.round(v * 100)}%`; sliderRef.current.ariaValueNow = String(Math.round(v * 100)); }
+    if (sliderRef.current) { sliderRef.current.title = `Громкость ${Math.round(v * 100)} %`; sliderRef.current.ariaValueNow = String(Math.round(v * 100)); }
   };
   useLayoutEffect(() => { if (!drag.current) paint(volume); }, [volume]);
   useEffect(() => { if (autoFocus) sliderRef.current?.focus({ preventScroll: true }); }, [autoFocus]);
@@ -131,7 +131,7 @@ function VolumePopover() {
   return (
     <div ref={ref} className="tr-vol-anchor">
       <button className={`icon-btn tr-mute ${muted ? 'is-muted' : ''}`} aria-haspopup="dialog" aria-expanded={open}
-        title={`Громкость ${pct}%${muted ? ' · без звука' : ''} — нажмите, чтобы изменить · колесо ±5%`} aria-label={`Громкость ${pct}%`}
+        title={`Громкость ${pct} %${muted ? ' · без звука' : ''} — нажмите, чтобы изменить · колесо ±5 %`} aria-label={`Громкость ${pct} %`}
         onClick={() => setOpen((v) => !v)}>
         <Icon name={icon} />
       </button>

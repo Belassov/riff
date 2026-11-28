@@ -73,8 +73,13 @@ test('library, album page and stats at 480×420 keep their content on screen', a
     note('grid', `first cover: ${Math.round(grid.cardVisible)} px visible`);
     assert.ok(grid.cardVisible >= 120, 'the first album cover is (mostly) visible');
     assert.ok(grid.pick, 'the artist picker replaces the hidden artists column');
-    // the picker lists the artists (a menu)
-    await riff.click('.lib-artist-pick');
+    // the picker lists the artists (a menu). Click by coordinates once the view's entrance animation is over:
+    // a locator click that starts while the view still slides in is retried by Playwright with a forced
+    // scroll-into-view, and that scroll (delivered a frame after the click) closes the freshly opened menu —
+    // as any scroll outside a menu does. This made the test fail two runs out of three.
+    await riff.waitFor(() => document.querySelector('.main-view').getAnimations({ subtree: true }).every((a) => a.playState !== 'running'));
+    const pick = await riff.eval(() => { const r = document.querySelector('.lib-artist-pick').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await riff.page.mouse.click(pick.x, pick.y);
     await riff.waitFor(() => document.querySelectorAll('.cm [role="menuitem"]').length > 1);
     await riff.press('Escape');
 

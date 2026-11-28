@@ -39,12 +39,16 @@ mod render;
 /// Unit tests run under a counting allocator: the render path must not touch the heap.
 #[cfg(test)]
 mod alloc_guard;
+/// Random-command soak tests and the source-format matrix (null output).
+#[cfg(test)]
+mod soak_tests;
 #[cfg(test)]
 #[global_allocator]
 static TEST_ALLOC: alloc_guard::CountingAlloc = alloc_guard::CountingAlloc;
 
 pub use decode::{open_decoder, register_decoder_scheme, source_error_kind, Decoder, SchemeFactory, SourceError, SourceErrorKind, SourceInfo};
 pub use output::{list_output_devices, NullConfig, OutputBackend};
+pub use pipeline::RenderStats;
 pub use player::{EventSink, Player, PlayerError, PlayerEvent, PlayerOptions, TrackResolver, TrackSource};
 pub use shuffle::ShuffleHint;
 pub use dsp::{AutoEq, ParametricEq, PeqFilter, PeqKind};

@@ -93,12 +93,24 @@ function armToast(id: number, ms: number) {
   toastClocks.set(id, c);
 }
 
+/** «Topic: value» readouts share a topic (the text before the first «: »). Toasts whose action does something
+ *  («Отменить», «Вернуть», «В плейлист») have none — only a plain one or a «Настроить…» link may be replaced. */
+const toastTopic = (t: Pick<Toast, 'text' | 'action'>) => {
+  if (t.action && !t.action.label.startsWith('Настро')) return null;
+  const i = t.text.indexOf(': ');
+  return i > 0 && i <= 28 ? t.text.slice(0, i) : null;
+};
+
 /** `ms` overrides the lifetime (a hint that should stay readable a little longer). */
 export function toast(text: string, action?: Toast['action'], ms?: number) {
   const t: Toast = { id: ++toastId, text, action };
   useUi.setState((s) => {
-    for (const old of s.toasts.slice(0, -2)) { clearTimeout(toastClocks.get(old.id)?.timer); toastClocks.delete(old.id); }
-    return { toasts: [...s.toasts.slice(-2), t] };
+    // A state readout about the same thing («A/B: …», «Таймер сна: …», «Crossfeed: …») replaces the one on screen
+    // instead of stacking under it — flipping a switch back and forth used to leave two contradicting toasts.
+    const topic = toastTopic(t);
+    const kept = topic ? s.toasts.filter((x) => toastTopic(x) !== topic) : s.toasts;
+    for (const old of s.toasts) if (!kept.slice(-2).includes(old)) { clearTimeout(toastClocks.get(old.id)?.timer); toastClocks.delete(old.id); }
+    return { toasts: [...kept.slice(-2), t] };
   });
   armToast(t.id, ms ?? (action ? TOAST_ACTION_MS : TOAST_MS));
 }

@@ -1,7 +1,7 @@
 /** Compact equalizer (right panel tab): preset menu, on/off, 10 vertical sliders. «Развернуть» lives in the tab bar. */
 import { memo, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/Icon';
-import { EQ_FREQS, EQ_LABELS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP } from '@/lib/eq';
+import { EQ_LABELS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP, eqFreqLabel } from '@/lib/eq';
 import { explainLine, useActiveAutoEq } from '@/store/autoEq';
 import { CUSTOM_PRESET, ensureEqLoaded, presetLabel, useEq } from '@/store/eq';
 import { openAlbumEq } from '@/store/ui';
@@ -124,8 +124,8 @@ const EqSliders = memo(function EqSliders() {
             <div
               data-band={i}
               className="np-eq-slider"
-              title={`${EQ_LABELS[i]} Гц: ${fmtDb(v)} дБ · двойной клик — 0`}
-              role="slider" tabIndex={0} aria-label={`${EQ_FREQS[i]} Гц`} aria-valuemin={EQ_MIN} aria-valuemax={EQ_MAX} aria-valuenow={v}
+              title={`${eqFreqLabel(i)}: ${fmtDb(v)} дБ · двойной клик — 0`}
+              role="slider" tabIndex={0} aria-label={eqFreqLabel(i)} aria-valuemin={EQ_MIN} aria-valuemax={EQ_MAX} aria-valuenow={v}
               onKeyDown={(e) => {
                 const d = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? EQ_STEP : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -EQ_STEP : e.key === 'PageUp' ? 3 : e.key === 'PageDown' ? -3 : 0;
                 if (d) { e.preventDefault(); e.stopPropagation(); useEq.getState().setBand(i, v + d); }

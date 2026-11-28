@@ -45,7 +45,8 @@ const isDsd = (t: Pick<Track, 'codec'>) => t.codec.startsWith('DSD');
 
 /** Short badge: "FLAC 24/96", "MP3 320", "DSD64" */
 export function formatBadge(t: Pick<Track, 'codec' | 'sampleRate' | 'bitDepth' | 'bitrate' | 'lossless'>): string {
-  if (isDsd(t)) return t.codec;
+  // sampleRate 0 = a file the scanner could not read (corrupt / unfinished download): the codec alone, not «FLAC 16/0»
+  if (isDsd(t) || !t.sampleRate) return t.codec;
   if (!t.lossless) return t.bitrate ? `${t.codec} ${t.bitrate}` : t.codec;
   return `${t.codec} ${t.bitDepth ?? 16}/${khz(t.sampleRate)}`;
 }
@@ -53,6 +54,7 @@ export function formatBadge(t: Pick<Track, 'codec' | 'sampleRate' | 'bitDepth' |
 /** Long tech line: "FLAC · 24 бит · 96 кГц · стерео" */
 export function formatTech(t: Pick<Track, 'codec' | 'sampleRate' | 'bitDepth' | 'bitrate' | 'lossless' | 'channels'>): string {
   const ch = t.channels === 1 ? 'моно' : t.channels === 2 ? 'стерео' : `${t.channels} кан.`;
+  if (!t.sampleRate) return `${t.codec} · файл не читается`;
   if (isDsd(t)) return `${t.codec} · ${(t.sampleRate / 1e6).toFixed(1)} МГц · ${ch}`;
   if (!t.lossless) return [t.codec, t.bitrate ? `${t.bitrate} кбит/с` : null, `${khz(t.sampleRate)} кГц`, ch].filter(Boolean).join(' · ');
   return `${t.codec} · ${t.bitDepth ?? 16} бит · ${khz(t.sampleRate)} кГц · ${ch}`;
