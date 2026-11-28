@@ -24,6 +24,11 @@ export function createTauriBackend(): Backend {
     setCustomCovers: (on) => call('set_custom_covers', { on }),
     analyzeLoudness: (full = false) => call('analyze_loudness', { full }),
     getAnalyzeProgress: () => call('get_analyze_progress'),
+    getAlbumAutoEq: (albumId) => call('get_album_auto_eq', { albumId }),
+    setAlbumAutoEqOverride: (albumId, value) => call('set_album_auto_eq_override', { albumId, value }),
+    setTrackAutoEqOverride: (trackId, value) => call('set_track_auto_eq_override', { trackId, value }),
+    setAutoEqSettings: (settings) => call('set_auto_eq_settings', { settings }),
+    recomputeAutoEq: (full = false) => call('recompute_auto_eq', { full }),
 
     getPlaylists: () => call('get_playlists'),
     createPlaylist: (name, trackIds) => call('create_playlist', { name, trackIds }),
@@ -59,6 +64,13 @@ export function createTauriBackend(): Backend {
     setAudioSettings: (settings) => call('set_audio_settings', { settings }),
     listOutputDevices: () => call('list_output_devices'),
     setVizEnabled: (on) => call('set_viz_enabled', { on }),
+
+    getHeadphoneSettings: () => call('get_headphone_settings'),
+    setHeadphoneSettings: (settings) => call('set_headphone_settings', { settings }),
+    setHeadphoneBypass: (on) => call('set_headphone_bypass', { on }),
+    searchHeadphoneProfiles: (query) => call('search_headphone_profiles', { query }),
+    downloadHeadphoneProfile: (id) => call('download_headphone_profile', { id }),
+    importHeadphoneProfile: (path) => call('import_headphone_profile', { path: path ?? null }),
 
     loadUiState: () => call('load_ui_state'),
     saveUiState: (state) => call('save_ui_state', { state }),

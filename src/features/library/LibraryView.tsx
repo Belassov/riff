@@ -19,7 +19,7 @@ import { useRowHeight } from '@/lib/theme';
 import { flipFrom } from '@/lib/motion';
 import { useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
-import { useUi } from '@/store/ui';
+import { openAlbumEq, useUi } from '@/store/ui';
 import { listMeta, metaLine } from '@/features/playlist/data';
 import { AlbumRow } from '@/features/playlist/rows';
 import { flashRow, markRevealHandled, revealPending, useTrackList } from '@/features/playlist/trackList';
@@ -305,6 +305,7 @@ function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }
             <button className="btn btn-primary" onClick={() => void playTracks(a.trackIds, startIndex(a.trackIds.length), sourceId, a.title)}><Icon name="playSmall" size={14} />Слушать</button>
             <button className="btn" onClick={() => void enqueue(a.trackIds)}>В очередь</button>
             <button className="btn" onClick={menuUnder}>В плейлист…</button>
+            <button className="btn" onClick={() => openAlbumEq(a.id)} title="Тональный баланс альбома и его коррекция"><Icon name="eq" size={14} />Авто-EQ…</button>
           </div>
         </div>
       </div>

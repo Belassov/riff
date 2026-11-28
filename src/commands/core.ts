@@ -3,7 +3,8 @@ import { api } from '@/api';
 import * as A from '@/actions';
 import { usePlayer } from '@/store/player';
 import { redoPlaylistEdit, undoPlaylistEdit } from '@/store/playlists';
-import { useSettings, type StyleName } from '@/store/settings';
+import { STYLES, type StyleName } from '@/lib/styles';
+import { useSettings } from '@/store/settings';
 import { closeOverlay, openOverlay, toast, useUi } from '@/store/ui';
 import { registerCommands } from './registry';
 import { getActiveList } from '@/features/playlist/trackList';
@@ -50,9 +51,10 @@ registerCommands([
   { id: 'view.hotkeys', title: 'Горячие клавиши', group: 'Приложение', keys: ['F1', 'Shift+?'], run: () => openOverlay('hotkeys') },
   { id: 'view.mini', title: 'Мини-плеер', group: 'Вид', keys: ['Ctrl+M'], run: () => { const on = !useUi.getState().mini; useUi.setState({ mini: on }); void api.setMiniMode(on); } },
   { id: 'view.toggleMode', title: 'Светлая / тёмная тема', group: 'Вид', keys: ['Ctrl+Shift+T'], run: () => useSettings.getState().set({ mode: useSettings.getState().mode === 'dark' ? 'light' : 'dark' }) },
-  { id: 'view.styleKinetic', title: 'Стиль: Kinetic', group: 'Вид', run: () => setStyle('kinetic') },
-  { id: 'view.styleRiso', title: 'Стиль: Riso', group: 'Вид', run: () => setStyle('riso') },
-  { id: 'view.styleAcid', title: 'Стиль: Acid', group: 'Вид', run: () => setStyle('acid') },
+  // «Стиль: <Name>» for every registered theme (ids stay view.styleKinetic / view.styleRiso … for saved hotkeys).
+  ...STYLES.map((st) => ({
+    id: `view.style${st.name}`, title: `Стиль: ${st.name}`, group: 'Вид' as const, keywords: `тема оформление ${st.description}`, run: () => setStyle(st.id),
+  })),
   { id: 'view.density', title: 'Плотность: компактно / средне', group: 'Вид', run: () => useSettings.getState().set({ density: useSettings.getState().density === 'compact' ? 'medium' : 'compact' }) },
   {
     id: 'app.escape', title: 'Закрыть верхний слой', group: 'Приложение', keys: ['Escape'], global: true, hidden: true,

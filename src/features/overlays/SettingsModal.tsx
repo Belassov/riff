@@ -1,5 +1,5 @@
 /**
- * Settings modal (≈720 px): Звук · Библиотека · Горячие клавиши · О программе.
+ * Settings modal (≈720 px): Звук · Наушники · Библиотека · Горячие клавиши · О программе.
  * Open a specific tab with `openSettings('hotkeys')`.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -9,15 +9,18 @@ import { Icon } from '@/components/Icon';
 import { allCommands, comboFromEvent, getCommand, keysFor, prettyCombo, type Command } from '@/commands/registry';
 import { formatTotal, isHiRes, plural, tracksWord } from '@/lib/format';
 import { useEq } from '@/store/eq';
+import { HeadphonesTab } from '@/features/headphones/HeadphonesTab';
+import { hpActive, useHeadphones } from '@/store/headphones';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
 import { askConfirm, openOverlay, toast } from '@/store/ui';
 import pkg from '../../../package.json';
+import { recomputeCurves } from './AlbumEqPanel';
 import { CloseButton, HSlider, OverlayFrame, Segment, ToggleRow } from './shared';
 
-export type SettingsTab = 'sound' | 'library' | 'hotkeys' | 'about';
-const TABS: Array<[SettingsTab, string]> = [['sound', 'Звук'], ['library', 'Библиотека'], ['hotkeys', 'Горячие клавиши'], ['about', 'О программе']];
+export type SettingsTab = 'sound' | 'headphones' | 'library' | 'hotkeys' | 'about';
+const TABS: Array<[SettingsTab, string]> = [['sound', 'Звук'], ['headphones', 'Наушники'], ['library', 'Библиотека'], ['hotkeys', 'Горячие клавиши'], ['about', 'О программе']];
 
 let initialTab: SettingsTab = 'sound';
 /** Open the settings modal on a given tab. */
@@ -44,6 +47,7 @@ export function SettingsModal() {
       </div>
       <div className="set-body" role="tabpanel">
         {tab === 'sound' && <SoundTab />}
+        {tab === 'headphones' && <HeadphonesTab />}
         {tab === 'library' && <LibraryTab />}
         {tab === 'hotkeys' && <HotkeysTab />}
         {tab === 'about' && <AboutTab />}
@@ -186,10 +190,12 @@ function OutputStatus({ audio, onFix }: { audio: AudioSettings; onFix: (p: Parti
   const volume = usePlayer((s) => s.volume);
   const muted = usePlayer((s) => s.muted);
   const eqOn = useEq((s) => s.eq.enabled);
+  const hpOn = useHeadphones(hpActive);
   if (!out) return <div className="set-status mono">Устройство не открыто</div>;
   const reasons: Array<{ text: string; fix?: { label: string; run: () => void } }> = [];
   if (out.mode === 'shared') reasons.push({ text: 'общий режим (микшер Windows)', fix: { label: 'Эксклюзивный', run: () => onFix({ mode: 'exclusive' }) } });
   if (eqOn) reasons.push({ text: 'включён EQ', fix: { label: 'Выключить EQ', run: () => useEq.getState().toggle() } });
+  if (hpOn) reasons.push({ text: 'коррекция наушников', fix: { label: 'Выключить коррекцию', run: () => useHeadphones.getState().setEnabled(false) } });
   if (audio.replayGain !== 'off') reasons.push({ text: 'ReplayGain', fix: { label: 'Выключить RG', run: () => onFix({ replayGain: 'off' }) } });
   if (volume < 0.999 || muted) reasons.push({ text: 'громкость < 100%', fix: { label: 'Громкость 100%', run: () => { void api.setMuted(false); void api.setVolume(1); } } });
   const perfect = out.bitPerfect && reasons.length === 0;
@@ -317,7 +323,9 @@ function LoudnessSection() {
   }, []);
   const running = !!p?.running;
   const pct = p && p.total ? Math.min(100, (p.done / p.total) * 100) : 0;
+  const spct = p && p.spectraTotal ? Math.min(100, (p.spectraDone / p.spectraTotal) * 100) : 0;
   return (
+    <>
     <section className="set-sec">
       <div className="label">Громкость (ReplayGain)</div>
       <div className="set-hint">
@@ -341,6 +349,27 @@ function LoudnessSection() {
         </div>
       )}
     </section>
+    <section className="set-sec">
+      <div className="label">Тональный баланс (Авто-EQ по альбомам)</div>
+      <div className="set-hint">
+        Тем же проходом Riff измеряет средний спектр каждого трека и строит для каждого альбома мягкую кривую, выравнивающую его тональный баланс к медиане вашей библиотеки (с учётом жанра). Включается в эквалайзере: Auto-EQ → «По альбомам».
+      </div>
+      {p && p.spectraTotal > 0 && (
+        <div className="set-scan">
+          <div className="set-scan-line mono">
+            <span>{p.phase === 'curves' ? 'Расчёт кривых' : running && p.spectraDone < p.spectraTotal ? 'Анализ спектра' : `Кривых: ${p.curves.toLocaleString('ru-RU')}`}</span>
+            <span>{p.spectraDone.toLocaleString('ru-RU')} / {p.spectraTotal.toLocaleString('ru-RU')}</span>
+          </div>
+          <div className="set-bar"><i style={{ width: `${spct}%` }} /></div>
+        </div>
+      )}
+      <div className="set-btns">
+        <button className="btn btn-sm" disabled={running} title="Пересчитать кривые альбомов по уже измеренным спектрам" onClick={() => void recomputeCurves(false)}>Пересчитать кривые</button>
+        <span style={{ flex: 1 }} />
+        <button className="btn btn-sm" disabled={running} title="Забыть измеренные спектры и измерить все файлы заново (в фоне)" onClick={() => void recomputeCurves(true)}>Измерить спектры заново</button>
+      </div>
+    </section>
+    </>
   );
 }
 

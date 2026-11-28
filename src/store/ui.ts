@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import type { AlbumId, PlaylistId, TrackId } from '@/api/types';
 
-export type Overlay = 'palette' | 'eq' | 'layout' | 'hotkeys' | 'settings' | 'details' | null;
+export type Overlay = 'palette' | 'eq' | 'layout' | 'hotkeys' | 'settings' | 'details' | 'albumEq' | null;
 
 export interface MenuRequest {
   kind: 'tracks' | 'playlist' | 'album';
@@ -33,6 +33,8 @@ interface UiStore {
   library: { artist: string | null; albumId: AlbumId | null };
   overlay: Overlay;
   detailsTrackId: TrackId | null;
+  /** Album shown by the 'albumEq' overlay (Авто-EQ альбома). */
+  albumEqId: AlbumId | null;
   menu: MenuRequest | null;
   modal: ModalRequest | null;
   toasts: Toast[];
@@ -46,7 +48,7 @@ interface UiStore {
 export const useUi = create<UiStore>(() => ({
   activePlaylistId: 'all',
   library: { artist: null, albumId: null },
-  overlay: null, detailsTrackId: null, menu: null, modal: null, toasts: [], mini: false, filter: {}, reveal: null,
+  overlay: null, detailsTrackId: null, albumEqId: null, menu: null, modal: null, toasts: [], mini: false, filter: {}, reveal: null,
 }));
 
 let toastId = 0;
@@ -58,6 +60,8 @@ export function toast(text: string, action?: Toast['action']) {
 
 export const openOverlay = (overlay: Overlay) => useUi.setState({ overlay, menu: null });
 export const closeOverlay = () => useUi.setState({ overlay: null });
+/** «Авто-EQ альбома…» panel. */
+export const openAlbumEq = (albumId: AlbumId) => useUi.setState({ overlay: 'albumEq', albumEqId: albumId, menu: null });
 
 export function askInput(title: string, value = '', okLabel = 'Сохранить'): Promise<string | null> {
   return new Promise((resolve) => useUi.setState({ modal: { kind: 'input', title, value, okLabel, resolve } }));

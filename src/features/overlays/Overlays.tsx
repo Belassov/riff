@@ -1,6 +1,6 @@
 /**
  * Overlay layer, top to bottom: toasts (80) › modal dialogs (75) › context menu (70) › overlay (60):
- * palette | eq | layout | settings | hotkeys | details. Only one overlay at a time (useUi().overlay).
+ * palette | eq | layout | settings | hotkeys | details | albumEq. Only one overlay at a time (useUi().overlay).
  * Esc is handled globally by `app.escape` (menu → modal → overlay).
  * Motion: overlays fade/scale in (--dur-3) and stay mounted (inert) for a --dur-2 exit after closing;
  * opening another overlay interrupts the exit immediately.
@@ -8,6 +8,7 @@
 import { useEffect } from 'react';
 import { useLibrary } from '@/store/library';
 import { useUi } from '@/store/ui';
+import { AlbumEqPanel } from './AlbumEqPanel';
 import { ContextMenu } from './ContextMenu';
 import { EqModal } from './EqModal';
 import { HotkeysHelp } from './HotkeysHelp';
@@ -34,6 +35,7 @@ export function Overlays() {
         {overlay === 'settings' && <SettingsModal />}
         {overlay === 'hotkeys' && <HotkeysHelp />}
         {overlay === 'details' && <TrackDetails />}
+        {overlay === 'albumEq' && <AlbumEqPanel />}
       </LeavingContext.Provider>
       <ContextMenu />
       <Modal />

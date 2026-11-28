@@ -3,6 +3,8 @@ import { memo } from 'react';
 import type { OutputInfo, Track } from '@/api/types';
 import { Icon } from '@/components/Icon';
 import { formatBadge } from '@/lib/format';
+import { ruName } from '@/features/headphones/HeadphonesTab';
+import { hpActive, useHeadphones } from '@/store/headphones';
 import { usePlayer } from '@/store/player';
 import { useUi } from '@/store/ui';
 
@@ -18,6 +20,7 @@ export function outputLines(o: OutputInfo): Array<[string, string]> {
 
 export const FormatBadge = memo(function FormatBadge({ track }: { track: Track }) {
   const output = usePlayer((s) => s.output);
+  const hp = useHeadphones((s) => (hpActive(s) ? s.s!.profile!.name : null));
   return (
     <div className="tr-badge-wrap">
       <button
@@ -34,9 +37,10 @@ export const FormatBadge = memo(function FormatBadge({ track }: { track: Track }
             {outputLines(output).map(([k, v]) => (
               <div key={k} className="tr-tip-row"><span className="label">{k}</span><span className="ellipsis">{v}</span></div>
             ))}
+            {hp && <div className="tr-tip-row"><span className="label">HP</span><span className="ellipsis">Коррекция: {ruName(hp)}</span></div>}
             <div className={`tr-tip-bp ${output.bitPerfect ? 'on' : ''}`}>
               <Icon name={output.bitPerfect ? 'check' : 'warning'} size={14} />
-              {output.bitPerfect ? 'Bit-perfect: без обработки' : 'Не bit-perfect: EQ / ReplayGain / громкость или микшер'}
+              {output.bitPerfect ? 'Bit-perfect: без обработки' : 'Не bit-perfect: EQ / коррекция / ReplayGain / громкость или микшер'}
             </div>
           </>
         ) : (

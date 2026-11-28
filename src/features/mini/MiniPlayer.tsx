@@ -77,7 +77,7 @@ export function MiniPlayer() {
             <div className="mini-vu"><Viz kind="vu" /></div>
           </div>
           <div className="mini-seek">
-            <Waveform className="mini-wave" />
+            <Waveform className="mini-wave" compact />
             <div className="mini-times mono"><TimeText className="mini-pos" /><TimeText kind="duration" /></div>
           </div>
           <PlayControls variant="mini" />

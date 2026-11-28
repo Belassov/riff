@@ -13,7 +13,7 @@ import { EQ_PRESETS } from '@/lib/eq';
 import { tracksWord } from '@/lib/format';
 import { getTrack, useLibrary } from '@/store/library';
 import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
-import { askInput, toast, useUi } from '@/store/ui';
+import { askInput, openAlbumEq, toast, useUi } from '@/store/ui';
 
 export interface Entry {
   t: 'item' | 'sep' | 'label';
@@ -150,6 +150,7 @@ function albumEntries(req: MenuRequest): { title: string; entries: Entry[] } | n
       { t: 'item', label: 'Играть следующим', run: () => void A.playNext(ids) },
       { t: 'item', label: 'Добавить в плейлист', sub: [...playlistTargets(ids, false), { t: 'sep' }, { t: 'item', label: 'Новый плейлист…', run: () => void A.createPlaylist(ids) }] },
       { t: 'sep' },
+      { t: 'item', label: 'Авто-EQ альбома…', run: () => openAlbumEq(a.id) },
       { t: 'item', label: 'Свойства первого трека', run: () => useUi.setState({ detailsTrackId: ids[0], overlay: 'details' }), disabled: !ids.length },
     ],
   };

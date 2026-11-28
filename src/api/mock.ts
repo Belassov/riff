@@ -6,10 +6,11 @@
  * URL flags: ?small=1 → only the 7 demo albums (default generates ~9k tracks for perf testing).
  */
 import type {
-  Album, AnalyzeProgress, AudioSettings, Backend, BackendEvents, EqState, LibrarySnapshot, OutputDevice, PlayContext,
-  Playlist, PlayerState, Track, TrackId, VizFrame,
+  Album, AlbumAutoEq, AnalyzeProgress, AudioSettings, AutoEqOverride, AutoEqSettings, Backend, BackendEvents, EqState, HeadphoneProfile, HeadphoneSettings, LibrarySnapshot,
+  OutputDevice, PlayContext, Playlist, PlayerState, Track, TrackId, VizFrame,
 } from './types';
 import { EQ_PRESETS as PRESETS } from '@/lib/eq';
+import { MOCK_DT770, MOCK_INDEX } from './mockHeadphones';
 
 type Listener = (p: unknown) => void;
 
@@ -25,6 +26,32 @@ const DEMO: Array<{ title: string; artist: string; year: number; fmt: [string, n
   { title: 'Post Human: Survival Horror', artist: 'Bring Me The Horizon', year: 2020, fmt: ['ALAC', 48000, 24], tracks: [['Dear Diary,', 166], ['Parasite Eve', 290], ['Teardrops', 235], ['Obey', 220], ['Kingslayer', 220], ['Ludens', 275]] },
   { title: 'Dig Your Own Hole', artist: 'The Chemical Brothers', year: 1997, fmt: ['MP3', 44100, null], tracks: [["Block Rockin' Beats", 313], ['Dig Your Own Hole', 327], ['Elektrobank', 498], ['Piku', 295], ['Setting Sun', 329]] },
 ];
+
+/** Deterministic fake album correction: balanced / boomy / dull / bright / thin by album id (mirrors autoeq.rs output shape). */
+function mockAlbumAutoEq(albumId: number, tracks: number, override: AutoEqOverride | null, strength: number): AlbumAutoEq {
+  const shapes: number[][] = [
+    [0.2, 0.4, 0.3, -0.2, 0, 0, 0.1, -0.3, -0.4, -0.2],
+    [3.6, 3.9, 2.8, 1.2, 0, -0.3, -0.2, 0, -0.4, -0.6],
+    [0.4, 0.6, 0.5, 0.2, 0, 0, -0.6, -2.2, -3.4, -3.9],
+    [-0.5, -0.6, -0.3, 0, 0, 0.2, 0.6, 1.9, 2.8, 2.5],
+    [-3.1, -2.9, -1.6, -0.4, 0, 0.1, 0, 0.2, 0, -0.1],
+  ];
+  const dev = shapes[albumId % shapes.length];
+  const bands = dev.map((d) => Math.max(-4, Math.min(4, Math.round(-Math.sign(d) * Math.max(Math.abs(d) - 1, 0) * 10) / 10)) || 0);
+  const preampDb = -Math.max(0, ...bands);
+  const avg = (ks: number[]) => ks.reduce((a, k) => a + dev[k], 0) / ks.length;
+  const reasons: string[] = [];
+  const say = (v: number, hi: string, lo: string) => { const t = `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`; if (v >= 1.5) reasons.push(`${hi} (${t} dB)`); else if (v <= -1.5) reasons.push(`${lo} (${t} dB)`); };
+  say(avg([1, 2]), 'гулкий низ', 'тонкий низ');
+  say(avg([7]), 'резкие верхние середины', 'мало присутствия');
+  say(avg([8, 9]), 'яркий верх', 'тусклый верх');
+  if (!reasons.length) reasons.push('тональный баланс в норме');
+  const auto = { bandsDb: bands, preampDb };
+  const flat = bands.every((b) => b === 0);
+  const effective = override?.kind === 'off' ? null : override?.kind === 'curve' ? { bandsDb: override.bandsDb, preampDb: override.preampDb }
+    : flat ? null : { bandsDb: bands.map((b) => Math.round(b * strength * 10) / 10), preampDb: Math.round(preampDb * strength * 10) / 10 };
+  return { albumId, auto, override, effective, deviationDb: dev, reasons, reference: albumId % 3 ? 'рок / метал · 142 альбома' : 'вся библиотека · 343 альбома', bandLimitHz: null, tracksAnalyzed: tracks, tracksTotal: tracks };
+}
 
 const WORDS = ['Black', 'Static', 'Glass', 'Echo', 'Iron', 'Neon', 'Silent', 'Burning', 'Cold', 'Signal', 'Ghost', 'Riot', 'Velvet', 'Hollow', 'Electric', 'Paper', 'Crimson', 'Ashes', 'Wire', 'Satellite', 'Machine', 'Fever', 'Ocean', 'Gravity', 'Мгла', 'Пепел', 'Сигнал', 'Кровь', 'Зима'];
 const ARTISTS = ['Breaking Benjamin', 'Chevelle', 'Disturbed', 'Evanescence', 'Arctic Monkeys', 'Aphex Twin', 'Daft Punk', 'Deftones', 'Coldplay', 'Depeche Mode', 'Bad Omens', 'Alice in Chains', 'Crossfade', 'Celldweller', 'Fatboy Slim', 'Кино', 'Сплин', 'Би-2', 'Ария', 'Florence and the Machine'];
@@ -98,6 +125,26 @@ export function createMockBackend(): Backend {
   if (empty) playlists = playlists.filter((p) => p.kind === 'auto');
 
   let eq: EqState = { enabled: true, preamp: 0, bands: [...PRESETS.Flat], preset: 'Flat' };
+  // Headphone correction: bundled DT 770 PRO preselected but off (like the real backend's first run).
+  let hp: HeadphoneSettings = { enabled: false, profile: structuredClone(MOCK_DT770), strength: 1, bassStrength: 1 };
+  let hpBypass = false;
+  const downloaded = new Set<string>();
+  const fakeProfile = (id: string): HeadphoneProfile => {
+    const e = MOCK_INDEX.find((x) => x.id === id);
+    if (!e) throw new Error('профиль не найден');
+    if (e.name.includes('DT 770')) return { ...structuredClone(MOCK_DT770), id: `autoeq:${id}`, name: e.name, source: e.source };
+    const r = rng([...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7));
+    const g = () => Math.round((r() * 10 - 5) * 10) / 10;
+    return {
+      id: `autoeq:${id}`, name: e.name, source: e.source, curve: null,
+      eq: { preampDb: -4, filters: [
+        { kind: 'lowShelf', freqHz: 105, q: 0.7, gainDb: g() },
+        ...[180, 420, 1200, 2800, 4500, 6800, 9500].map((f) => ({ kind: 'peaking' as const, freqHz: f, q: 1 + r() * 3, gainDb: g() })),
+        { kind: 'highShelf', freqHz: 10000, q: 0.7, gainDb: g() },
+      ] },
+    };
+  };
+  const hpActive = () => hp.enabled && !hpBypass && !!hp.profile;
   let audio: AudioSettings = { deviceId: null, mode: 'shared', replayGain: 'album', rgPreamp: 0, rgPreampNoTags: 0, rgPreventClip: true, gapless: true, crossfadeMs: 0 };
   const devices: OutputDevice[] = [
     { id: 'default', name: 'Динамики (Realtek Audio)', isDefault: true, exclusiveRates: [44100, 48000, 96000] },
@@ -154,7 +201,10 @@ export function createMockBackend(): Backend {
   requestAnimationFrame(viz);
 
   const ok = async () => { };
-  let analyze: AnalyzeProgress = { running: false, done: 0, total: 0, currentAlbum: null };
+  const spectraTotal = full.tracks.length;
+  let analyze: AnalyzeProgress = { running: false, done: 0, total: 0, currentAlbum: null, phase: 'idle', spectraDone: spectraTotal, spectraTotal, curves: full.albums.length };
+  let autoEq: AutoEqSettings = { mode: 'off', strength: 0.6 };
+  const eqOverrides = new Map<number, AutoEqOverride>();
   const scan = async () => {
     if (!lib.roots.length) return;
     const total = full.tracks.length;
@@ -178,9 +228,21 @@ export function createMockBackend(): Backend {
     setCustomCovers: ok,
     analyzeLoudness: async () => {
       const total = 120;
-      for (let d = 0; d <= total; d += 12) { analyze = { running: d < total, done: d, total, currentAlbum: d < total ? 'Linkin Park — Hybrid Theory' : null }; emit('library:analyze', analyze); await new Promise((r) => setTimeout(r, 150)); }
+      for (let d = 0; d <= total; d += 12) {
+        analyze = { ...analyze, running: d < total, done: d, total, phase: d < total ? 'tracks' : 'idle', spectraDone: Math.round(spectraTotal * (0.9 + 0.1 * d / total)), currentAlbum: d < total ? 'Linkin Park — Hybrid Theory' : null };
+        emit('library:analyze', analyze); await new Promise((r) => setTimeout(r, 150));
+      }
     },
     getAnalyzeProgress: async () => analyze,
+    getAlbumAutoEq: async (albumId) => mockAlbumAutoEq(albumId, lib.albums.find((a) => a.id === albumId)?.trackIds.length ?? 0, eqOverrides.get(albumId) ?? null, autoEq.strength),
+    setAlbumAutoEqOverride: async (albumId, value) => { if (value) eqOverrides.set(albumId, value); else eqOverrides.delete(albumId); },
+    setTrackAutoEqOverride: ok,
+    setAutoEqSettings: async (s) => { autoEq = { ...s }; },
+    recomputeAutoEq: async (fullPass) => {
+      analyze = { ...analyze, running: true, phase: 'curves' }; emit('library:analyze', analyze);
+      await new Promise((r) => setTimeout(r, fullPass ? 900 : 250));
+      analyze = { ...analyze, running: false, phase: 'idle', curves: lib.albums.length }; emit('library:analyze', analyze);
+    },
     coverUrl: () => '',
     getWaveform: async (id) => { const r = rng(id * 977); let v = 0.5; return Array.from({ length: 800 }, (_, i) => { v += (r() - 0.5) * 0.35; v = Math.max(0.15, Math.min(1, v)); return Math.min(1, v * (0.55 + 0.45 * Math.sin(i / 60) ** 2)); }); },
 
@@ -226,6 +288,28 @@ export function createMockBackend(): Backend {
     },
     listOutputDevices: async () => structuredClone(devices),
     setVizEnabled: async (on) => { vizOn = on; },
+
+    getHeadphoneSettings: async () => structuredClone(hp),
+    setHeadphoneSettings: async (s) => { hp = structuredClone(s); if (st.output && hpActive()) st.output.bitPerfect = false; },
+    setHeadphoneBypass: async (on) => { hpBypass = on; },
+    searchHeadphoneProfiles: async (query) => {
+      await new Promise((r) => setTimeout(r, 120));
+      const toks = query.toLowerCase().replace(/ом|ω/g, 'ohm').split(/\s+/).filter(Boolean);
+      if (!toks.length) return [];
+      const hit = (s: string) => { const h = s.toLowerCase(), t = h.replace(/\s+/g, ''); return toks.every((k) => h.includes(k) || t.includes(k)); };
+      const bundled = hit(`${MOCK_DT770.name} oratory1990`) ? [{ id: MOCK_DT770.id, name: MOCK_DT770.name, source: 'oratory1990 · встроенный', rig: null, form: 'over-ear', cached: true }] : [];
+      return [...bundled, ...MOCK_INDEX.filter((e) => hit(`${e.name} ${e.source}`)).map((e) => ({ ...e, cached: downloaded.has(e.id) }))];
+    },
+    downloadHeadphoneProfile: async (id) => {
+      if (id.startsWith('bundled:')) return structuredClone(MOCK_DT770);
+      await new Promise((r) => setTimeout(r, downloaded.has(id) ? 20 : 400));
+      downloaded.add(id);
+      return fakeProfile(id);
+    },
+    importHeadphoneProfile: async () => ({
+      id: 'file:C:\\EQ\\My Headphones ParametricEQ.txt', name: 'My Headphones', source: 'файл', curve: null,
+      eq: { preampDb: -3.2, filters: [{ kind: 'lowShelf', freqHz: 105, q: 0.7, gainDb: 3.0 }, { kind: 'peaking', freqHz: 2500, q: 2, gainDb: -3.2 }, { kind: 'highShelf', freqHz: 10000, q: 0.7, gainDb: -2 }] },
+    }),
 
     loadUiState: async () => uiState,
     saveUiState: async (s) => { try { localStorage.setItem('riff-ui', JSON.stringify(s)); } catch { /* ignore */ } },

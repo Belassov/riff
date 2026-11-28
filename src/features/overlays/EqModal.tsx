@@ -6,18 +6,20 @@ import { memo, useEffect, useRef } from 'react';
 import { api } from '@/api';
 import { Icon } from '@/components/Icon';
 import { EQ_FREQS, EQ_LABELS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP, isClipping } from '@/lib/eq';
+import type { AutoEqMode } from '@/api/types';
+import { explainLine, useActiveAutoEq } from '@/store/autoEq';
 import { CUSTOM_PRESET, snapDb, useEq } from '@/store/eq';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
-import { toast, useUi } from '@/store/ui';
-import { CloseButton, OverlayFrame, Switch } from './shared';
+import { openAlbumEq, toast, useUi } from '@/store/ui';
+import { CloseButton, HSlider, OverlayFrame, Segment, Switch } from './shared';
 
 const RANGE = EQ_MAX - EQ_MIN;
 const fmtDb = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1);
 
-/** Smooth response curve through band centres (Catmull-Rom → cubic Bézier), viewBox 1000×100. */
-export function eqCurvePath(bands: number[]): string {
-  const pts = bands.map((v, i) => [(i + 0.5) * (1000 / bands.length), ((EQ_MAX - v) / RANGE) * 100] as const);
+/** Smooth response curve through band centres (Catmull-Rom → cubic Bézier), viewBox 1000×100, ±`max` dB. */
+export function eqCurvePath(bands: number[], max: number = EQ_MAX): string {
+  const pts = bands.map((v, i) => [(i + 0.5) * (1000 / bands.length), ((max - Math.max(-max, Math.min(max, v))) / (2 * max)) * 100] as const);
   let d = `M0 ${pts[0][1]} L${pts[0][0]} ${pts[0][1]}`;
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[i - 1] ?? pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] ?? p2;
@@ -28,7 +30,7 @@ export function eqCurvePath(bands: number[]): string {
 
 export function EqModal() {
   const eq = useEq((s) => s.eq);
-  const autoEq = useSettings((s) => s.autoEq);
+  const auto = useActiveAutoEq();
   // Reload on open: Auto-EQ (actions.playTracks) writes the backend directly.
   useEffect(() => { void useEq.getState().load(); }, []);
   const S = useEq.getState();
@@ -72,6 +74,7 @@ export function EqModal() {
           <div className="eq-field">
             <div className="eq-grid" aria-hidden><i /><i /><i className="mid" /><i /><i /></div>
             <svg className="eq-curve" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden>
+              {auto.curve && <path d={eqCurvePath(auto.curve.bandsDb)} className="eq-curve-auto" />}
               <path d={`${path} L1000 100 L0 100 Z`} className="eq-curve-fill" />
               <path d={path} className="eq-curve-line" />
             </svg>
@@ -83,7 +86,7 @@ export function EqModal() {
         </div>
       </div>
 
-      <AutoEqRow autoEq={autoEq} preset={eq.preset} />
+      <AutoEqRow preset={eq.preset} auto={auto} />
 
       <div className="ov-foot eq-foot mono">
         <span>Тяните полосу · колесо ±0.5 dB · двойной клик сбрасывает в 0 dB</span>
@@ -95,7 +98,42 @@ export function EqModal() {
   );
 }
 
-function AutoEqRow({ autoEq, preset }: { autoEq: boolean; preset: string }) {
+const MODES: Array<[AutoEqMode, string]> = [['off', 'Выкл'], ['playlist', 'По плейлистам'], ['album', 'По альбомам']];
+
+/** Auto-EQ: mode («Выкл / По плейлистам / По альбомам»); playlist binding or album correction strength. */
+function AutoEqRow({ preset, auto }: { preset: string; auto: ReturnType<typeof useActiveAutoEq> }) {
+  const mode = useSettings((s) => s.autoEqMode);
+  const strength = useSettings((s) => s.autoEqStrength);
+  return (
+    <div className="eq-auto">
+      <div className="eq-auto-mode">
+        <span className="eq-auto-title">Auto-EQ</span>
+        <Segment value={mode} options={MODES} onChange={(v) => useSettings.getState().set({ autoEqMode: v })} label="Auto-EQ" />
+      </div>
+      {mode === 'playlist' && <PlaylistBind preset={preset} />}
+      {mode === 'album' && (
+        <div className="eq-bind eq-album">
+          <span className="muted">Сила коррекции</span>
+          <HSlider value={Math.round(strength * 100)} min={0} max={100} step={5} width={120} label="Сила коррекции"
+            format={(v) => `${v} %`} onChange={(v) => useSettings.getState().set({ autoEqStrength: v / 100 })} />
+          <span className="mono eq-pct">{Math.round(strength * 100)} %</span>
+          {auto.albumId != null && (
+            <button className="btn btn-sm eq-auto-album" title={explainLine(auto.info)} onClick={() => openAlbumEq(auto.albumId!)}>
+              <i className="eq-auto-swatch" aria-hidden /><span className="ellipsis">Авто: {auto.albumTitle || 'альбом'}</span>
+            </button>
+          )}
+        </div>
+      )}
+      <div className="eq-auto-hint muted">
+        {mode === 'off' ? 'Пресеты и коррекция не переключаются автоматически'
+          : mode === 'playlist' ? 'Привязанный пресет включается при запуске плейлиста'
+          : 'Мягкое выравнивание тонального баланса каждого альбома по вашей библиотеке — поверх вашего EQ (тонкая линия на графике)'}
+      </div>
+    </div>
+  );
+}
+
+function PlaylistBind({ preset }: { preset: string }) {
   const activeId = useUi((s) => s.activePlaylistId);
   const pl = usePlaylists((s) => s.list.find((p) => p.id === activeId));
   const custom = preset === CUSTOM_PRESET || !EQ_PRESETS[preset];
@@ -107,20 +145,13 @@ function AutoEqRow({ autoEq, preset }: { autoEq: boolean; preset: string }) {
     await usePlaylists.getState().load();
     toast(next ? `«${pl.name}» → EQ ${next}` : `EQ-пресет отвязан от «${pl.name}»`);
   };
+  if (!pl) return null;
   return (
-    <div className="eq-auto">
-      <label className="eq-onoff">
-        <Switch on={autoEq} onChange={(v) => useSettings.getState().set({ autoEq: v })} label="Auto-EQ по плейлистам" />
-        <span><span style={{ color: 'var(--tx)' }}>Auto-EQ по плейлистам</span> · пресет включается при запуске плейлиста</span>
-      </label>
-      {pl && (
-        <div className="eq-bind">
-          {pl.eqPreset && !bound && <span className="mono muted ellipsis">«{pl.name}»: {pl.eqPreset}</span>}
-          <button className="btn btn-sm" disabled={custom && !bound} title={custom ? 'Сохраните кривую как пресет, чтобы привязать (выберите пресет)' : undefined} onClick={() => void bind()}>
-            <span className="ellipsis" style={{ maxWidth: 280 }}>{bound ? `Отвязать от «${pl.name}»` : `Привязать${custom ? '' : ` «${preset}»`} к «${pl.name}»`}</span>
-          </button>
-        </div>
-      )}
+    <div className="eq-bind">
+      {pl.eqPreset && !bound && <span className="mono muted ellipsis">«{pl.name}»: {pl.eqPreset}</span>}
+      <button className="btn btn-sm" disabled={custom && !bound} title={custom ? 'Сохраните кривую как пресет, чтобы привязать (выберите пресет)' : undefined} onClick={() => void bind()}>
+        <span className="ellipsis" style={{ maxWidth: 280 }}>{bound ? `Отвязать от «${pl.name}»` : `Привязать${custom ? '' : ` «${preset}»`} к «${pl.name}»`}</span>
+      </button>
     </div>
   );
 }

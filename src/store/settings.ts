@@ -4,8 +4,11 @@
  */
 import { create } from 'zustand';
 import { api } from '@/api';
+import type { AutoEqMode } from '@/api/types';
+import { isStyleName, type StyleName } from '@/lib/styles';
 
-export type StyleName = 'kinetic' | 'riso' | 'acid';
+/** Theme ids come from the registry (src/lib/styles.ts). */
+export type { StyleName };
 export type Mode = 'dark' | 'light';
 
 export interface UiSettings {
@@ -35,10 +38,16 @@ export interface UiSettings {
   rightTab: 'queue' | 'eq';
   /** User hotkey overrides: command id → key combos. */
   hotkeys: Record<string, string[]>;
-  /** Auto-EQ: switch preset by playlist eqPreset. */
-  autoEq: boolean;
+  /** Auto-EQ: 'playlist' = switch preset by playlist eqPreset (UI side); 'album' = per-album tonal
+   *  balance correction (backend, on top of the user EQ). Synced to the backend (setAutoEqSettings).
+   *  Replaces the old boolean `autoEq` (true → 'playlist', see migrateAutoEq). */
+  autoEqMode: AutoEqMode;
+  /** 0..1 — strength of the album correction (default 0.6). */
+  autoEqStrength: number;
   /** UI animations (motion system, src/styles/motion.css). false → <html data-motion="off">. */
   animations: boolean;
+  /** Beat-synced glow / swell of the waveform seekbar (features/transport/Waveform.tsx). */
+  wavePulse: 'off' | 'soft' | 'strong';
 }
 
 export const defaults: UiSettings = {
@@ -46,7 +55,7 @@ export const defaults: UiSettings = {
   panels: { sidebar: true, right: true, cover: true, viz: true },
   columns: { no: true, album: true, year: true },
   customCovers: true, sidebarWidth: 236, rightWidth: 320, scroll: {}, cursor: {}, sorts: {}, libraryNav: { artist: null, albumId: null }, lastPlaylistId: null,
-  view: 'playlist', spotifyList: 'saved', spotifyEnabled: false, rightTab: 'queue', hotkeys: {}, autoEq: true, animations: true,
+  view: 'playlist', spotifyList: 'saved', spotifyEnabled: false, rightTab: 'queue', hotkeys: {}, autoEqMode: 'playlist', autoEqStrength: 0.6, animations: true, wavePulse: 'strong',
 };
 
 interface SettingsStore extends UiSettings {
@@ -69,12 +78,35 @@ export const useSettings = create<SettingsStore>((set) => ({
   reset() { set((s) => ({ ...defaults, scroll: s.scroll, cursor: s.cursor, sorts: s.sorts, libraryNav: s.libraryNav, lastPlaylistId: s.lastPlaylistId, view: s.view })); persist(); },
 }));
 
+/** Old ui.json had `autoEq: boolean` (playlist presets): true → 'playlist', false → 'off'. Also sanitizes mode/strength. */
+export function migrateAutoEq(merged: UiSettings & { autoEq?: unknown }, saved: { autoEq?: unknown; autoEqMode?: unknown } | null) {
+  if (saved?.autoEqMode === undefined && typeof saved?.autoEq === 'boolean') merged.autoEqMode = saved.autoEq ? 'playlist' : 'off';
+  delete merged.autoEq;
+  if (!['off', 'playlist', 'album'].includes(merged.autoEqMode)) merged.autoEqMode = defaults.autoEqMode;
+  const st = Number(merged.autoEqStrength);
+  merged.autoEqStrength = Number.isFinite(st) ? Math.max(0, Math.min(1, st)) : defaults.autoEqStrength;
+}
+
+function syncAutoEq() {
+  const { autoEqMode: mode, autoEqStrength: strength } = useSettings.getState();
+  void api.setAutoEqSettings({ mode, strength }).catch(() => {});
+}
+
 export async function loadSettings() {
   const saved = (await api.loadUiState()) as Partial<UiSettings> | null;
   const merged = { ...defaults, ...(saved ?? {}) };
   merged.panels = { ...defaults.panels, ...(saved?.panels ?? {}) };
   merged.columns = { ...defaults.columns, ...(saved?.columns ?? {}) };
+  if (!isStyleName(merged.style)) merged.style = defaults.style; // theme removed/renamed since the file was saved
+  migrateAutoEq(merged, saved as { autoEq?: unknown } | null);
   useSettings.setState({ ...merged, loaded: true });
+  syncAutoEq();
+  // Mode/strength live in the UI settings; the backend needs them for album curves (debounced: slider drags).
+  let t: ReturnType<typeof setTimeout> | undefined;
+  useSettings.subscribe((st, prev) => {
+    if (st.autoEqMode === prev.autoEqMode && st.autoEqStrength === prev.autoEqStrength) return;
+    clearTimeout(t); t = setTimeout(syncAutoEq, 60);
+  });
 }
 
 /** Flush pending save immediately (call on window close). */

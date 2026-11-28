@@ -2,8 +2,9 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/Icon';
 import { EQ_FREQS, EQ_LABELS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP } from '@/lib/eq';
+import { explainLine, useActiveAutoEq } from '@/store/autoEq';
 import { CUSTOM_PRESET, ensureEqLoaded, presetLabel, useEq } from '@/store/eq';
-import { openOverlay } from '@/store/ui';
+import { openAlbumEq, openOverlay } from '@/store/ui';
 
 const RANGE = EQ_MAX - EQ_MIN;
 const fmtDb = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
@@ -19,11 +20,26 @@ export function EqTab() {
           {enabled ? 'Вкл' : 'Выкл'}<span className={`toggle ${enabled ? 'on' : ''}`} />
         </button>
       </div>
+      <AutoEqLine />
       <EqSliders />
       <button className="btn btn-sm np-eq-expand" onClick={() => openOverlay('eq')}>Развернуть эквалайзер</button>
     </div>
   );
 }
+
+/** «Авто: <альбом>» — the album Auto-EQ applied on top of this EQ (mode «по альбомам»); click → album panel. */
+const AutoEqLine = memo(function AutoEqLine() {
+  const a = useActiveAutoEq();
+  if (a.albumId == null) return null;
+  const peak = a.curve ? Math.max(...a.curve.bandsDb.map(Math.abs)) : 0;
+  return (
+    <button className="np-eq-auto" title={explainLine(a.info)} onClick={() => openAlbumEq(a.albumId!)}>
+      <i className="np-eq-auto-swatch" aria-hidden />
+      <span className="ellipsis">Авто: {a.albumTitle || 'альбом'}</span>
+      <span className="mono">{!a.info ? '…' : a.curve ? `±${peak.toFixed(1)} dB` : 'без коррекции'}</span>
+    </button>
+  );
+});
 
 /** Custom-styled preset dropdown (native <select> popups can't be themed). */
 const PresetMenu = memo(function PresetMenu() {

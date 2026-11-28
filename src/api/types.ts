@@ -170,6 +170,64 @@ export interface AudioSettings {
   crossfadeMs: number;
 }
 
+// ---- headphone correction (AutoEQ / Equalizer APO parametric profiles) ----
+
+export type PeqKind = 'peaking' | 'lowShelf' | 'highShelf';
+
+/** One RBJ biquad of a parametric EQ. */
+export interface PeqFilter {
+  kind: PeqKind;
+  freqHz: number;
+  q: number;
+  gainDb: number;
+}
+
+export interface ParametricEq {
+  /** Preamp from the profile (informational: the engine computes exact headroom itself). */
+  preampDb: number;
+  filters: PeqFilter[];
+}
+
+/** Measured response of a headphone (AutoEQ CSV, log-spaced, dB). */
+export interface FreqCurve {
+  freqs: number[];
+  raw: number[];
+  target: number[];
+}
+
+export interface HeadphoneProfile {
+  /** `bundled:<key>`, `autoeq:<results path>` or `file:<path>`. */
+  id: string;
+  name: string;
+  /** Measurement source ("oratory1990", "crinacle", …) or "файл". */
+  source: string;
+  eq: ParametricEq;
+  curve: FreqCurve | null;
+}
+
+/** Persisted with the audio settings (data/audio.json → headphones). */
+export interface HeadphoneSettings {
+  enabled: boolean;
+  /** Default: the bundled DT 770 PRO profile, preselected but off. */
+  profile: HeadphoneProfile | null;
+  /** 0..1 scales every filter gain. */
+  strength: number;
+  /** 0..1 extra scaling of filters below 200 Hz (UI «Сохранить бас» = 1 − bassStrength). */
+  bassStrength: number;
+}
+
+/** One entry of the AutoEQ results index (online search). */
+export interface HeadphoneSearchResult {
+  /** AutoEQ results path (or `bundled:<key>`) → downloadHeadphoneProfile(id). */
+  id: string;
+  name: string;
+  source: string;
+  rig: string | null;
+  form: string;
+  /** Already downloaded / bundled (works offline). */
+  cached: boolean;
+}
+
 export interface OutputDevice {
   id: string;
   name: string;
@@ -193,7 +251,9 @@ export interface TrackDetails {
   modifiedAt: number;
 }
 
-/** Background loudness analysis (computed ReplayGain for files without RG tags). */
+export type AnalyzePhase = 'idle' | 'tracks' | 'curves';
+
+/** Background analysis: loudness (computed ReplayGain for files without RG tags) + spectra (album Auto-EQ), one decode per file. */
 export interface AnalyzeProgress {
   running: boolean;
   /** Tracks analysed / tracks needing analysis (in-library files without ReplayGain tags). */
@@ -201,6 +261,50 @@ export interface AnalyzeProgress {
   total: number;
   /** "Artist — Album" being analysed, null when idle. */
   currentAlbum: string | null;
+  /** 'tracks' = decoding albums, 'curves' = computing the Auto-EQ curves. */
+  phase: AnalyzePhase;
+  /** In-library tracks with a spectrum / all in-library tracks. */
+  spectraDone: number;
+  spectraTotal: number;
+  /** Albums with an Auto-EQ curve. */
+  curves: number;
+}
+
+/** Auto-EQ: off · preset by playlist (`Playlist.eqPreset`, UI side) · per-album tonal balance correction (backend). */
+export type AutoEqMode = 'off' | 'playlist' | 'album';
+
+export interface AutoEqSettings {
+  mode: AutoEqMode;
+  /** 0..1, scales the automatic album curves (default 0.6). */
+  strength: number;
+}
+
+/** 10 bands dB at the user-EQ frequencies + preamp; applied on top of the user EQ. */
+export interface AutoEqCurve {
+  bandsDb: number[];
+  preampDb: number;
+}
+
+/** User override for one album/track: no Auto-EQ, or an own curve (played as set, not scaled by strength). */
+export type AutoEqOverride = { kind: 'off' } | { kind: 'curve'; bandsDb: number[]; preampDb: number };
+
+export interface AlbumAutoEq {
+  albumId: AlbumId;
+  /** Computed correction at 100 % (null = not analysed yet / too little audio). */
+  auto: AutoEqCurve | null;
+  override: AutoEqOverride | null;
+  /** What plays in mode 'album' at the current strength (null = nothing). */
+  effective: AutoEqCurve | null;
+  /** Album spectrum minus the reference per EQ band, dB (empty = n/a). */
+  deviationDb: number[];
+  /** Findings: «тонкий низ (−2.1 dB)», «яркий верх (+1.8 dB)», «тональный баланс в норме» … */
+  reasons: string[];
+  /** «рок / метал · 120 альбомов» or «вся библиотека · 343 альбома». */
+  reference: string;
+  /** Lossy low-pass detected above this frequency (Hz). */
+  bandLimitHz: number | null;
+  tracksAnalyzed: number;
+  tracksTotal: number;
 }
 
 /** Events pushed from backend → UI. */
@@ -242,6 +346,15 @@ export interface Backend {
   /** Start the loudness analysis pass now (full=true forgets computed values and redoes all). */
   analyzeLoudness(full?: boolean): Promise<void>;
   getAnalyzeProgress(): Promise<AnalyzeProgress>;
+
+  // ---- auto-EQ (per-album tonal balance) ----
+  getAlbumAutoEq(albumId: AlbumId): Promise<AlbumAutoEq>;
+  /** null = back to the automatic curve. Applies from the next track on. */
+  setAlbumAutoEqOverride(albumId: AlbumId, value: AutoEqOverride | null): Promise<void>;
+  setTrackAutoEqOverride(trackId: TrackId, value: AutoEqOverride | null): Promise<void>;
+  setAutoEqSettings(s: AutoEqSettings): Promise<void>;
+  /** Rebuild the album curves from stored spectra; full=true re-measures every file (background). */
+  recomputeAutoEq(full?: boolean): Promise<void>;
 
   // ---- playlists ----
   getPlaylists(): Promise<Playlist[]>;
@@ -287,6 +400,19 @@ export interface Backend {
   listOutputDevices(): Promise<OutputDevice[]>;
   /** Start/stop the 60 Hz viz stream (stop when panel hidden/minimized to save CPU). */
   setVizEnabled(on: boolean): Promise<void>;
+
+  // ---- headphone correction ----
+  getHeadphoneSettings(): Promise<HeadphoneSettings>;
+  /** Persist + apply (engine: ReplayGain → headphone EQ → auto-EQ → user EQ → volume). */
+  setHeadphoneSettings(s: HeadphoneSettings): Promise<void>;
+  /** A/B compare: temporarily bypass the correction (not persisted; click-free crossfade). */
+  setHeadphoneBypass(on: boolean): Promise<void>;
+  /** Search the AutoEQ results index (~8.8k entries, fetched from GitHub on demand, cached in data/headphones/). */
+  searchHeadphoneProfiles(query: string): Promise<HeadphoneSearchResult[]>;
+  /** Download (or load from cache) a profile by search-result id. Does not select it. */
+  downloadHeadphoneProfile(id: string): Promise<HeadphoneProfile>;
+  /** Parse a local ParametricEQ.txt / Equalizer APO config. No path → native file dialog; null = cancelled. */
+  importHeadphoneProfile(path?: string): Promise<HeadphoneProfile | null>;
 
   // ---- app / os ----
   /** UI settings blob (theme, layout, scroll positions …) persisted in data/ui.json. */

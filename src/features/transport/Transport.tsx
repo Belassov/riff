@@ -10,6 +10,8 @@ import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { useLayout } from '@/hooks/useLayout';
+import { HpChip } from '@/features/headphones/HeadphonesTab';
+import { openSettings } from '@/features/overlays/SettingsModal';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { PlayControls } from './Controls';
@@ -45,6 +47,7 @@ export function Transport() {
           )}
           <StopAfterIndicator />
           <SleepIndicator />
+          <HpChip onClick={() => openSettings('headphones')} />
           <div className="tr-time mono"><TimeText className="tr-pos" /> / <TimeText kind="duration" /></div>
         </div>
         <Waveform className="tr-wave" />

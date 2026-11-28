@@ -24,6 +24,52 @@ import '@fontsource/ibm-plex-sans/cyrillic-600.css';
 import '@fontsource/ibm-plex-sans/latin-600.css';
 import '@fontsource/ibm-plex-sans/cyrillic-700.css';
 import '@fontsource/ibm-plex-sans/latin-700.css';
+// Swiss
+import '@fontsource/wix-madefor-display/cyrillic-800.css';
+import '@fontsource/wix-madefor-display/latin-800.css';
+import '@fontsource/wix-madefor-text/cyrillic-400.css';
+import '@fontsource/wix-madefor-text/latin-400.css';
+import '@fontsource/wix-madefor-text/cyrillic-600.css';
+import '@fontsource/wix-madefor-text/latin-600.css';
+import '@fontsource/wix-madefor-text/cyrillic-700.css';
+import '@fontsource/wix-madefor-text/latin-700.css';
+// Phantom
+import '@fontsource/fira-sans-extra-condensed/cyrillic-800-italic.css';
+import '@fontsource/fira-sans-extra-condensed/latin-800-italic.css';
+import '@fontsource/fira-sans-condensed/cyrillic-400.css';
+import '@fontsource/fira-sans-condensed/latin-400.css';
+import '@fontsource/fira-sans-condensed/cyrillic-600.css';
+import '@fontsource/fira-sans-condensed/latin-600.css';
+import '@fontsource/fira-sans-condensed/cyrillic-700.css';
+import '@fontsource/fira-sans-condensed/latin-700.css';
+// Vinyl
+import '@fontsource/playfair-display/cyrillic-700.css';
+import '@fontsource/playfair-display/latin-700.css';
+import '@fontsource/commissioner/cyrillic-400.css';
+import '@fontsource/commissioner/latin-400.css';
+import '@fontsource/commissioner/cyrillic-600.css';
+import '@fontsource/commissioner/latin-600.css';
+import '@fontsource/commissioner/cyrillic-700.css';
+import '@fontsource/commissioner/latin-700.css';
+// Midnight
+import '@fontsource/comfortaa/cyrillic-700.css';
+import '@fontsource/comfortaa/latin-700.css';
+import '@fontsource/manrope/cyrillic-400.css';
+import '@fontsource/manrope/latin-400.css';
+import '@fontsource/manrope/cyrillic-600.css';
+import '@fontsource/manrope/latin-600.css';
+import '@fontsource/manrope/cyrillic-700.css';
+import '@fontsource/manrope/latin-700.css';
+// Mono
+import '@fontsource/martian-mono/cyrillic-600.css';
+import '@fontsource/martian-mono/latin-600.css';
+import '@fontsource/literata/cyrillic-400.css';
+import '@fontsource/literata/latin-400.css';
+import '@fontsource/literata/cyrillic-600.css';
+import '@fontsource/literata/latin-600.css';
+import '@fontsource/literata/cyrillic-700.css';
+import '@fontsource/literata/latin-700.css';
+// Numbers, time, labels — every style
 import '@fontsource/jetbrains-mono/cyrillic-400.css';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import '@fontsource/jetbrains-mono/cyrillic-600.css';
@@ -74,10 +120,20 @@ async function boot() {
   });
   // Dev-only console handle (browser mock): window.riff.useLibrary.getState(), riff.actions.openPlaylist('all') …
   // Lets agents script and measure the UI without guessing Vite module URLs.
-  if (import.meta.env.DEV) Object.assign(window, { riff: { api, useLibrary, usePlaylists, useSettings, useUi, usePlayer, actions: await import('./actions') } });
+  // E2E test instances (RIFF_TEST_MODE=1 → the backend sets window.__RIFF_TEST_MODE__, see src-tauri/src/testmode.rs)
+  // get the same handle as `window.riff` and `window.__riffTest` (+ the command registry and boot timing).
+  const testMode = (window as { __RIFF_TEST_MODE__?: boolean }).__RIFF_TEST_MODE__ === true;
+  if (import.meta.env.DEV || testMode) {
+    const handle = { api, useLibrary, usePlaylists, useSettings, useUi, usePlayer, actions: await import('./actions'), commands: await import('./commands/registry'), bootMs: 0 };
+    Object.assign(window, { riff: handle, __riffTest: handle });
+  }
   createRoot(document.getElementById('root')!).render(<App />);
   // Show the native window only after first paint (no white flash). No-op in browser.
-  requestAnimationFrame(() => requestAnimationFrame(() => { if (api.kind === 'tauri') void import('@tauri-apps/api/window').then((m) => m.getCurrentWindow().show()); }));
+  // Test instances stay hidden (the backend decides, no focus stealing) and record the time instead.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (testMode) (window as unknown as { __riffTest: { bootMs: number } }).__riffTest.bootMs = performance.now();
+    else if (api.kind === 'tauri') void import('@tauri-apps/api/window').then((m) => m.getCurrentWindow().show());
+  }));
 }
 
 void boot();

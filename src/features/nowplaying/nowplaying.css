@@ -80,3 +80,10 @@
 .np-meta{animation:npMetaIn var(--dur-3) var(--ease-out) both}
 .np-body{animation:riffFadeIn var(--dur-2) var(--ease-out) both}
 .np-qrow{transition:background-color var(--dur-1) var(--ease-out)}
+
+/* «Авто: <альбом>» line under the EQ tab head (album Auto-EQ on top of the user EQ) */
+.np-eq-auto{display:flex;align-items:center;gap:7px;min-width:0;height:26px;padding:0 8px;margin-top:-4px;border-radius:var(--r);font-size:11px;color:var(--mu);text-align:left;transition:background-color var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out)}
+.np-eq-auto:hover{background:var(--s3);color:var(--tx)}
+.np-eq-auto .ellipsis{flex:1;min-width:0}
+.np-eq-auto .mono{flex:none;font-size:10.5px}
+.np-eq-auto-swatch{flex:none;width:12px;height:0;border-top:2px dashed var(--mu)}

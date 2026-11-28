@@ -19,7 +19,7 @@ export async function playTracks(ids: TrackId[], index: number, sourceId: string
   if (!ids.length) return;
   await api.playContext({ sourceId, sourceName, trackIds: ids, index: Math.max(0, Math.min(ids.length - 1, index)) });
   const pl = usePlaylists.getState().byId(sourceId);
-  if (pl?.eqPreset && useSettings.getState().autoEq && EQ_PRESETS[pl.eqPreset]) {
+  if (pl?.eqPreset && useSettings.getState().autoEqMode === 'playlist' && EQ_PRESETS[pl.eqPreset]) {
     const eq = await api.getEq();
     if (eq.preset !== pl.eqPreset) {
       const next = { ...eq, preset: pl.eqPreset, bands: [...EQ_PRESETS[pl.eqPreset]] };

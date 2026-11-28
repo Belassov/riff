@@ -7,3 +7,5 @@ src-tauri/gen/
 *.log
 .vite/
 release/
+# E2E harness scratch (test data copies, screenshots, frontend bundle, webview profiles)
+.e2e/
