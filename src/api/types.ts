@@ -198,6 +198,8 @@ export interface BackendEvents {
   'library:changed': LibrarySnapshot;
   'library:scan': ScanProgress;
   'playlists:changed': Playlist[];
+  /** Files dropped from Explorer / opened via "Open with" were indexed. play=true → backend already started them. */
+  'files:dropped': { trackIds: TrackId[]; play: boolean };
 }
 
 export type Unsubscribe = () => void;

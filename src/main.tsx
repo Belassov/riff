@@ -38,7 +38,9 @@ import { useLibrary } from './store/library';
 import { loadPlayer } from './store/player';
 import { usePlaylists } from './store/playlists';
 import { flushSettings, loadSettings, useSettings } from './store/settings';
-import { useUi } from './store/ui';
+import { toast, useUi } from './store/ui';
+import { addToPlaylist, playTracks } from './actions';
+import { tracksWord } from './lib/format';
 
 async function boot() {
   await loadSettings();
@@ -54,6 +56,13 @@ async function boot() {
   if (last && usePlaylists.getState().byId(last)) useUi.setState({ activePlaylistId: last });
   installHotkeys();
   window.addEventListener('beforeunload', flushSettings);
+  // Files dropped from Explorer: add to the open normal playlist, otherwise offer to play.
+  api.on('files:dropped', ({ trackIds, play }) => {
+    if (play || !trackIds.length) return;
+    const pl = usePlaylists.getState().byId(useUi.getState().activePlaylistId);
+    if (pl?.kind === 'normal' && useSettings.getState().view === 'playlist') void addToPlaylist(pl.id, trackIds);
+    else toast(`${tracksWord(trackIds.length)} добавлено`, { label: 'Играть', run: () => void playTracks(trackIds, 0, 'files', 'Добавленные файлы') });
+  });
   createRoot(document.getElementById('root')!).render(<App />);
   // Show the native window only after first paint (no white flash). No-op in browser.
   requestAnimationFrame(() => requestAnimationFrame(() => { if (api.kind === 'tauri') void import('@tauri-apps/api/window').then((m) => m.getCurrentWindow().show()); }));

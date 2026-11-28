@@ -54,7 +54,8 @@ export function resolvePlaylistIds(p: Playlist): TrackId[] {
   switch (p.rule) {
     case 'all': return allIds;
     case 'hires': return allIds.filter((id) => isHiRes(T(id)));
-    case 'recent': return [...allIds].filter((id) => Date.now() - T(id).addedAt < 30 * DAY).sort((a, b) => T(b).addedAt - T(a).addedAt);
+    // Newest 300 by file creation time (a 30-day window is empty for a mature library).
+    case 'recent': return [...allIds].sort((a, b) => T(b).addedAt - T(a).addedAt).slice(0, 300);
     case 'most-played': return allIds.filter((id) => T(id).playCount > 0).sort((a, b) => T(b).playCount - T(a).playCount).slice(0, 200);
     case 'loved': return allIds.filter((id) => T(id).loved);
     case 'forgotten': return allIds.filter((id) => T(id).playCount > 2 && (T(id).lastPlayed ?? 0) < Date.now() - 90 * DAY);
@@ -63,6 +64,6 @@ export function resolvePlaylistIds(p: Playlist): TrackId[] {
 }
 
 export const AUTO_KIND_LABEL: Record<string, string> = {
-  all: 'Вся библиотека', hires: 'Умный плейлист · Hi-Res', recent: 'Умный плейлист · 30 дней',
+  all: 'Вся библиотека', hires: 'Умный плейлист · Hi-Res', recent: 'Умный плейлист · 300 новых',
   'most-played': 'Умный плейлист · статистика', loved: 'Умный плейлист · ♥', forgotten: 'Умный плейлист · давно не играл',
 };
