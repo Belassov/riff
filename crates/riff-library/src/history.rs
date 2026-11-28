@@ -61,16 +61,16 @@ fn is_hires(t: &Track) -> bool {
     t.codec.starts_with("DSD") || (t.bit_depth.unwrap_or(0) > 16 && t.sample_rate > 88_000)
 }
 
-fn artist_of(t: &Track) -> &str {
+fn artist_of(t: &Track) -> std::borrow::Cow<'_, str> {
     let a = t.artist.trim();
     if !a.is_empty() {
-        return a;
+        return a.into();
     }
     let a = t.album_artist.trim();
     if a.is_empty() {
-        "Неизвестный исполнитель"
+        riff_core::i18n::tr("stats.unknownArtist", "Unknown artist").into()
     } else {
-        a
+        a.into()
     }
 }
 

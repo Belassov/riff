@@ -42,6 +42,12 @@ mod alloc_guard;
 /// Random-command soak tests and the source-format matrix (null output).
 #[cfg(test)]
 mod soak_tests;
+/// `next` pressed the moment the state shows the new track (the E2E album-shuffle walk).
+#[cfg(test)]
+mod walk_tests;
+/// `PlayerState::up_next` is what `next` / the natural track ends play (every shuffle flavour).
+#[cfg(test)]
+mod upnext_tests;
 #[cfg(test)]
 #[global_allocator]
 static TEST_ALLOC: alloc_guard::CountingAlloc = alloc_guard::CountingAlloc;

@@ -450,7 +450,7 @@ fn print_autoeq(lib: &Library, filters: &[String]) -> anyhow::Result<()> {
             continue;
         }
         let (cl, mismatch) = lib.album_eq_debug(a.id)?;
-        let cl = cl.map(|c| c.label()).unwrap_or("—");
+        let cl = cl.map(|c| c.label()).unwrap_or_else(|| "—".into());
         let short: String = name.chars().take(57).collect();
         match &info.auto {
             Some(c) => {

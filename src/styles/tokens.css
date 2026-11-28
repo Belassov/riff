@@ -6,8 +6,14 @@
  * completeness + contrast. --row-h / --head-h are overridden at runtime with
  * device-pixel-snapped values (lib/theme.ts applyTheme). Never hardcode colours in components — use var(--token). */
 
+/* CJK fallback in every font stack (the bundled fonts have no CJK glyphs). Per language, so Japanese never gets
+   Chinese glyph forms: <html lang> is set by src/i18n (setActive). */
+:root{--cjk:'Segoe UI'}
+:root:lang(zh){--cjk:'Microsoft YaHei UI','Microsoft YaHei','Segoe UI'}
+:root:lang(ja){--cjk:'Yu Gothic UI','Meiryo UI',Meiryo,'Segoe UI'}
+
 :root{
-  --font-mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
+  --font-mono:'JetBrains Mono',ui-monospace,Consolas,var(--cjk),monospace;
   --row-h:38px;
   --head-h:34px;
   --fdi:normal; /* display font-style (Phantom: italic) */
@@ -31,7 +37,7 @@
 }
 :root[data-density="compact"]{--row-h:30px}
 
-:root[data-style="kinetic"]{--r:2px;--r2:4px;--rp:2px;--fd:'Oswald',sans-serif;--fds:100%;--fdw:600;--fu:'Golos Text',system-ui,sans-serif}
+:root[data-style="kinetic"]{--r:2px;--r2:4px;--rp:2px;--fd:'Oswald',var(--cjk),sans-serif;--fds:100%;--fdw:600;--fu:'Golos Text',var(--cjk),system-ui,sans-serif}
 :root[data-style="kinetic"][data-mode="dark"]{
   color-scheme:dark;
   --bg:#0d0d0d;
@@ -97,7 +103,7 @@
   --ov:rgba(20,18,14,.45);
 }
 
-:root[data-style="riso"]{--r:6px;--r2:10px;--rp:50%;--fd:'Rubik',sans-serif;--fds:100%;--fdw:800;--fu:'Onest',system-ui,sans-serif}
+:root[data-style="riso"]{--r:6px;--r2:10px;--rp:50%;--fd:'Rubik',var(--cjk),sans-serif;--fds:100%;--fdw:800;--fu:'Onest',var(--cjk),system-ui,sans-serif}
 :root[data-style="riso"][data-mode="dark"]{
   color-scheme:dark;
   --bg:#191a14;
@@ -163,7 +169,7 @@
   --ov:rgba(40,34,20,.4);
 }
 
-:root[data-style="acid"]{--r:3px;--r2:6px;--rp:3px;--fd:'Tektur',sans-serif;--fds:100%;--fdw:700;--fu:'IBM Plex Sans',system-ui,sans-serif}
+:root[data-style="acid"]{--r:3px;--r2:6px;--rp:3px;--fd:'Tektur',var(--cjk),sans-serif;--fds:100%;--fdw:700;--fu:'IBM Plex Sans',var(--cjk),system-ui,sans-serif}
 :root[data-style="acid"][data-mode="dark"]{
   color-scheme:dark;
   --bg:#090a0a;
@@ -231,7 +237,7 @@
 
 /* Swiss — International Typographic Style zine (reference 04): cream paper, black rules, one red-orange accent;
  * square corners everywhere. Blue/yellow live only in placeholder covers, meters and the format badge. */
-:root[data-style="swiss"]{--r:0px;--r2:0px;--rp:0px;--fd:'Wix Madefor Display',sans-serif;--fds:100%;--fdw:800;--fu:'Wix Madefor Text',system-ui,sans-serif}
+:root[data-style="swiss"]{--r:0px;--r2:0px;--rp:0px;--fd:'Wix Madefor Display',var(--cjk),sans-serif;--fds:100%;--fdw:800;--fu:'Wix Madefor Text',var(--cjk),system-ui,sans-serif}
 :root[data-style="swiss"][data-mode="dark"]{
   color-scheme:dark;
   --bg:#131313;
@@ -299,7 +305,7 @@
 
 /* Phantom — heist-thriller poster (reference 06): ink black + crimson, red panel rules, slanted condensed headings,
  * white meters, a hazard-yellow format badge. Sharp corners. */
-:root[data-style="phantom"]{--r:2px;--r2:3px;--rp:2px;--fd:'Fira Sans Extra Condensed',sans-serif;--fds:100%;--fdw:800;--fdi:italic;--fu:'Fira Sans Condensed',system-ui,sans-serif}
+:root[data-style="phantom"]{--r:2px;--r2:3px;--rp:2px;--fd:'Fira Sans Extra Condensed',var(--cjk),sans-serif;--fds:100%;--fdw:800;--fdi:italic;--fu:'Fira Sans Condensed',var(--cjk),system-ui,sans-serif}
 :root[data-style="phantom"][data-mode="dark"]{
   color-scheme:dark;
   --bg:#0b0909;
@@ -367,7 +373,7 @@
 
 /* Vinyl — record shop / hi-fi: walnut and smoked black, amber meter-lamp accent, cream sleeve paper in light mode;
  * soft corners, a round play button (a record). Serif display headings. */
-:root[data-style="vinyl"]{--r:5px;--r2:10px;--rp:50%;--fd:'Playfair Display',serif;--fds:100%;--fdw:700;--fu:'Commissioner',system-ui,sans-serif}
+:root[data-style="vinyl"]{--r:5px;--r2:10px;--rp:50%;--fd:'Playfair Display',var(--cjk),serif;--fds:100%;--fdw:700;--fu:'Commissioner',var(--cjk),system-ui,sans-serif}
 :root[data-style="vinyl"][data-mode="dark"]{
   color-scheme:dark;
   --bg:#15100c;
@@ -435,7 +441,7 @@
 
 /* Midnight — calm long-session night mode: deep ink-navy, low-glare off-white text, one periwinkle accent;
  * soft paper-blue light mode. Rounded, unhurried. */
-:root[data-style="midnight"]{--r:6px;--r2:12px;--rp:14px;--fd:'Comfortaa',sans-serif;--fds:100%;--fdw:700;--fu:'Manrope',system-ui,sans-serif}
+:root[data-style="midnight"]{--r:6px;--r2:12px;--rp:14px;--fd:'Comfortaa',var(--cjk),sans-serif;--fds:100%;--fdw:700;--fu:'Manrope',var(--cjk),system-ui,sans-serif}
 :root[data-style="midnight"][data-mode="dark"]{
   color-scheme:dark;
   --bg:#0c1020;
@@ -503,7 +509,7 @@
 
 /* Mono — distraction-free: graphite / e-ink paper, everything grey except one small signal-green accent
  * (now playing + primary action only). Monospaced display, book-serif UI. */
-:root[data-style="mono"]{--r:3px;--r2:6px;--rp:50%;--fd:'Martian Mono',monospace;--fds:100%;--fdw:600;--fu:'Literata',Georgia,serif}
+:root[data-style="mono"]{--r:3px;--r2:6px;--rp:50%;--fd:'Martian Mono',var(--cjk),monospace;--fds:100%;--fdw:600;--fu:'Literata',Georgia,var(--cjk),serif}
 :root[data-style="mono"][data-mode="dark"]{
   color-scheme:dark;
   --bg:#121212;

@@ -1,0 +1,66 @@
+import { p } from '../../types';
+import type { smart as En } from '../en/smart';
+
+export const smart: typeof En = {
+  title: { new: 'Умный плейлист', rules: 'Правила плейлиста' },
+  name: 'Название',
+  namePlaceholder: 'Например: Ещё не слушал',
+  templates: 'Шаблоны',
+  tpl: { unheard: 'Ещё не слушал: 0 прослушиваний', unheardName: 'Ещё не слушал', hires: 'Hi-Res', lovedYear: 'Любимое за год' },
+  conditions: 'Условия',
+  matchLabel: 'Как сочетать условия',
+  matchAll: 'Все условия',
+  matchAny: 'Любое из условий',
+  noConditionsHint: 'Без условий в плейлист попадает вся библиотека — удобно для «50 случайных треков».',
+  addCondition: 'Условие',
+  removeCondition: 'Убрать условие',
+  fieldLabel: 'Поле',
+  opLabel: 'Оператор',
+  valueLabel: 'Значение',
+  order: 'Порядок',
+  sortLabel: 'Сортировка',
+  dirLabel: 'Направление',
+  dir: { asc: '↑ по возрастанию', desc: '↓ по убыванию' },
+  reshuffle: 'Перемешать',
+  reshuffleTitle: 'Новый случайный порядок',
+  limit: 'Лимит',
+  limitNone: 'нет',
+  limitUnit: 'Единица лимита',
+  unit: { tracks: 'треков', minutes: 'минут' },
+  value: {
+    text: 'текст', number: 'число', from: 'от', to: 'до', and: 'и',
+    upper: 'Верхняя граница', daysLabel: 'Дней', days: 'дней',
+  },
+  preview: {
+    matches: p({ one: 'трек подходит', few: 'трека подходят', many: 'треков подходит', other: 'трека подходят' }),
+    none: 'треков — ничего не подходит',
+    incomplete: 'незаполненные условия не учитываются',
+    more: '… и ещё {n}',
+  },
+  create: 'Создать',
+  toast: {
+    updated: 'Правила «{name}» обновлены · {count}',
+    created: 'Умный плейлист «{name}» создан · {count}',
+    saveFailed: 'Не удалось сохранить: {error}',
+  },
+  field: {
+    title: 'Название', artist: 'Исполнитель', albumArtist: 'Исполнитель альбома', album: 'Альбом', genre: 'Жанр', codec: 'Формат', path: 'Путь к файлу',
+    year: 'Год', duration: 'Длительность, мин', playCount: 'Прослушиваний', bitDepth: 'Разрядность, бит', sampleRate: 'Частота, кГц',
+    lastPlayed: 'Последнее прослушивание', added: 'Добавлен', loved: 'В любимых', lossless: 'Lossless', hires: 'Hi-Res',
+  },
+  op: {
+    contains: 'содержит', notContains: 'не содержит', is: 'равно', isNot: 'не равно', startsWith: 'начинается с',
+    gt: 'больше', lt: 'меньше', between: 'между', inLast: 'за последние', notInLast: 'не за последние', true: 'да', false: 'нет',
+  },
+  sort: {
+    library: 'Как в библиотеке',
+    artist: 'Исполнитель', album: 'Альбом', title: 'Название', year: 'Год', duration: 'Длительность',
+    playCount: 'Прослушивания', lastPlayed: 'Последнее прослушивание', added: 'Дата добавления', random: 'Случайно',
+  },
+  cmd: {
+    new: 'Новый умный плейлист…',
+    newKw: 'smart правила условия авто фильтр конструктор',
+    editRules: 'Изменить правила умного плейлиста…',
+    editRulesKw: 'smart условия конструктор',
+  },
+};

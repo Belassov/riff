@@ -8,6 +8,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::AppHandle;
 
 use crate::state::AppState;
+use riff_core::i18n::tr;
 
 #[cfg(windows)]
 pub fn init_smtc(state: &Arc<AppState>, hwnd: isize) {
@@ -85,13 +86,33 @@ pub fn sync_smtc(state: &Arc<AppState>, s: &PlayerState, track_changed: bool) {
     });
 }
 
+/// Tray menu items, relabelled when the UI language changes (`relabel_tray`).
+static TRAY_MENU: parking_lot::Mutex<Vec<MenuItem<tauri::Wry>>> = parking_lot::Mutex::new(Vec::new());
+
+fn tray_label(id: &str) -> String {
+    match id {
+        "play" => tr("tray.playPause", "Play / pause"),
+        "next" => tr("tray.next", "Next"),
+        "prev" => tr("tray.prev", "Previous"),
+        "show" => tr("tray.show", "Show Riff"),
+        "quit" => tr("tray.quit", "Quit"),
+        _ => String::new(),
+    }
+}
+
+/// The UI language changed: new texts for the tray menu (no-op without a tray).
+pub fn relabel_tray() {
+    for item in TRAY_MENU.lock().iter() {
+        let _ = item.set_text(tray_label(item.id().as_ref()));
+    }
+}
+
 /// Tray icon: left click toggles the window (system.rs); menu with transport + quit.
 pub fn init_tray(app: &AppHandle, state: Arc<AppState>) -> tauri::Result<()> {
-    let play = MenuItem::with_id(app, "play", "Пауза / воспроизведение", true, None::<&str>)?;
-    let next = MenuItem::with_id(app, "next", "Следующий", true, None::<&str>)?;
-    let prev = MenuItem::with_id(app, "prev", "Предыдущий", true, None::<&str>)?;
-    let show = MenuItem::with_id(app, "show", "Показать Riff", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+    // The UI usually reports its language later (set_ui_language → relabel_tray); English until then.
+    let item = |id: &str| MenuItem::with_id(app, id, tray_label(id), true, None::<&str>);
+    let (play, next, prev, show, quit) = (item("play")?, item("next")?, item("prev")?, item("show")?, item("quit")?);
+    *TRAY_MENU.lock() = vec![play.clone(), next.clone(), prev.clone(), show.clone(), quit.clone()];
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&play, &prev, &next, &sep, &show, &sep2, &quit])?;

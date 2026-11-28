@@ -19,6 +19,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
+use riff_core::i18n::tr;
 use riff_core::{DiscordStatus, FileDrag, PlaybackStatus, PlayerState, SystemSettings, SystemStatus, TrackId, GLOBAL_ACTIONS};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -87,8 +88,9 @@ pub fn save_settings(path: &Path, s: &SystemSettings) -> Result<(), String> {
 // ---------------------------------------------------------------------------------------------
 
 /// UI combo (`Ctrl+Alt+ArrowRight`, the format of `comboFromEvent` in src/commands/registry.ts)
-/// → OS shortcut. Errors are user-facing (Russian) and shown inline in the settings tab.
+/// → OS shortcut. Errors are user-facing (UI language) and shown inline in the settings tab.
 pub fn parse_combo(combo: &str) -> Result<Shortcut, String> {
+    let unparsable = || tr("hotkeys.unparsable", "Couldn't read the shortcut");
     let combo = combo.trim();
     // the key itself may be "+": "Ctrl++"
     let (mods_part, key) = match combo.strip_suffix("++") {
@@ -106,11 +108,11 @@ pub fn parse_combo(combo: &str) -> Result<Shortcut, String> {
             "Alt" => Modifiers::ALT,
             "Shift" => Modifiers::SHIFT,
             "Win" | "Meta" => Modifiers::SUPER,
-            _ => return Err("Не удалось разобрать сочетание".into()),
+            _ => return Err(unparsable()),
         };
     }
     let code_name: String = match key {
-        "" => return Err("Не удалось разобрать сочетание".into()),
+        "" => return Err(unparsable()),
         k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphabetic() => format!("Key{}", k.to_ascii_uppercase()),
         k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() => format!("Digit{k}"),
         "," | "<" => "Comma".into(),
@@ -126,18 +128,23 @@ pub fn parse_combo(combo: &str) -> Result<Shortcut, String> {
         "`" | "~" => "Backquote".into(),
         k => k.to_string(),
     };
-    let code = Code::from_str(&code_name).map_err(|_| "Эта клавиша не подходит для глобального сочетания".to_string())?;
+    let code = Code::from_str(&code_name).map_err(|_| tr("hotkeys.badKey", "This key can't be used for a global shortcut"))?;
     let standalone_ok = code_name.starts_with("Media") || code_name.starts_with("Audio") || (code_name.starts_with('F') && code_name[1..].parse::<u8>().is_ok());
     if !mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER) && !standalone_ok {
-        return Err("Добавьте Ctrl или Alt — иначе клавиша перестанет работать в других программах".into());
+        return Err(tr("hotkeys.needModifier", "Add Ctrl or Alt — otherwise the key stops working in other programs"));
     }
     // combos every other program relies on: registering them globally would break those programs
     let reserved = (mods == Modifiers::ALT && code == Code::F4)
         || (mods == Modifiers::CONTROL && matches!(code, Code::KeyC | Code::KeyV | Code::KeyX | Code::KeyZ | Code::KeyY | Code::KeyA | Code::KeyS));
     if reserved {
-        return Err("Это сочетание нужно другим программам — выберите другое".into());
+        return Err(tr("hotkeys.reserved", "Other programs need this shortcut — choose another one"));
     }
     Ok(Shortcut::new(Some(mods), code))
+}
+
+/// The OS refused to register a shortcut.
+fn hotkey_taken() -> String {
+    tr("hotkeys.taken", "The shortcut is taken by another program or the system")
 }
 
 /// Which actions get which shortcut, and which ones cannot (bad combo, duplicate).
@@ -157,7 +164,7 @@ pub fn plan_hotkeys(s: &SystemSettings) -> (Vec<(&'static str, Shortcut)>, BTree
                 errors.insert(action.to_string(), e);
             }
             Ok(sc) if plan.iter().any(|(_, p)| p.id() == sc.id()) => {
-                errors.insert(action.to_string(), "То же сочетание назначено другому действию".into());
+                errors.insert(action.to_string(), tr("hotkeys.duplicate", "The same shortcut is assigned to another action"));
             }
             Ok(sc) => plan.push((action, sc)),
         }
@@ -278,13 +285,24 @@ impl System {
             });
             if let Err(e) = r {
                 log::warn!("global hotkey {action} ({}): {e}", s.global_keys.get(action).map(String::as_str).unwrap_or(""));
-                errors.insert(action.to_string(), "Сочетание занято другой программой или системой".into());
+                errors.insert(action.to_string(), hotkey_taken());
             }
         }
         if s.global_hotkeys {
             log::info!("global hotkeys: on, {} not registered", errors.len());
         }
         self.update_status(|st| st.hotkey_errors = errors);
+    }
+
+    /// The hotkey errors on show, re-worded in the current UI language (no re-registration: the
+    /// texts of the settings' own problems are recomputed, the rest were refused by the OS).
+    fn relabel_hotkey_errors(&self) {
+        let (_, plan_errors) = plan_hotkeys(&self.settings());
+        self.update_status(|st| {
+            for (action, msg) in st.hotkey_errors.iter_mut() {
+                *msg = plan_errors.get(action).cloned().unwrap_or_else(hotkey_taken);
+            }
+        });
     }
 
     // ---- taskbar ----
@@ -362,7 +380,9 @@ impl System {
                 // WinRT + registry: not on the UI thread
                 std::thread::spawn(|| {
                     if let Some(sys) = get() {
-                        sys.show_toast(&["Riff свёрнут в трей", "Щёлкните по значку, чтобы вернуть окно. Выход — в меню значка или Ctrl+Q."], None, "tray");
+                        let title = tr("toast.trayHintTitle", "Riff is minimized to the tray");
+                        let body = tr("toast.trayHintBody", "Click the icon to bring the window back. Quit is in the icon's menu or Ctrl+Q.");
+                        sys.show_toast(&[&title, &body], None, "tray");
                     }
                 });
             }
@@ -766,6 +786,11 @@ pub fn get_system_status() -> SystemStatus {
     get().map(|s| s.status()).unwrap_or_default()
 }
 
+/// Is there a tray icon (the way back to a hidden window)?
+pub fn has_tray(app: &AppHandle) -> bool {
+    allowed("tray") && app.tray_by_id(TRAY_ID).is_some()
+}
+
 /// First paint done: show the window — unless this start is `--minimized` (autostart).
 #[tauri::command]
 pub fn ui_ready(window: tauri::WebviewWindow) {
@@ -777,6 +802,19 @@ pub fn ui_ready(window: tauri::WebviewWindow) {
         return;
     }
     let _ = window.show();
+}
+
+/// The UI language changed (i18n.rs `set_ui_language`): refresh the texts the shell shows right now — the
+/// taskbar thumbnail buttons' tooltips. The tray tooltip holds only «artist — title» / «Riff» (nothing to
+/// translate); the tray menu is relabelled by `media::relabel_tray`. Toasts pick the language when they are shown.
+pub fn on_language_changed(app: &AppHandle) {
+    // The bar is a thread-local of the window's (main) thread: post it there, never wait for it
+    // (this runs on a command thread). Without a bar (setting off, test instance) it is a no-op.
+    let _ = app.run_on_main_thread(taskbar::relabel);
+    // hotkey problems computed at startup (before the UI reported its language) → re-word them
+    if let Some(sys) = get() {
+        sys.relabel_hotkey_errors();
+    }
 }
 
 /// Quit for real (Ctrl+Q) — also when «Закрывать в трей» is on. Geometry and session are saved

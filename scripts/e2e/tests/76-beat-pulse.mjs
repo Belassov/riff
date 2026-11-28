@@ -1,0 +1,51 @@
+// Beat pulse end to end: the engine streams onset strength with every viz frame, the shared detector
+// (features/transport/beat.ts) sees every frame and finds beats in time, the waveform pulses.
+import { test } from '../lib/test.mjs';
+
+test('viz frames carry onsets; the shared beat state finds the beat and the waveform pulses', async ({ riff, page, assert, note }) => {
+  // a rhythmic track from the live library copy (hip-hop / electronic / rock), else any track ≥ 60 s
+  const id = await riff.eval(() => {
+    const ts = [...window.__riffTest.useLibrary.getState().tracks.values()];
+    const want = ['02 - DNA.flac', 'Omen.flac', 'Dreams.flac'];
+    for (const w of want) { const t = ts.find((x) => x.path.endsWith(w)); if (t) return t.id; }
+    return ts.find((x) => x.duration > 60)?.id ?? null;
+  });
+  assert.ok(id != null, 'a track to play');
+  await riff.eval(() => window.__riffTest.useSettings.setState({ wavePulse: 'strong', animations: true }));
+  await riff.eval((i) => window.__riffTest.api.playContext({ sourceId: 'search', sourceName: 'e2e', trackIds: [i], index: 0 }), id);
+  await riff.waitFor(() => { const s = window.__riffTest.usePlayer.getState(); return s.status === 'playing' && !s.loading; }, { timeout: 20_000 });
+  await riff.eval(() => window.__riffTest.api.seek(30));
+  await riff.sleep(1000);
+  const r = await riff.eval(() => new Promise((done) => {
+    const rec = { frames: 0, withOnset: 0, maxGap: 0, beats: 0, envMax: 0, last: 0 };
+    const un = window.__riffTest.api.on('player:viz', (f) => {
+      const now = performance.now();
+      if (rec.last) rec.maxGap = Math.max(rec.maxGap, now - rec.last);
+      rec.last = now; rec.frames++;
+      if (typeof f.onset === 'number' && Number.isFinite(f.onset)) rec.withOnset++;
+    });
+    let b0 = -1;
+    const t0 = performance.now();
+    const tick = (now) => {
+      const b = window.riffBeat.beatState(now);
+      if (b0 < 0) b0 = b.beats;
+      rec.beats = b.beats - b0; rec.envMax = Math.max(rec.envMax, b.env);
+      if (now - t0 < 6000) requestAnimationFrame(tick); else { un(); done(rec); }
+    };
+    requestAnimationFrame(tick);
+  }));
+  note('6 s of playback', r);
+  assert.ok(r.frames > 300, `viz frames at ~60 Hz (${r.frames} in 6 s)`);
+  assert.equal(r.withOnset, r.frames, 'every frame carries the engine onset strength');
+  assert.ok(r.maxGap < 120, `no long gaps in the viz stream (max ${r.maxGap.toFixed(0)} ms)`);
+  // 6 s of music with a beat: 0.8–5 pulses per second
+  assert.ok(r.beats >= 5 && r.beats <= 30, `beats: ${r.beats}`);
+  assert.ok(r.envMax > 0.4, `the envelope rose on beats (max ${r.envMax.toFixed(2)})`);
+  // the waveform repaints with the pulse while playing
+  const shot = () => riff.eval(() => document.querySelector('.tr-wave .wf-canvas').toDataURL());
+  const a = await shot(); await riff.sleep(120); const b = await shot();
+  assert.notEqual(a, b, 'waveform canvas repaints');
+  const box = await page.locator('.tr-wave').boundingBox();
+  if (box) await riff.screenshot('shots/beat-pulse', { clip: { x: Math.max(0, box.x - 10), y: Math.max(0, box.y - 12), width: box.width + 20, height: box.height + 24 } });
+  await riff.eval(() => window.__riffTest.api.pause());
+});

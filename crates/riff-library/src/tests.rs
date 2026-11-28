@@ -528,9 +528,9 @@ fn auto_eq_pass_curves_and_overrides() {
     assert!(cv.bands_db[1] < -2.0, "{cv:?}");
     let info = lib.album_auto_eq(boomy_album, 0.5).unwrap();
     assert_eq!((info.tracks_analyzed, info.tracks_total), (2, 2));
-    assert!(info.reasons.iter().any(|r| r.starts_with("гулкий низ")), "{info:?}");
+    assert!(info.reasons.iter().any(|r| r.starts_with("boomy bass")), "{info:?}");
     assert!((info.effective.as_ref().unwrap().bands_db[1] - cv.bands_db[1] * 0.5).abs() < 0.11);
-    assert!(info.reference.starts_with("вся библиотека"), "{}", info.reference);
+    assert_eq!(info.reference, "whole library · 3 albums");
 
     // overrides: album off, album curve, track curve wins
     lib.set_album_auto_eq_override(boomy_album, Some(&AutoEqOverride::Off)).unwrap();

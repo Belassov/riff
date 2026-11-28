@@ -17,17 +17,18 @@ import type { Playlist, TrackId } from '@/api/types';
 import { addToPlaylist, goToPlaying, openPlaylist, playPlaylist, playTracks, startIndex } from '@/actions';
 import { Icon } from '@/components/Icon';
 import { useLayout } from '@/hooks/useLayout';
+import { t, useT } from '@/i18n';
 import { useDropTarget } from '@/lib/dnd';
 import { computeOrder, filterOrder, nextSort, NO_SORT, type SortKey, type SortState } from '@/lib/search';
 import { useRowHeight } from '@/lib/theme';
 import { tracksGen } from '@/lib/format';
 import { getTrack, useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
-import { AUTO_KIND_LABEL, usePlaylists } from '@/store/playlists';
+import { autoKindLabel, usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
 import { toast, useUi } from '@/store/ui';
 import { listMeta, metaLine, usePlaylistIds } from './data';
-import { finder, getActiveList } from './trackList';
+import { finder, getActiveList, sorter } from './trackList';
 import { TrackTable, type TableCols } from './TrackTable';
 import { LibraryEmpty, useLibraryIsEmpty } from '@/features/library/LibraryEmpty';
 import './playlist.css';
@@ -126,6 +127,12 @@ function PlaylistPane({ p }: { p: Playlist }) {
 
   const sortRef = useRef(sort); sortRef.current = sort;
   const onSort = useCallback((k: SortKey) => setSort(nextSort(sortRef.current, k)), [setSort]);
+  // the same cycle for the palette commands «Сортировка плейлиста: …» (features/playlist/commands.ts)
+  useEffect(() => {
+    const fn = (k: SortKey | null) => { const next = k ? nextSort(sortRef.current, k) : NO_SORT; setSort(next); return next; };
+    sorter.current = fn;
+    return () => { if (sorter.current === fn) sorter.current = null; };
+  }, [setSort]);
   const clearFilter = useCallback(() => { setText(''); setQuery(''); }, [setQuery]);
   /** Apply the typed filter now (no debounce) and move the keyboard to the table. */
   const commitFilter = useCallback(() => { flushSync(() => setQuery(text)); focusTable(); }, [setQuery, text]);
@@ -138,7 +145,7 @@ function PlaylistPane({ p }: { p: Playlist }) {
         onShuffle={() => {
           const v = visibleIds(); if (!v.length) return;
           // «Перемешать» turns the global shuffle mode on — say so, with a way back (it stays on for the next album too).
-          if (!usePlayer.getState().shuffle) toast('Перемешивание включено', { label: 'Выключить', run: () => void api.setShuffle(false) });
+          if (!usePlayer.getState().shuffle) toast(t('playlist.header.shuffleOnToast'), { label: t('playlist.header.shuffleOff'), run: () => void api.setShuffle(false) });
           void api.setShuffle(true).then(() => playTracks(v, startIndex(v.length, true), p.id, p.name));
         }}
         filter={text} setFilter={setText} onClear={clearFilter} onCommit={commitFilter} />
@@ -161,34 +168,35 @@ interface HeaderProps {
 }
 
 function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, onClear, onCommit, highlight }: HeaderProps) {
+  const t = useT();
   const version = useLibrary((s) => s.version);
-  const meta = useMemo(() => metaLine(listMeta(ids)), [ids, version]);
-  const kind = p.kind === 'normal' ? 'Плейлист' : AUTO_KIND_LABEL[p.rule ?? ''] ?? 'Умный плейлист';
+  const meta = useMemo(() => metaLine(listMeta(ids)), [ids, version, t]);
+  const kind = p.kind === 'normal' ? t('playlist.header.kindPlaylist') : autoKindLabel(p.rule) ?? t('playlist.header.kindSmart');
   const hasTrack = usePlayer((s) => s.trackId != null);
   return (
     <div className="pl-head view-enter">
       <div className="pl-head-l">
         <div className="label">{kind}</div>
         <h1 className="h1 pl-h1" title={p.name}>{p.name}</h1>
-        <div className="pl-meta">{shown >= 0 ? <span className="pl-found">Найдено {shown.toLocaleString('ru-RU')} из {tracksGen(ids.length)}</span> : meta}</div>
+        <div className="pl-meta">{shown >= 0 ? <span className="pl-found">{t('playlist.header.found', { n: shown, total: tracksGen(ids.length) })}</span> : meta}</div>
       </div>
       <div className="pl-actions">
-        <button className="btn btn-primary pl-play" onClick={onPlay} disabled={!ids.length} title="Слушать"><Icon name="playSmall" size={14} /><span>Слушать</span></button>
-        <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title="Перемешать и слушать"><Icon name="shuffle" size={15} /><span>Перемешать</span></button>
-        {hasTrack && <button className="btn pl-goto" onClick={goToPlaying} title="Перейти к играющему (Ctrl J)" aria-label="Перейти к играющему"><Icon name="target" size={15} /></button>}
+        <button className="btn btn-primary pl-play" onClick={onPlay} disabled={!ids.length} title={t('playlist.header.play')}><Icon name="playSmall" size={14} /><span>{t('playlist.header.play')}</span></button>
+        <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title={t('playlist.header.shuffleTitle')}><Icon name="shuffle" size={15} /><span>{t('playlist.header.shuffle')}</span></button>
+        {hasTrack && <button className="btn pl-goto" onClick={goToPlaying} title={t('playlist.header.goto')} aria-label={t('playlist.header.gotoAria')}><Icon name="target" size={15} /></button>}
         <label className="field pl-filter">
           <Icon name="filter" size={14} />
-          <input value={filter} placeholder="Фильтр плейлиста" spellCheck={false} data-pl-filter
+          <input value={filter} placeholder={t('playlist.header.filterPlaceholder')} spellCheck={false} data-pl-filter
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && filter) { e.preventDefault(); e.stopPropagation(); onClear(); }
               else if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); onCommit(); }
             }} />
           <button className={highlight ? 'pl-filter-hl on' : 'pl-filter-hl'} aria-pressed={highlight} tabIndex={-1}
-            title={highlight ? 'Подсветка: все треки на месте, совпадения отмечены (F3 / Shift F3 — следующее / предыдущее). Нажмите, чтобы фильтровать' : 'Фильтр: показаны только совпадения. Нажмите, чтобы подсвечивать их в полном списке (F3 / Shift F3 — следующее / предыдущее)'}
-            aria-label="Подсветка совпадений вместо фильтра"
+            title={highlight ? t('playlist.header.highlightOnTitle') : t('playlist.header.highlightOffTitle')}
+            aria-label={t('playlist.header.highlightAria')}
             onClick={(e) => { e.preventDefault(); useSettings.getState().set({ filterHighlight: !highlight }); }}><Icon name="marker" size={13} /></button>
-          {filter && <button className="pl-filter-x" title="Сбросить" onClick={onClear}><Icon name="close" size={13} /></button>}
+          {filter && <button className="pl-filter-x" title={t('playlist.header.clear')} onClick={onClear}><Icon name="close" size={13} /></button>}
         </label>
       </div>
     </div>
@@ -211,10 +219,11 @@ const Chips = memo(function Chips({ activeId }: { activeId: string }) {
 });
 
 function Chip({ id, name, normal, active }: { id: string; name: string; normal: boolean; active: boolean }) {
+  const t = useT();
   const ref = useRef<HTMLButtonElement>(null);
   useDropTarget(ref, {
     accepts: (d) => normal && d.kind === 'tracks',
     onDrop: (d) => { if (d.kind === 'tracks') void addToPlaylist(id, d.trackIds); },
   });
-  return <button ref={ref} className={active ? 'pl-chip on' : 'pl-chip'} onClick={() => openPlaylist(id)} onDoubleClick={() => void playPlaylist(id)} title="Двойной клик — слушать">{name}</button>;
+  return <button ref={ref} className={active ? 'pl-chip on' : 'pl-chip'} onClick={() => openPlaylist(id)} onDoubleClick={() => void playPlaylist(id)} title={t('playlist.header.chipTitle')}>{name}</button>;
 }

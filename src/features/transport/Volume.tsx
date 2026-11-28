@@ -9,9 +9,12 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '@/api';
 import { Icon } from '@/components/Icon';
+import { t, useT } from '@/i18n';
 import { usePlayer } from '@/store/player';
 
 const VOLUME_STEP = 0.05;
+/** «72 %» (ru) / «72%» (en). */
+const pctText = (v: number) => t('common.unit.percent', { v: String(v) });
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const setVol = (v: number) => void api.setVolume(clamp01(Math.round(v * 100) / 100));
 
@@ -32,10 +35,11 @@ function useVolumeWheel(ref: React.RefObject<HTMLElement | null>) {
 const volIcon = (muted: boolean, volume: number) => (muted || volume === 0 ? 'volMute' : volume < 0.5 ? 'volLow' : 'volHigh');
 
 const MuteButton = memo(function MuteButton() {
+  const t = useT();
   const muted = usePlayer((s) => s.muted);
   const icon = usePlayer((s) => volIcon(s.muted, s.volume));
   return (
-    <button className={`icon-btn tr-mute ${muted ? 'is-muted' : ''}`} title={muted ? 'Включить звук (M)' : 'Без звука (M)'} aria-pressed={muted} onClick={() => void api.setMuted(!muted)}>
+    <button className={`icon-btn tr-mute ${muted ? 'is-muted' : ''}`} title={muted ? t('player.volume.unmute') : t('player.volume.mute')} aria-pressed={muted} onClick={() => void api.setMuted(!muted)}>
       <Icon name={icon} />
     </button>
   );
@@ -43,6 +47,7 @@ const MuteButton = memo(function MuteButton() {
 
 /** The slider itself. Keys: ← → ↑ ↓ ±5 %, PgUp / PgDn ±20 %, Home / End = 0 / 100 %. */
 const VolumeSlider = memo(function VolumeSlider({ autoFocus }: { autoFocus?: boolean }) {
+  const t = useT();
   const volume = usePlayer((s) => s.volume);
   const muted = usePlayer((s) => s.muted);
   const sliderRef = useRef<HTMLDivElement>(null);
@@ -54,7 +59,7 @@ const VolumeSlider = memo(function VolumeSlider({ autoFocus }: { autoFocus?: boo
     const pct = `${(clamp01(v) * 100).toFixed(2)}%`;
     if (fillRef.current) fillRef.current.style.width = pct;
     if (knobRef.current) knobRef.current.style.left = pct;
-    if (sliderRef.current) { sliderRef.current.title = `Громкость ${Math.round(v * 100)} %`; sliderRef.current.ariaValueNow = String(Math.round(v * 100)); }
+    if (sliderRef.current) { sliderRef.current.title = t('player.volume.label', { v: pctText(Math.round(v * 100)) }); sliderRef.current.ariaValueNow = String(Math.round(v * 100)); }
   };
   useLayoutEffect(() => { if (!drag.current) paint(volume); }, [volume]);
   useEffect(() => { if (autoFocus) sliderRef.current?.focus({ preventScroll: true }); }, [autoFocus]);
@@ -68,7 +73,7 @@ const VolumeSlider = memo(function VolumeSlider({ autoFocus }: { autoFocus?: boo
     <div
       ref={sliderRef}
       className={`tr-vol-slider ${muted ? 'is-muted' : ''}`}
-      role="slider" tabIndex={0} aria-label="Громкость" aria-valuemin={0} aria-valuemax={100} aria-valuetext={`${Math.round(volume * 100)} %`}
+      role="slider" tabIndex={0} aria-label={t('player.volume.name')} aria-valuemin={0} aria-valuemax={100} aria-valuetext={pctText(Math.round(volume * 100))}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -109,6 +114,7 @@ export const Volume = memo(function Volume({ compact = false }: { compact?: bool
 
 /** Narrow windows: speaker icon → popover with mute + slider + percentage. */
 function VolumePopover() {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const icon = usePlayer((s) => volIcon(s.muted, s.volume));
@@ -131,15 +137,15 @@ function VolumePopover() {
   return (
     <div ref={ref} className="tr-vol-anchor">
       <button className={`icon-btn tr-mute ${muted ? 'is-muted' : ''}`} aria-haspopup="dialog" aria-expanded={open}
-        title={`Громкость ${pct} %${muted ? ' · без звука' : ''} — нажмите, чтобы изменить · колесо ±5 %`} aria-label={`Громкость ${pct} %`}
+        title={t(muted ? 'player.volume.popTipMuted' : 'player.volume.popTip', { v: pctText(pct) })} aria-label={t('player.volume.label', { v: pctText(pct) })}
         onClick={() => setOpen((v) => !v)}>
         <Icon name={icon} />
       </button>
       {open && (
-        <div className="tr-vol-pop surface" role="dialog" aria-label="Громкость">
+        <div className="tr-vol-pop surface" role="dialog" aria-label={t('player.volume.name')}>
           <MuteButton />
           <VolumeSlider autoFocus />
-          <span className="tr-vol-pct mono">{pct}%</span>
+          <span className="tr-vol-pct mono">{pctText(pct)}</span>
         </div>
       )}
     </div>

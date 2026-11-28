@@ -1084,7 +1084,7 @@ fn open_timeout_reports_skips_and_then_stays_put() {
     assert_eq!(e.kind, riff_core::PlayerErrorKind::Network);
     assert_eq!(e.track_id, Some(1));
     assert_eq!(e.path.as_deref(), Some(slow.to_str().unwrap()));
-    assert!(e.message.starts_with("Не удалось открыть") && !e.message.contains("slowtest") && !e.message.contains(".wav"), "{}", e.message);
+    assert!(e.message.starts_with("Couldn't open") && !e.message.contains("slowtest") && !e.message.contains(".wav"), "{}", e.message);
     assert!(e.detail.contains("did not open within"), "{}", e.detail);
     r.wait_stopped();
     let s = r.p.state();
@@ -1098,7 +1098,7 @@ fn open_timeout_reports_skips_and_then_stays_put() {
         let s = r.p.state();
         s.status == S::Paused && s.track_id == Some(2) && !s.loading
     });
-    assert_eq!(r.p.state().last_error, Some("Не удалось открыть: источник не отвечает".into()), "errors cleared by the new play, set by the timeouts");
+    assert_eq!(r.p.state().last_error, Some("Couldn't open: the source is not responding".into()), "errors cleared by the new play, set by the timeouts");
     assert_eq!(r.error_list().len(), 3);
     std::thread::sleep(Duration::from_millis(1700)); // the late results arrive: dropped
     assert_eq!(r.started(), vec![3], "nothing else started");
@@ -1150,14 +1150,14 @@ fn errors_are_structured_and_carry_no_path_in_the_message() {
     use riff_core::PlayerErrorKind as K;
     let of = |t: TrackId| errs.iter().find(|e| e.track_id == Some(t)).unwrap_or_else(|| panic!("no error for track {t}: {errs:?}"));
     let e = of(1);
-    assert_eq!((e.kind, e.message.as_str()), (K::FileNotFound, "Не удалось открыть: файл не найден"));
+    assert_eq!((e.kind, e.message.as_str()), (K::FileNotFound, "Couldn't open: file not found"));
     assert_eq!(e.path.as_deref(), missing.to_str());
     assert!(e.detail.contains("file not found"), "{}", e.detail);
     let e = of(2);
     assert_eq!(e.kind, K::Unsupported);
     assert_eq!(e.path.as_deref(), junk.to_str());
     let e = of(4);
-    assert_eq!((e.kind, e.message.as_str(), e.path.as_deref()), (K::Other, "Трек не найден в библиотеке", None));
+    assert_eq!((e.kind, e.message.as_str(), e.path.as_deref()), (K::Other, "The track is not in the library", None));
     for e in &errs {
         assert!(!e.message.contains(dir.to_str().unwrap()) && !e.message.contains("junk") && !e.message.contains("gone"), "path in the message: {}", e.message);
         // the path appears once in the full text (fields), not twice
@@ -1318,7 +1318,7 @@ fn engine_thread_panic_is_survived() {
     assert!(s.output.is_none(), "the device was released");
     let e = r.error_list().pop().expect("an error event");
     assert_eq!(e.kind, riff_core::PlayerErrorKind::Other);
-    assert!(e.message.starts_with("Внутренняя ошибка плеера") && e.detail.contains("simulated panic"), "{e}");
+    assert!(e.message.starts_with("Internal player error") && e.detail.contains("simulated panic"), "{e}");
     assert_eq!(s.last_error.as_deref(), Some(e.message.as_str()));
     // … and everything still works: play resumes there (no recount), the queue goes on.
     let at = s.position;
@@ -1374,7 +1374,7 @@ fn panics_in_the_apps_sink_and_resolver_do_not_stop_playback() {
     assert!(r.p.is_alive());
     let errs = r.error_list();
     assert_eq!(errs.len(), 1, "{errs:?}");
-    assert_eq!((errs[0].track_id, errs[0].message.as_str()), (Some(66), "Трек не найден в библиотеке"));
+    assert_eq!((errs[0].track_id, errs[0].message.as_str()), (Some(66), "The track is not in the library"));
 }
 
 /// A decoder that panics mid-file: the decoder thread restarts, the player pauses with an error,
@@ -1391,7 +1391,7 @@ fn decoder_thread_panic_is_survived() {
     r.wait("paused after the decoder panic", |r| r.p.state().status == S::Paused && r.errors() > 0);
     let e = r.error_list().pop().unwrap();
     assert_eq!((e.kind, e.track_id), (riff_core::PlayerErrorKind::Other, Some(1)));
-    assert!(e.message.starts_with("Внутренняя ошибка декодера") && e.detail.contains("simulated decoder panic"), "{e}");
+    assert!(e.message.starts_with("Internal decoder error") && e.detail.contains("simulated decoder panic"), "{e}");
     let s = r.p.state();
     assert_eq!(s.track_id, Some(1));
     assert!(s.output.is_none());
@@ -1443,7 +1443,7 @@ fn stalled_stream_pauses_instead_of_skipping() {
     assert_eq!(r.started(), vec![1], "the next track was not started");
     assert!(s.position > 0.9 && s.position < 1.4, "paused where the audio ran out: {}", s.position);
     assert_eq!(s.last_error_kind, Some(riff_core::PlayerErrorKind::Network));
-    assert_eq!(s.last_error.as_deref(), Some("Поток прервался: нет связи с источником"));
+    assert_eq!(s.last_error.as_deref(), Some("The stream broke off: no connection to the source"));
     assert!(s.output.is_none());
     let at = s.position;
     r.p.play(); // (it would also retry by itself after 3 s)

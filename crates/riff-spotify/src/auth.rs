@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context};
+use riff_core::i18n::{tr, tr_args};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
@@ -123,12 +124,27 @@ pub fn redirect_parts(redirect: &str) -> anyhow::Result<(String, String)> {
     Ok((format!("{host}:{port}"), u.path().to_string()))
 }
 
-const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Riff</title>\
+/// The page the browser shows after the redirect (UI language).
+fn result_page(ok: bool) -> String {
+    let (title, text) = if ok {
+        (tr("spotify.auth.doneTitle", "Done"), tr("spotify.auth.doneText", "Riff is connected to Spotify. You can close this window."))
+    } else {
+        (tr("spotify.auth.failTitle", "Sign-in failed"), tr("spotify.auth.failText", "Go back to Riff and try again."))
+    };
+    let lang = riff_core::i18n::lang();
+    format!(
+        "<!doctype html><html lang=\"{}\"><meta charset=utf-8><title>Riff</title>\
 <body style=\"font:16px system-ui;background:#111;color:#eee;display:grid;place-items:center;height:90vh\">\
-<div><h2>Готово</h2><p>Riff подключён к Spotify. Это окно можно закрыть.</p></div>";
-const FAIL_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Riff</title>\
-<body style=\"font:16px system-ui;background:#111;color:#eee;display:grid;place-items:center;height:90vh\">\
-<div><h2>Вход не выполнен</h2><p>Вернитесь в Riff и попробуйте ещё раз.</p></div>";
+<div><h2>{}</h2><p>{}</p></div>",
+        html_escape(&lang),
+        html_escape(&title),
+        html_escape(&text)
+    )
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
 
 fn respond(mut s: &TcpStream, status: &str, body: &str) {
     let r = format!(
@@ -153,9 +169,9 @@ pub fn parse_callback(target: &str, path: &str, state: &str) -> Result<Option<St
         return Ok(None);
     }
     if let Some(e) = q.get("error") {
-        return Err(if e == "access_denied" { "Доступ не разрешён в браузере".into() } else { format!("Spotify: {e}") });
+        return Err(if e == "access_denied" { tr("spotify.auth.denied", "Access was not granted in the browser") } else { format!("Spotify: {e}") });
     }
-    q.get("code").cloned().map(Some).ok_or_else(|| "в ответе нет кода авторизации".into())
+    q.get("code").cloned().map(Some).ok_or_else(|| tr("spotify.auth.noCode", "the answer has no authorization code"))
 }
 
 /// First line of an HTTP request, or None when the client is too slow / sends garbage. Bounded in
@@ -201,10 +217,10 @@ pub fn wait_for_code(listener: &TcpListener, path: &str, state: &str, cancel: &A
     let t0 = Instant::now();
     loop {
         if cancel.load(Ordering::Relaxed) {
-            bail!("вход отменён");
+            bail!(tr("spotify.auth.cancelled", "sign-in cancelled"));
         }
         if t0.elapsed() > timeout {
-            bail!("время ожидания входа истекло");
+            bail!(tr("spotify.auth.timedOut", "sign-in timed out"));
         }
         match listener.accept() {
             Ok((stream, _)) => {
@@ -213,12 +229,12 @@ pub fn wait_for_code(listener: &TcpListener, path: &str, state: &str, cancel: &A
                 let target = line.split_whitespace().nth(1).unwrap_or("/");
                 match parse_callback(target, path, state) {
                     Ok(Some(code)) => {
-                        respond(&stream, "200 OK", DONE_PAGE);
+                        respond(&stream, "200 OK", &result_page(true));
                         return Ok(code);
                     }
                     Ok(None) => respond(&stream, "404 Not Found", ""),
                     Err(e) => {
-                        respond(&stream, "400 Bad Request", FAIL_PAGE);
+                        respond(&stream, "400 Bad Request", &result_page(false));
                         bail!(e);
                     }
                 }
@@ -249,20 +265,33 @@ struct TokenErr {
 }
 
 /// Why a token request failed. Only [`AuthError::Rejected`] means the stored refresh token is dead.
-#[derive(Debug, thiserror::Error, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum AuthError {
     /// `invalid_grant`: the refresh token / authorization code is revoked or expired → re-login.
-    #[error("Spotify отклонил авторизацию: {0}")]
     Rejected(String),
     /// The token endpoint could not answer properly right now (network error, 429, 5xx, garbage).
     /// The stored token is NOT affected — try again later (`retry_after` seconds when the server said so).
-    #[error("сервер авторизации Spotify недоступен ({reason})")]
     Unavailable { reason: String, retry_after: Option<u64>, rate_limited: bool },
     /// Any other refusal (wrong client id / redirect, bad request …): a configuration problem,
     /// not a dead token — nothing is deleted.
-    #[error("Spotify отказал в авторизации: {0}")]
     Refused(String),
 }
+
+/// User-facing (UI language): these errors reach the Spotify view.
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            AuthError::Rejected(d) => tr_args("spotify.auth.rejected", "Spotify rejected the authorization: {detail}", &[("detail", d)]),
+            AuthError::Unavailable { reason, .. } => {
+                tr_args("spotify.auth.serverUnavailable", "the Spotify authorization server is unavailable ({reason})", &[("reason", reason)])
+            }
+            AuthError::Refused(d) => tr_args("spotify.auth.refused", "Spotify refused the authorization: {detail}", &[("detail", d)]),
+        };
+        f.write_str(&s)
+    }
+}
+
+impl std::error::Error for AuthError {}
 
 /// Map a non-2xx answer of the token endpoint to an [`AuthError`].
 ///
@@ -291,18 +320,18 @@ async fn token_request(http: &reqwest::Client, token_url: &str, client_id: &str,
     // `without_url`: never put request details into an error that may be logged.
     let resp = http.post(token_url).form(form).send().await.map_err(|e| {
         log::debug!("spotify: token endpoint: {}", e.without_url());
-        unavailable("нет сети")
+        unavailable(&tr("spotify.auth.noNetwork", "no network"))
     })?;
     let status = resp.status();
     let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
-    let body = resp.bytes().await.map_err(|_| unavailable("обрыв связи"))?;
+    let body = resp.bytes().await.map_err(|_| unavailable(&tr("spotify.auth.connectionLost", "connection lost")))?;
     if !status.is_success() {
         bail!(classify_token_error(status.as_u16(), &body, retry_after.as_deref()));
     }
     // A 200 that is not a token (captive portal, proxy page) is a transient problem too.
-    let t: TokenResponse = serde_json::from_slice(&body).map_err(|_| unavailable("неожиданный ответ"))?;
+    let t: TokenResponse = serde_json::from_slice(&body).map_err(|_| unavailable(&tr("spotify.auth.unexpectedAnswer", "unexpected answer")))?;
     if t.access_token.is_empty() {
-        return Err(unavailable("пустой токен"));
+        return Err(unavailable(&tr("spotify.auth.emptyToken", "empty token")));
     }
     Ok(StoredToken {
         client_id: client_id.to_string(),

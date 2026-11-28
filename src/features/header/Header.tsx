@@ -5,17 +5,19 @@
  * A slim scan-progress bar sits on the bottom border while the library is being scanned.
  * Below 520 px the «Оформление» button hides (it stays in Ctrl+K and on its hotkey) so a third tab still fits.
  */
-import { memo, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import { runCommand } from '@/commands/registry';
 import { Icon, type IconName } from '@/components/Icon';
+import { fmtNum, useT, type Key } from '@/i18n';
 import { useWindowWidth } from '@/hooks/useLayout';
 import { useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
 import { openOverlay } from '@/store/ui';
-import { scanFinished, scanStarted } from './scanFeedback';
+import './scanFeedback'; // toasts when a scan ends (watches the library store)
 import './header.css';
 
 export function Header() {
+  const t = useT();
   const view = useSettings((s) => s.view);
   const spotifyOn = useSettings((s) => s.spotifyEnabled);
   const w = useWindowWidth();
@@ -24,27 +26,27 @@ export function Header() {
   return (
     <header className="hd">
       <div className="hd-mark display" aria-label="Riff"><span>RIFF</span><span className="hd-slash">//</span></div>
-      <nav className="hd-tabs" ref={tabsRef} role="tablist" aria-label="Разделы">
+      <nav className="hd-tabs" ref={tabsRef} role="tablist" aria-label={t('header.tabs.label')}>
         <span className="hd-ink" aria-hidden />
-        <button role="tab" aria-selected={view === 'playlist'} className={`tab hd-tab ${view === 'playlist' ? 'active' : ''}`} title="Плейлисты (Ctrl 1)" onClick={() => runCommand('view.playlists')}>Плейлисты</button>
-        <button role="tab" aria-selected={view === 'library'} className={`tab hd-tab ${view === 'library' ? 'active' : ''}`} title="Библиотека (Ctrl 2) · ещё раз — все альбомы" onClick={() => runCommand('view.library')}>Библиотека</button>
+        <button role="tab" aria-selected={view === 'playlist'} className={`tab hd-tab ${view === 'playlist' ? 'active' : ''}`} title={t('header.tabs.playlistsTip')} onClick={() => runCommand('view.playlists')}>{t('header.tabs.playlists')}</button>
+        <button role="tab" aria-selected={view === 'library'} className={`tab hd-tab ${view === 'library' ? 'active' : ''}`} title={t('header.tabs.libraryTip')} onClick={() => runCommand('view.library')}>{t('header.tabs.library')}</button>
         {spotifyOn && <button role="tab" aria-selected={view === 'spotify'} className={`tab hd-tab ${view === 'spotify' ? 'active' : ''}`} title="Spotify (Ctrl 3)" onClick={() => runCommand('view.spotify')}>Spotify</button>}
       </nav>
       {compact ? (
-        <button className="icon-btn hd-search-icon" title="Поиск треков, альбомов, команд (Ctrl K)" onClick={() => openOverlay('palette')}><Icon name="search" /></button>
+        <button className="icon-btn hd-search-icon" title={t('header.search.tip')} onClick={() => openOverlay('palette')}><Icon name="search" /></button>
       ) : (
-        <button className="hd-search" title="Поиск треков, альбомов, команд (Ctrl K)" onClick={() => openOverlay('palette')}>
+        <button className="hd-search" title={t('header.search.tip')} onClick={() => openOverlay('palette')}>
           <Icon name="search" size={15} />
-          <span className="hd-search-text ellipsis">{w < 1040 ? 'Поиск' : 'Поиск треков, альбомов, команд'}</span>
+          <span className="hd-search-text ellipsis">{w < 1040 ? t('header.search.short') : t('header.search.full')}</span>
           <span className="kbd">Ctrl K</span>
         </button>
       )}
       <ScanStatus showText={w >= 1000} />
       <div className="hd-icons">
-        <HdButton icon="eq" title="Эквалайзер (Ctrl E)" onClick={() => runCommand('view.eq')} />
-        {w >= 520 && <HdButton icon="layout" title="Оформление: стиль, тема, панели (Ctrl Shift L)" onClick={() => runCommand('view.layout')} />}
-        <HdButton icon="mini" title="Мини-плеер (Ctrl M)" onClick={() => runCommand('view.mini')} />
-        <HdButton icon="settings" title="Настройки (Ctrl ,)" onClick={() => runCommand('view.settings')} />
+        <HdButton icon="eq" title={t('header.btn.eq')} onClick={() => runCommand('view.eq')} />
+        {w >= 520 && <HdButton icon="layout" title={t('header.btn.layout')} onClick={() => runCommand('view.layout')} />}
+        <HdButton icon="mini" title={t('header.btn.mini')} onClick={() => runCommand('view.mini')} />
+        <HdButton icon="settings" title={t('header.btn.settings')} onClick={() => runCommand('view.settings')} />
       </div>
     </header>
   );
@@ -81,25 +83,19 @@ const HdButton = memo(function HdButton({ icon, title, onClick }: { icon: IconNa
 });
 
 const ACTIVE = new Set(['walking', 'reading', 'covers']);
-const PHASE = { walking: 'Поиск файлов', reading: 'Чтение тегов', covers: 'Обложки' } as Record<string, string>;
-const n = (v: number) => v.toLocaleString('ru-RU');
+const PHASE = { walking: 'header.scan.walking', reading: 'header.scan.reading', covers: 'header.scan.covers' } satisfies Record<string, Key>;
 
 /** Only this component re-renders on `library:scan` progress events. */
 const ScanStatus = memo(function ScanStatus({ showText }: { showText: boolean }) {
+  const t = useT();
   const phase = useLibrary((s) => s.scan.phase);
   const done = useLibrary((s) => s.scan.done);
   const total = useLibrary((s) => s.scan.total);
   const path = useLibrary((s) => s.scan.currentPath);
-  // A scan that ends says what changed (see scanFeedback.ts) — it used to finish silently.
-  const was = useRef(phase);
-  useEffect(() => {
-    const prev = was.current; was.current = phase;
-    if (!ACTIVE.has(prev) && ACTIVE.has(phase)) scanStarted();
-    else if (ACTIVE.has(prev) && !ACTIVE.has(phase)) scanFinished();
-  }, [phase]);
   if (!ACTIVE.has(phase)) return null;
   const frac = total > 0 ? Math.min(1, done / total) : 0;
-  const label = phase === 'walking' || !total ? `${PHASE[phase]} ${n(done)}` : `${PHASE[phase]} ${n(done)} / ${n(total)}`;
+  const name = t(PHASE[phase as keyof typeof PHASE]);
+  const label = phase === 'walking' || !total ? `${name} ${fmtNum(done)}` : `${name} ${fmtNum(done)} / ${fmtNum(total)}`;
   return (
     <>
       {showText && <div className="hd-scan mono" title={path ?? undefined}>{label}</div>}

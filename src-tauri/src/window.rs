@@ -126,13 +126,17 @@ pub enum Reveal {
 pub fn reveal_target(path: &str) -> Result<Reveal, String> {
     let p = std::path::Path::new(path);
     if path.is_empty() || !p.is_absolute() || path.chars().any(|c| c == '"' || c.is_control()) {
-        return Err("путь не найден".into());
+        return Err(path_missing());
     }
     let p = crate::paths_guard::normalize(p);
     if p.exists() {
         return Ok(Reveal::Select(p));
     }
-    p.ancestors().skip(1).find(|d| d.is_dir()).map(|d| Reveal::Open(d.to_path_buf())).ok_or_else(|| "путь не найден".to_string())
+    p.ancestors().skip(1).find(|d| d.is_dir()).map(|d| Reveal::Open(d.to_path_buf())).ok_or_else(path_missing)
+}
+
+fn path_missing() -> String {
+    riff_core::i18n::tr("reveal.pathMissing", "path not found")
 }
 
 #[tauri::command]
@@ -172,7 +176,12 @@ pub async fn pick_save_path(app: AppHandle, default_name: String) -> Option<Stri
     // a file name only — never a path from the webview
     let name: String = default_name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).take(120).collect();
     let name = if name.trim().is_empty() { "playlist.m3u8".to_string() } else { name };
-    let mut dlg = app.dialog().file().set_title("Экспорт плейлиста").set_file_name(name).add_filter("Плейлист M3U8", &["m3u8", "m3u"]);
+    let mut dlg = app
+        .dialog()
+        .file()
+        .set_title(riff_core::i18n::tr("export.dialogTitle", "Export playlist"))
+        .set_file_name(name)
+        .add_filter(riff_core::i18n::tr("export.filterName", "M3U8 playlist"), &["m3u8", "m3u"]);
     if let Ok(docs) = app.path().document_dir() {
         dlg = dlg.set_directory(docs);
     }

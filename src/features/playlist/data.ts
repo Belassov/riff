@@ -6,6 +6,7 @@ import type { Album, Playlist, PlaylistId, Track, TrackId } from '@/api/types';
 import { useLibrary } from '@/store/library';
 import { resolvePlaylistIds } from '@/store/playlists';
 import { parseSmartRule, smartClockStamp, smartUsesStats } from '@/features/smart/evaluate';
+import { t } from '@/i18n';
 import { formatBadge, formatTotal, tracksWord } from '@/lib/format';
 import { sameList } from './selection';
 
@@ -72,7 +73,7 @@ export function listMeta(ids: TrackId[]): ListMeta {
 
 /** «12 треков · 41 мин · FLAC 24/96» */
 export function metaLine(m: ListMeta): string {
-  if (!m.count) return 'Пока без треков';
+  if (!m.count) return t('playlist.header.noTracksYet');
   return [tracksWord(m.count), formatTotal(m.seconds), m.format].filter(Boolean).join(' · ');
 }
 

@@ -9,6 +9,8 @@
 
 use std::path::{Component, Path, PathBuf, Prefix};
 
+use riff_core::i18n::{tr, tr_args};
+
 /// Lexical clean-up: `/` → `\`, `.` dropped, `..` folded. No file system access.
 pub fn normalize(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -69,38 +71,44 @@ fn is_playlist_ext(p: &Path) -> bool {
 }
 
 /// Where a playlist export may be written: the resolved target path, or a user-facing reason
-/// (Russian) why not. `roots` = the library's music folders.
+/// (UI language) why not. `roots` = the library's music folders.
 pub fn export_target(path: &str, roots: &[String]) -> Result<PathBuf, String> {
+    let need_full = || tr("export.needFullPath", "Enter the full path to the playlist file");
+    let bad_ext = || tr("export.badExt", "A playlist can only be exported to an .m3u8 or .m3u file");
     let raw = Path::new(path.trim());
     if path.trim().is_empty() || path.chars().any(|c| c.is_control()) || !raw.is_absolute() {
-        return Err("Укажите полный путь к файлу плейлиста".into());
+        return Err(need_full());
     }
     if !is_playlist_ext(raw) {
-        return Err("Экспорт возможен только в файл .m3u8 или .m3u".into());
+        return Err(bad_ext());
     }
     let (Some(dir), Some(name)) = (raw.parent(), raw.file_name()) else {
-        return Err("Укажите полный путь к файлу плейлиста".into());
+        return Err(need_full());
     };
     let dir = match std::fs::canonicalize(dir) {
         Ok(d) if d.is_dir() => strip_verbatim(d),
-        _ => return Err(format!("Папка не найдена: {}", dir.display())),
+        _ => return Err(tr_args("export.dirMissing", "Folder not found: {dir}", &[("dir", &dir.display())])),
     };
     let mut target = dir.join(name);
     if let Ok(meta) = std::fs::symlink_metadata(&target) {
         if meta.is_dir() {
-            return Err(format!("{} — это папка", target.display()));
+            return Err(tr_args("export.isFolder", "{path} is a folder", &[("path", &target.display())]));
         }
         if meta.file_type().is_symlink() {
             // judged (and written) where the link points
             target = resolve(&target);
             if !is_playlist_ext(&target) || target.is_dir() {
-                return Err("Экспорт возможен только в файл .m3u8 или .m3u".into());
+                return Err(bad_ext());
             }
         }
     }
     for root in roots.iter().filter(|r| !r.trim().is_empty()) {
         if is_inside(&target, &resolve(Path::new(root))) {
-            return Err(format!("Нельзя сохранить плейлист в папку библиотеки ({root}): Riff ничего не записывает в папки с музыкой. Выберите другое место."));
+            return Err(tr_args(
+                "export.insideLibrary",
+                "A playlist can't be saved in a library folder ({root}): Riff never writes to music folders. Choose another place.",
+                &[("root", root)],
+            ));
         }
     }
     Ok(target)
@@ -147,18 +155,18 @@ mod tests {
         // inside the root: directly, in a sub-folder, in another case, through `..`
         for p in [d.join("Music").join("a.m3u8"), d.join("Music").join("Album").join("a.m3u8"), d.join("Docs").join("..").join("Music").join("a.m3u8")] {
             let e = export_target(&s(p.clone()), &roots).unwrap_err();
-            assert!(e.contains("папку библиотеки"), "{p:?}: {e}");
+            assert!(e.contains("library folder"), "{p:?}: {e}");
         }
         #[cfg(windows)]
-        assert!(export_target(&s(d.join("MUSIC").join("album").join("A.M3U8")).to_uppercase(), &roots).unwrap_err().contains("папку библиотеки"));
+        assert!(export_target(&s(d.join("MUSIC").join("album").join("A.M3U8")).to_uppercase(), &roots).unwrap_err().contains("library folder"));
         // not a playlist, folder missing, relative, a directory in the way
         assert!(export_target(&s(d.join("Docs").join("song.flac")), &roots).unwrap_err().contains(".m3u8"));
         assert!(export_target(&s(d.join("Docs").join("list")), &roots).unwrap_err().contains(".m3u8"));
-        assert!(export_target(&s(d.join("Nope").join("a.m3u8")), &roots).unwrap_err().contains("Папка не найдена"));
+        assert!(export_target(&s(d.join("Nope").join("a.m3u8")), &roots).unwrap_err().contains("Folder not found"));
         assert!(export_target("list.m3u8", &roots).is_err());
         assert!(export_target("", &roots).is_err());
         std::fs::create_dir_all(d.join("Docs").join("dir.m3u8")).unwrap();
-        assert!(export_target(&s(d.join("Docs").join("dir.m3u8")), &roots).unwrap_err().contains("папка"));
+        assert!(export_target(&s(d.join("Docs").join("dir.m3u8")), &roots).unwrap_err().contains("is a folder"));
         // an existing playlist may be replaced; a root that does not exist (offline drive) still protects its path
         std::fs::write(d.join("Docs").join("old.m3u8"), "x").unwrap();
         assert!(export_target(&s(d.join("Docs").join("old.m3u8")), &roots).is_ok());

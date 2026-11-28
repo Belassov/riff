@@ -4,6 +4,7 @@
  * queue, transport and right panel render Spotify tracks like local ones.
  */
 import { create } from 'zustand';
+import { t } from '@/i18n';
 import type { TrackId } from '@/api/types';
 import { spotify, type SpAlbum, type SpList, type SpPlaylist, type SpSearch, type SpStatus } from '@/api/spotify';
 import { mergeExternalTracks } from '@/store/library';
@@ -89,11 +90,11 @@ export async function login(ownClient = false) {
   try {
     const status = await spotify.login(ownClient);
     S.setState({ status });
-    if (!ownClient) { toast(`Spotify: вход выполнен${status.user ? ` — ${status.user.name}` : ''}`); void afterLogin(); }
-    else toast('Spotify: свой Client ID подключён');
+    if (!ownClient) { toast(status.user ? t('spotify.toast.loggedInAs', { name: status.user.name }) : t('spotify.toast.loggedIn')); void afterLogin(); }
+    else toast(t('spotify.toast.ownClient'));
   } catch (e) {
     await refreshStatus();
-    const m = msg(e); if (m !== 'вход отменён') toast(m);
+    const m = msg(e); if (m !== t('spotify.err.loginCancelled')) toast(m);
   }
 }
 
@@ -101,7 +102,7 @@ export async function logout() {
   await spotify.logout();
   S.setState({ playlists: [], albums: [], lists: {}, search: { query: '', result: null, loading: false, error: null } });
   await refreshStatus();
-  toast('Spotify: выход выполнен');
+  toast(t('spotify.toast.loggedOut'));
 }
 
 async function afterLogin() {

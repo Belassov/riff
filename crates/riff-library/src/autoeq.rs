@@ -27,6 +27,7 @@
 
 use crate::Library;
 use anyhow::Result;
+use riff_core::i18n::{tr, tr_args, tr_n};
 use riff_core::{AlbumAutoEq, AlbumId, AutoEqCurve, AutoEqOverride, TrackId};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -40,8 +41,9 @@ pub const BANDS: usize = 31;
 pub const SPECTRUM_VERSION: u32 = 1;
 /// Curve algorithm version (settings key `auto_eq_curves_ver`): bump when `compute_curve` /
 /// references change so stored curves are rebuilt from the (unchanged) spectra on the next pass.
-/// 1 = interim build (plain median, ±4 caps), 2 = spread dead zone, clusters by sound, confidence.
-pub const CURVES_VERSION: u32 = 2;
+/// 1 = interim build (plain median, ±4 caps), 2 = spread dead zone, clusters by sound, confidence,
+/// 3 = same curves, the explanation stored as data (worded at read time in the UI language).
+pub const CURVES_VERSION: u32 = 3;
 /// User-EQ band centres (mirror of `EQ_FREQS` in dsp/eq.rs and src/lib/eq.ts).
 pub const EQ_FREQS: [f64; 10] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
 const EQ_Q: f64 = 1.41;
@@ -92,13 +94,14 @@ pub enum Cluster {
 }
 
 impl Cluster {
-    pub fn label(self) -> &'static str {
+    /// User-facing name (UI language).
+    pub fn label(self) -> String {
         match self {
-            Cluster::Rock => "рок / метал",
-            Cluster::Electronic => "электроника",
-            Cluster::HipHop => "хип-хоп",
-            Cluster::Acoustic => "акустика / классика / джаз",
-            Cluster::Other => "другое",
+            Cluster::Rock => tr("autoeq.cluster.rock", "rock / metal"),
+            Cluster::Electronic => tr("autoeq.cluster.electronic", "electronic"),
+            Cluster::HipHop => tr("autoeq.cluster.hiphop", "hip-hop"),
+            Cluster::Acoustic => tr("autoeq.cluster.acoustic", "acoustic / classical / jazz"),
+            Cluster::Other => tr("autoeq.cluster.misc", "other"),
         }
     }
     fn key(self) -> &'static str {
@@ -372,12 +375,104 @@ pub struct Correction {
     pub curve: AutoEqCurve,
     /// Deviation per EQ band (album − reference, smoothed, anchored), dB.
     pub deviation: [f32; 10],
-    pub reasons: Vec<String>,
+    pub reasons: Vec<Reason>,
     /// Detected lossy low-pass: no content above this frequency (Hz).
     pub band_limit_hz: Option<f32>,
     /// RMS deviation from the reference (dB) and the resulting correction factor (0.3..1).
     pub mismatch_db: f32,
     pub confidence: f32,
+}
+
+/// One line of the explanation of a curve. Stored as data (album_eq.explain) and worded at read
+/// time ([`Reason::text`]), so it follows the UI language.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "k", rename_all = "camelCase")]
+pub enum Reason {
+    /// Nothing to correct.
+    Balanced,
+    /// Close to the reference: a light adjustment.
+    NearReference,
+    /// A band region deviates by `db` (≥ 1.5 dB either way).
+    Band { zone: Zone, db: f32 },
+    /// Lossy low-pass detected at `khz`: the top is not boosted.
+    BandLimit { khz: f32 },
+    /// Far from the reference: correction reduced to `pct` %.
+    Weakened { pct: f32 },
+}
+
+/// Regions of the spectrum the explanation talks about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Zone {
+    Bass,
+    LowMids,
+    Mids,
+    Presence,
+    Top,
+}
+
+impl Reason {
+    /// The sentence in the UI language.
+    pub fn text(&self) -> String {
+        match *self {
+            Reason::Balanced => tr("autoeq.reason.balanced", "tonal balance is fine"),
+            Reason::NearReference => tr("autoeq.reason.near", "balance is close to the reference — a light adjustment"),
+            Reason::Band { zone, db } => {
+                let hi = db > 0.0;
+                let what = match (zone, hi) {
+                    (Zone::Bass, true) => tr("autoeq.reason.boomyBass", "boomy bass"),
+                    (Zone::Bass, false) => tr("autoeq.reason.thinBass", "thin bass"),
+                    (Zone::LowMids, true) => tr("autoeq.reason.muddyLowMids", "muddy lower mids"),
+                    (Zone::LowMids, false) => tr("autoeq.reason.lowMidsDip", "dip in the lower mids"),
+                    (Zone::Mids, true) => tr("autoeq.reason.forwardMids", "forward mids"),
+                    (Zone::Mids, false) => tr("autoeq.reason.midsDip", "dip in the mids"),
+                    (Zone::Presence, true) => tr("autoeq.reason.harshUpperMids", "harsh upper mids"),
+                    (Zone::Presence, false) => tr("autoeq.reason.lowPresence", "little presence"),
+                    (Zone::Top, true) => tr("autoeq.reason.brightTop", "bright top"),
+                    (Zone::Top, false) => tr("autoeq.reason.dullTop", "dull top"),
+                };
+                format!("{what} ({} dB)", fmt_db(db as f64))
+            }
+            Reason::BandLimit { khz } => {
+                tr_args("autoeq.reason.bandLimit", "cut-off above {khz} kHz — the top is not boosted", &[("khz", &format!("{khz:.0}"))])
+            }
+            Reason::Weakened { pct } => tr_args(
+                "autoeq.reason.weakened",
+                "the sound is far from the reference (genre?) — correction reduced to {pct} %",
+                &[("pct", &format!("{pct:.0}"))],
+            ),
+        }
+    }
+}
+
+/// What a curve was measured against. Stored as data and worded at read time ([`RefInfo::text`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RefInfo {
+    /// None = the whole library.
+    cluster: Option<Cluster>,
+    /// Albums in the reference (of the cluster, or of the library).
+    albums: usize,
+    /// A small cluster blended with the whole library.
+    blended: bool,
+    /// An untagged album matched to the cluster by its sound.
+    by_sound: bool,
+}
+
+impl RefInfo {
+    fn text(&self) -> String {
+        let albums = tr_n("autoeq.albums", self.albums as i64, "{n} album", "{n} albums", &[]);
+        match self.cluster {
+            None => tr_args("autoeq.ref.library", "whole library · {albums}", &[("albums", &albums)]),
+            Some(c) if self.blended => {
+                tr_args("autoeq.ref.blended", "{cluster} ({albums}) + whole library", &[("cluster", &c.label()), ("albums", &albums)])
+            }
+            Some(c) if self.by_sound => {
+                tr_args("autoeq.ref.bySound", "{cluster} (by sound) · {albums}", &[("cluster", &c.label()), ("albums", &albums)])
+            }
+            Some(c) => tr_args("autoeq.ref.cluster", "{cluster} · {albums}", &[("cluster", &c.label()), ("albums", &albums)]),
+        }
+    }
 }
 
 fn fmt_db(v: f64) -> String {
@@ -457,27 +552,25 @@ pub fn compute_curve(album: &[f64; BANDS], reference: &Reference) -> Correction 
     // explanation
     let avg = |ks: &[usize]| ks.iter().map(|k| deviation[*k] as f64).sum::<f64>() / ks.len() as f64;
     let mut reasons = Vec::new();
-    let mut say = |v: f64, hi: &str, lo: &str| {
-        if v >= 1.5 {
-            reasons.push(format!("{hi} ({} dB)", fmt_db(v)));
-        } else if v <= -1.5 {
-            reasons.push(format!("{lo} ({} dB)", fmt_db(v)));
+    let mut say = |v: f64, zone: Zone| {
+        if v >= 1.5 || v <= -1.5 {
+            reasons.push(Reason::Band { zone, db: v as f32 });
         }
     };
-    say(avg(&[1, 2]), "гулкий низ", "тонкий низ");
-    say(avg(&[3, 4]), "мутная нижняя середина", "провал нижней середины");
-    say(avg(&[5, 6]), "выпирающая середина", "провал середины");
-    say(avg(&[7]), "резкие верхние середины", "мало присутствия");
-    say(if band_limit.is_some() { avg(&[8]) } else { avg(&[8, 9]) }, "яркий верх", "тусклый верх");
+    say(avg(&[1, 2]), Zone::Bass);
+    say(avg(&[3, 4]), Zone::LowMids);
+    say(avg(&[5, 6]), Zone::Mids);
+    say(avg(&[7]), Zone::Presence);
+    say(if band_limit.is_some() { avg(&[8]) } else { avg(&[8, 9]) }, Zone::Top);
     if let Some(f) = band_limit {
-        reasons.push(format!("срез выше {:.0} кГц — верх не поднимаем", (f / 1000.0).floor()));
+        reasons.push(Reason::BandLimit { khz: (f / 1000.0).floor() });
     }
     if confidence < 0.85 && g.iter().any(|v| *v != 0.0) {
-        reasons.push(format!("звучание далеко от эталона (жанр?) — коррекция ослаблена до {:.0} %", confidence * 100.0));
+        reasons.push(Reason::Weakened { pct: (confidence * 100.0) as f32 });
     }
-    if reasons.iter().all(|r| r.starts_with("срез")) {
-        let ok = if g.iter().all(|v| *v == 0.0) { "тональный баланс в норме" } else { "баланс близок к эталону — лёгкая подстройка" };
-        reasons.insert(0, ok.into());
+    if reasons.iter().all(|r| matches!(r, Reason::BandLimit { .. })) {
+        let ok = if g.iter().all(|v| *v == 0.0) { Reason::Balanced } else { Reason::NearReference };
+        reasons.insert(0, ok);
     }
     Correction {
         curve: AutoEqCurve { bands_db: g.iter().map(|v| *v as f32).collect(), preamp_db: preamp as f32 },
@@ -489,14 +582,6 @@ pub fn compute_curve(album: &[f64; BANDS], reference: &Reference) -> Correction 
     }
 }
 
-fn plural_albums(n: usize) -> String {
-    let w = match (n % 10, n % 100) {
-        (1, x) if x != 11 => "альбом",
-        (2..=4, x) if !(12..=14).contains(&x) => "альбома",
-        _ => "альбомов",
-    };
-    format!("{n} {w}")
-}
 
 // ---------------------------------------------------------------- storage
 
@@ -536,15 +621,31 @@ pub struct AnalysisJob {
     pub tracks: Vec<AnalysisTrack>,
 }
 
-/// Stored explanation (album_eq.explain JSON).
+/// Stored explanation (album_eq.explain JSON). Curves v3+ store the reference and the reasons as
+/// data (`ref_info`, `why`) worded at read time in the UI language; `reference` / `reasons` are the
+/// ready-made Russian texts of older rows (shown as they are until the curves are recomputed).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 struct Explain {
+    #[serde(skip_serializing_if = "String::is_empty")]
     reference: String,
     deviation_db: Vec<f32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     reasons: Vec<String>,
     band_limit_hz: Option<f32>,
     mismatch_db: f32,
+    ref_info: Option<RefInfo>,
+    why: Option<Vec<Reason>>,
+}
+
+impl Explain {
+    fn reference_text(&self) -> String {
+        self.ref_info.as_ref().map_or_else(|| self.reference.clone(), RefInfo::text)
+    }
+
+    fn reason_texts(&self) -> Vec<String> {
+        self.why.as_ref().map_or_else(|| self.reasons.clone(), |w| w.iter().map(Reason::text).collect())
+    }
 }
 
 /// In-memory lookup for the resolver.
@@ -687,9 +788,9 @@ impl Library {
             auto,
             user,
             effective,
+            reasons: ex.reason_texts(),
+            reference: ex.reference_text(),
             deviation_db: ex.deviation_db,
-            reasons: ex.reasons,
-            reference: ex.reference,
             band_limit_hz: ex.band_limit_hz,
             tracks_analyzed: done,
             tracks_total: total,
@@ -703,6 +804,20 @@ impl Library {
         let c = self.reader();
         Ok(c.query_row(
             "SELECT COUNT(CASE WHEN spectrum_ver=?1 THEN 1 END), COUNT(*) FROM tracks WHERE in_library=1 AND missing=0",
+            [SPECTRUM_VERSION],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+        )?)
+    }
+
+    /// `(fully analysed, total)` over present in-library tracks — the overall progress of the
+    /// analysis pass. A track is fully analysed when the pass has nothing left to do for it: it
+    /// has a current spectrum, and its loudness is measured or not needed (the file carries
+    /// ReplayGain tags). Counts whole tracks, so the number moves with every analysed track whichever
+    /// of the two measurements that file was missing; `total` is the same as `spectrum_status().1`.
+    pub fn analysis_status(&self) -> Result<(u64, u64)> {
+        let c = self.reader();
+        Ok(c.query_row(
+            &format!("SELECT COUNT(CASE WHEN NOT ({NEEDS_LOUDNESS} OR spectrum_ver IS NOT ?1) THEN 1 END), COUNT(*) FROM tracks WHERE in_library=1 AND missing=0"),
             [SPECTRUM_VERSION],
             |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
         )?)
@@ -830,9 +945,10 @@ impl Library {
             *self.auto_eq.write() = None;
             return Ok(0);
         };
-        let global_label = format!("вся библиотека · {}", plural_albums(all.len()));
+        // labels are stored as data (`RefInfo`) and worded when read, in the UI language
+        let global_label = RefInfo { cluster: None, albums: all.len(), blended: false, by_sound: false };
         // (reference, label, own = usable for untagged albums)
-        let mut refs: HashMap<Cluster, (Reference, String, bool)> = HashMap::new();
+        let mut refs: HashMap<Cluster, (Reference, RefInfo, bool)> = HashMap::new();
         for cl in [Cluster::Rock, Cluster::Electronic, Cluster::HipHop, Cluster::Acoustic, Cluster::Other] {
             let members: Vec<&[f64; BANDS]> = list.iter().filter(|a| a.cluster == Some(cl)).map(|a| &a.shape).collect();
             let n = members.len();
@@ -841,14 +957,14 @@ impl Library {
             }
             let Some(r) = reference(&members) else { continue };
             if n >= MIN_CLUSTER_ALBUMS {
-                refs.insert(cl, (r, format!("{} · {}", cl.label(), plural_albums(n)), true));
+                refs.insert(cl, (r, RefInfo { cluster: Some(cl), albums: n, blended: false, by_sound: false }, true));
             } else {
                 let w = n as f64 / MIN_CLUSTER_ALBUMS as f64;
-                let label = format!("{} ({}) + вся библиотека", cl.label(), plural_albums(n));
+                let label = RefInfo { cluster: Some(cl), albums: n, blended: true, by_sound: false };
                 refs.insert(cl, (r.blend(&global, w), label, false));
             }
         }
-        let pick = |a: &Album| -> (Option<Cluster>, Reference, String) {
+        let pick = |a: &Album| -> (Option<Cluster>, Reference, RefInfo) {
             if let Some((r, l, _)) = a.cluster.and_then(|c| refs.get(&c)) {
                 return (a.cluster, r.clone(), l.clone());
             }
@@ -860,7 +976,7 @@ impl Library {
                     .min_by(|x, y| x.0.total_cmp(&y.0));
                 if let Some((d, c, r, l)) = best {
                     if d < global.distance(&a.shape) {
-                        return (Some(c), r.clone(), l.replacen(" · ", " (по звучанию) · ", 1));
+                        return (Some(c), r.clone(), RefInfo { by_sound: true, ..l.clone() });
                     }
                 }
             }
@@ -875,11 +991,12 @@ impl Library {
             let (cluster, r, label) = pick(a);
             let fix = compute_curve(&a.shape, &r);
             let ex = Explain {
-                reference: label,
                 deviation_db: fix.deviation.to_vec(),
-                reasons: fix.reasons,
                 band_limit_hz: fix.band_limit_hz,
                 mismatch_db: fix.mismatch_db,
+                ref_info: Some(label),
+                why: Some(fix.reasons),
+                ..Default::default()
             };
             rows.push((
                 a.id,
@@ -1001,7 +1118,8 @@ mod tests {
         let fix = compute_curve(&normalize(&wig), &r);
         assert!(fix.curve.bands_db.iter().all(|v| *v == 0.0), "{fix:?}");
         assert_eq!(fix.curve.preamp_db, 0.0);
-        assert_eq!(fix.reasons, vec!["тональный баланс в норме".to_string()]);
+        assert_eq!(fix.reasons, vec![Reason::Balanced]);
+        assert_eq!(fix.reasons[0].text(), "tonal balance is fine");
     }
 
     #[test]
@@ -1014,7 +1132,7 @@ mod tests {
         assert!(g[5..].iter().all(|v| v.abs() < 0.6), "{g:?}");
         assert!(g.iter().all(|v| v.abs() <= MAX_DB as f32));
         assert!(fix.curve.preamp_db <= 0.0);
-        assert!(fix.reasons.iter().any(|r| r.starts_with("гулкий низ")), "{:?}", fix.reasons);
+        assert!(fix.reasons.iter().any(|r| r.text().starts_with("boomy bass (+")), "{:?}", fix.reasons);
     }
 
     #[test]
@@ -1028,7 +1146,7 @@ mod tests {
         // headroom: preamp covers the summed boost
         let peak = (0..=120).map(|i| response_db(&g.map_f64(), 20.0 * 1000f64.powf(i as f64 / 120.0))).fold(0.0, f64::max);
         assert!(fix.curve.preamp_db as f64 <= -peak + 1e-6, "{} vs {peak}", fix.curve.preamp_db);
-        assert!(fix.reasons.iter().any(|r| r.starts_with("тусклый верх")), "{:?}", fix.reasons);
+        assert!(fix.reasons.iter().any(|r| r.text().starts_with("dull top (−")), "{:?}", fix.reasons);
     }
 
     #[test]
@@ -1061,7 +1179,7 @@ mod tests {
         let b = compute_curve(&normalize(&far), &r);
         assert!(a.confidence > 0.99 && b.confidence < 0.5, "{} {}", a.confidence, b.confidence);
         assert!(b.curve.bands_db.iter().all(|v| *v <= 3.0), "boost cap: {b:?}");
-        assert!(b.reasons.iter().any(|x| x.contains("ослаблена")), "{:?}", b.reasons);
+        assert!(b.reasons.iter().any(|x| x.text().contains("correction reduced to")), "{:?}", b.reasons);
         // the same mild fault inside the library's normal spread → no correction
         let wide = Reference { spread: [4.0; BANDS], ..r.clone() };
         assert!(compute_curve(&normalize(&mild), &wide).curve.bands_db.iter().all(|v| *v == 0.0));

@@ -52,6 +52,10 @@ export interface UiSettings {
   /** Fullscreen «Сейчас играет» (features/nowplaying-full): blurred cover as the background / show a clock. */
   npCoverBg: boolean;
   npClock: boolean;
+  /** With npCoverBg: the live animated gradient in the cover's colours (nowplaying-full/LiveBackdrop.tsx) instead of the still blur. */
+  npBgLive: boolean;
+  /** How strongly the live background follows the music (bass / mids / highs / beats). */
+  npBgReact: 'off' | 'soft' | 'strong';
   /** Playlist table column widths in px, set by dragging header separators (absent = the default fr layout). */
   colWidths: Record<string, number>;
   /** Playlist filter: highlight the matches (F3 / Shift+F3 walks them) instead of hiding the other rows. */
@@ -68,16 +72,18 @@ export interface UiSettings {
   hpHintSeen: boolean;
   /** Duration readouts show the remaining time («−1:23») instead of the track length (features/transport/timeMode.ts). */
   timeRemaining: boolean;
+  /** UI language code (src/i18n/langs.ts) or null = follow the system language (src/i18n/boot.ts). */
+  language: string | null;
 }
 
 export const defaults: UiSettings = {
   style: 'kinetic', mode: 'dark', density: 'medium',
   panels: { sidebar: true, right: true, cover: true, viz: true },
   columns: { no: true, album: true, year: true },
-  accentFromCover: false, npCoverBg: true, npClock: false, colWidths: {}, filterHighlight: false, lastSeenVersion: null,
+  accentFromCover: false, npCoverBg: true, npClock: false, npBgLive: true, npBgReact: 'strong', colWidths: {}, filterHighlight: false, lastSeenVersion: null,
   customCovers: true, sidebarWidth: 236, rightWidth: 320, scroll: {}, cursor: {}, sorts: {}, libraryNav: { artist: null, albumId: null }, lastPlaylistId: null,
   view: 'playlist', historyEnabled: true, spotifyList: 'saved', spotifyEnabled: false, rightTab: 'queue', hotkeys: {}, autoEqMode: 'playlist', autoEqStrength: 0.6, animations: true, wavePulse: 'strong',
-  uiZoom: 1, timeRemaining: false, hpHintSeen: false,
+  uiZoom: 1, timeRemaining: false, hpHintSeen: false, language: null,
 };
 
 interface SettingsStore extends UiSettings {
@@ -97,7 +103,7 @@ export const useSettings = create<SettingsStore>((set) => ({
   loaded: false,
   set(patch) { set(patch); persist(); },
   /** Reset look & layout to defaults; position memory (scroll, cursor, sorts, navigation) is kept. */
-  reset() { set((s) => ({ ...defaults, scroll: s.scroll, cursor: s.cursor, sorts: s.sorts, libraryNav: s.libraryNav, lastPlaylistId: s.lastPlaylistId, view: s.view, historyEnabled: s.historyEnabled })); persist(); },
+  reset() { set((s) => ({ ...defaults, scroll: s.scroll, cursor: s.cursor, sorts: s.sorts, libraryNav: s.libraryNav, lastPlaylistId: s.lastPlaylistId, view: s.view, historyEnabled: s.historyEnabled, language: s.language })); persist(); },
 }));
 
 /** Old ui.json had `autoEq: boolean` (playlist presets): true → 'playlist', false → 'off'. Also sanitizes mode/strength. */

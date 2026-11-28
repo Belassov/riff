@@ -9,6 +9,7 @@
 import { memo } from 'react';
 import type { PlayerState, TrackId } from '@/api/types';
 import { Icon } from '@/components/Icon';
+import { useT } from '@/i18n';
 import { formatTime } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
@@ -66,17 +67,19 @@ function rowClass(base: string, playing: number, selected: boolean, cursor: bool
 
 /** Why this track cannot be played: its file is missing (library scan) or it failed to play in this session. */
 function useUnplayable(id: TrackId, missing: boolean | undefined): string | undefined {
+  const t = useT();
   const failed = usePlayFail((s) => s.ids[id]);
-  return failed ?? (missing ? 'Файл не найден' : undefined);
+  return failed ?? (missing ? t('playlist.row.fileNotFound') : undefined);
 }
 const Warn = ({ why }: { why: string }) => <span className="c-warn" title={why} aria-label={why}><Icon name="warning" size={13} /></span>;
 
 function RowButtons({ q }: { q: number }) {
+  const t = useT();
   return (
     <>
       <button className={q >= 0 ? 'rb rb-q queued' : 'rb rb-q'} data-act="queue" tabIndex={-1}
-        title={q >= 0 ? `В очереди №${q + 1} — убрать` : 'Добавить в очередь'}>{q < 0 ? '+' : q < 99 ? q + 1 : '99+'}</button>
-      <button className="rb rb-more" data-act="more" tabIndex={-1} title="Ещё…"><Icon name="more" size={16} /></button>
+        title={q >= 0 ? t('playlist.row.inQueue', { n: String(q + 1) }) : t('playlist.row.addQueue')}>{q < 0 ? '+' : q < 99 ? q + 1 : '99+'}</button>
+      <button className="rb rb-more" data-act="more" tabIndex={-1} title={t('playlist.row.more')}><Icon name="more" size={16} /></button>
     </>
   );
 }
@@ -102,6 +105,7 @@ export interface PlaylistRowProps {
 }
 
 export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showNo, showAlbum, showYear, src, dup, dupN, hit }: PlaylistRowProps) {
+  const tr = useT();
   const t = useLibrary((s) => s.tracks.get(id));
   const selected = useSelected(sel, k);
   const cursor = useCursorRow(sel, k);
@@ -111,7 +115,7 @@ export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showN
     <div className={rowClass('tt-row', playing, selected, cursor, !!bad) + (hit ? ' hit' : '')} data-i={i} role="row" aria-rowindex={i + 2} aria-selected={selected} aria-current={playing ? 'true' : undefined} style={{ transform: `translateY(${top}px)` }}>
       {showNo && <div className="c-no" role="gridcell">{playing ? <Bars paused={playing === 1} /> : k + 1}</div>}
       <div className="c-artist ellipsis" role="gridcell">{t?.artist ?? '—'}</div>
-      <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title ?? 'Нет в библиотеке'}</div>
+      <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title ?? tr('playlist.row.notInLibrary')}</div>
       {showAlbum && <div className="c-album ellipsis" role="gridcell">{t?.album}</div>}
       {showYear && <div className="c-year" role="gridcell">{t?.year ?? ''}</div>}
       <div className="c-dur" role="gridcell">{t ? dur(t.duration) : ''}</div>

@@ -4,6 +4,7 @@
  * Rendered by the settings LibraryTab.
  */
 import { useMemo } from 'react';
+import { useT } from '@/i18n';
 import { ToggleRow } from '@/features/overlays/shared';
 import { Action, Row, Sec } from '@/features/settings/rows';
 import { openStats } from '@/features/stats/actions';
@@ -13,24 +14,25 @@ import { openDuplicates, openMissingFiles } from './actions';
 import './duplicates.css';
 
 export function LibraryToolsSection() {
+  const t = useT();
   const history = useSettings((s) => s.historyEnabled);
   const version = useLibrary((s) => s.version);
   const missing = useMemo(() => { let n = 0; for (const t of useLibrary.getState().tracks.values()) if (t.missing && t.id >= 0) n++; return n; }, [version]);
   return (
-    <Sec title="История и инструменты">
-      <Row id="history.enabled" label="Вести историю прослушиваний" kw="статистика scrobble история">
-        <ToggleRow label="Вести историю прослушиваний" on={history} onChange={(on) => useSettings.getState().set({ historyEnabled: on })}
-          hint="Для страницы «Статистика»: трек засчитывается, когда прозвучал наполовину или дольше 4 минут" />
+    <Sec title={t('dupes.tools.title')}>
+      <Row id="history.enabled" label={t('dupes.tools.history')} kw={t('dupes.tools.historyKw')}>
+        <ToggleRow label={t('dupes.tools.history')} on={history} onChange={(on) => useSettings.getState().set({ historyEnabled: on })}
+          hint={t('dupes.tools.historyHint')} />
       </Row>
-      <Row id="stats.open" label="Статистика прослушиваний" kw="топ исполнители альбомы часы история">
-        <Action label="Статистика прослушиваний" hint="Сколько, что и когда вы слушали" button="Открыть" onClick={openStats} />
+      <Row id="stats.open" label={t('dupes.tools.stats')} kw={t('dupes.tools.statsKw')}>
+        <Action label={t('dupes.tools.stats')} hint={t('dupes.tools.statsHint')} button={t('common.action.open')} onClick={openStats} />
       </Row>
-      <Row id="library.duplicates" label="Дубликаты" kw="одинаковые копии повторы найти дубли">
-        <Action label="Дубликаты" hint="Одинаковые записи в разных файлах; с диска ничего не удаляется" button="Найти…" onClick={openDuplicates} />
+      <Row id="library.duplicates" label={t('dupes.title')} kw={t('dupes.tools.dupesKw')}>
+        <Action label={t('dupes.title')} hint={t('dupes.tools.dupesHint')} button={t('dupes.tools.find')} onClick={openDuplicates} />
       </Row>
-      <Row id="library.missing" label="Потерянные файлы" kw="не найдено missing отсутствуют удалённые">
-        <Action label="Потерянные файлы" button={missing ? `Показать · ${missing.toLocaleString('ru-RU')}` : 'Показать'} disabled={!missing} onClick={openMissingFiles}
-          hint={missing ? 'Треки, файлы которых не найдены на диске' : 'Все файлы на месте'} />
+      <Row id="library.missing" label={t('dupes.missing.title')} kw={t('dupes.tools.missingKw')}>
+        <Action label={t('dupes.missing.title')} button={missing ? t('dupes.tools.showN', { n: missing }) : t('dupes.tools.show')} disabled={!missing} onClick={openMissingFiles}
+          hint={missing ? t('dupes.tools.missingHint') : t('dupes.missing.allGood')} />
       </Row>
     </Sec>
   );

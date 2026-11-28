@@ -40,7 +40,13 @@
 .lib-card-s{display:block;width:100%;font-size:12px;line-height:16px;color:var(--mu);margin-top:2px}
 
 /* album page */
-.lib-back{gap:6px;padding:0 10px 0 6px;margin-bottom:16px;font-weight:600}
+.lib-back{gap:6px;padding:0 10px 0 6px;margin-bottom:16px;font-weight:600;max-width:100%}
+.lib-back>.ellipsis{min-width:0}
+.lib-artist-none{font-style:italic;font-weight:400}
+/* tag-sized titles: at most three lines, words without spaces break instead of running out of the page */
+.alb-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+.alb-meta{overflow-wrap:anywhere}
+.alb-meta .alb-artist{text-align:left;overflow-wrap:anywhere}
 .alb-head{display:flex;gap:22px;align-items:flex-end;flex-wrap:wrap;margin-bottom:20px}
 .alb-cover{width:168px;height:168px;flex:none}
 .alb-info{flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px;animation:riffViewIn var(--dur-4) var(--ease-out) backwards}
@@ -80,3 +86,4 @@
   .alb-head .h1{font-size:22px}
   .lib-artists-l{top:8px}
 }
+.lib-empty-lang{margin-top:18px;display:flex;justify-content:center;max-width:100%}

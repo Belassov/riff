@@ -1,6 +1,7 @@
 /** Compact equalizer (right panel tab): preset menu, on/off, 10 vertical sliders. «Развернуть» lives in the tab bar. */
 import { memo, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/Icon';
+import { useT } from '@/i18n';
 import { EQ_LABELS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP, eqFreqLabel } from '@/lib/eq';
 import { explainLine, useActiveAutoEq } from '@/store/autoEq';
 import { CUSTOM_PRESET, ensureEqLoaded, presetLabel, useEq } from '@/store/eq';
@@ -10,14 +11,15 @@ const RANGE = EQ_MAX - EQ_MIN;
 const fmtDb = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
 
 export function EqTab() {
+  const t = useT();
   useEffect(ensureEqLoaded, []);
   const enabled = useEq((s) => s.eq.enabled);
   return (
     <div className={`np-eq ${enabled ? '' : 'off'}`}>
       <div className="np-eq-head">
         <PresetMenu />
-        <button className="np-eq-onoff" title="Вкл/выкл эквалайзер" aria-pressed={enabled} onClick={() => useEq.getState().toggle()}>
-          {enabled ? 'Вкл' : 'Выкл'}<span className={`toggle ${enabled ? 'on' : ''}`} />
+        <button className="np-eq-onoff" title={t('eq.toggleTitle')} aria-pressed={enabled} onClick={() => useEq.getState().toggle()}>
+          {enabled ? t('common.state.on') : t('common.state.off')}<span className={`toggle ${enabled ? 'on' : ''}`} />
         </button>
       </div>
       <AutoEqLine />
@@ -28,20 +30,22 @@ export function EqTab() {
 
 /** «Авто: <альбом>» — the album Auto-EQ applied on top of this EQ (mode «по альбомам»); click → album panel. */
 const AutoEqLine = memo(function AutoEqLine() {
+  const t = useT();
   const a = useActiveAutoEq();
   if (a.albumId == null) return null;
   const peak = a.curve ? Math.max(...a.curve.bandsDb.map(Math.abs)) : 0;
   return (
     <button className="np-eq-auto" title={explainLine(a.info)} onClick={() => openAlbumEq(a.albumId!)}>
       <i className="np-eq-auto-swatch" aria-hidden />
-      <span className="ellipsis">Авто: {a.albumTitle || 'альбом'}</span>
-      <span className="mono">{!a.info ? '…' : a.curve ? `±${peak.toFixed(1)} дБ` : 'без коррекции'}</span>
+      <span className="ellipsis">{t('eq.auto.line', { title: a.albumTitle || t('eq.auto.albumFallback') })}</span>
+      <span className="mono">{!a.info ? '…' : a.curve ? t('common.unit.db', { v: `±${peak.toFixed(1)}` }) : t('eq.auto.noCorrection')}</span>
     </button>
   );
 });
 
 /** Custom-styled preset dropdown (native <select> popups can't be themed). */
 const PresetMenu = memo(function PresetMenu() {
+  const t = useT();
   const preset = useEq((s) => s.eq.preset);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -63,14 +67,14 @@ const PresetMenu = memo(function PresetMenu() {
         <Icon name="chevronDown" size={12} style={{ strokeWidth: 2.4 }} />
       </button>
       {open && (
-        <div className="np-preset-list surface" role="listbox" aria-label="Пресет эквалайзера" onKeyDown={(e) => {
+        <div className="np-preset-list surface" role="listbox" aria-label={t('eq.presetAria')} onKeyDown={(e) => {
           const opts = [...e.currentTarget.querySelectorAll<HTMLElement>('button[role="option"]')];
           const i = opts.indexOf(document.activeElement as HTMLElement);
           const to = e.key === 'ArrowDown' ? Math.min(opts.length - 1, i + 1) : e.key === 'ArrowUp' ? Math.max(0, i - 1) : e.key === 'Home' ? 0 : e.key === 'End' ? opts.length - 1 : -1;
           if (to < 0) { if (e.key === 'Tab') setOpen(false); return; }
           e.preventDefault(); e.stopPropagation(); opts[to]?.focus();
         }}>
-          {preset === CUSTOM_PRESET && <div className="np-preset-item active" aria-selected>Свой<Icon name="check" size={14} /></div>}
+          {preset === CUSTOM_PRESET && <div className="np-preset-item active" aria-selected>{t('eq.custom')}<Icon name="check" size={14} /></div>}
           {names.map((n) => (
             <button key={n} role="option" aria-selected={n === preset} className={`np-preset-item ${n === preset ? 'active' : ''}`}
               onClick={() => { useEq.getState().applyPreset(n); setOpen(false); ref.current?.querySelector<HTMLElement>('.np-preset-btn')?.focus(); }}>
@@ -84,6 +88,7 @@ const PresetMenu = memo(function PresetMenu() {
 });
 
 const EqSliders = memo(function EqSliders() {
+  const t = useT();
   const bands = useEq((s) => s.eq.bands);
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ i: number; rect: DOMRect } | null>(null);
@@ -124,7 +129,7 @@ const EqSliders = memo(function EqSliders() {
             <div
               data-band={i}
               className="np-eq-slider"
-              title={`${eqFreqLabel(i)}: ${fmtDb(v)} дБ · двойной клик — 0`}
+              title={t('eq.bandTitle', { freq: eqFreqLabel(i), db: t('common.unit.db', { v: fmtDb(v) }) })}
               role="slider" tabIndex={0} aria-label={eqFreqLabel(i)} aria-valuemin={EQ_MIN} aria-valuemax={EQ_MAX} aria-valuenow={v}
               onKeyDown={(e) => {
                 const d = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? EQ_STEP : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -EQ_STEP : e.key === 'PageUp' ? 3 : e.key === 'PageDown' ? -3 : 0;

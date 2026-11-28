@@ -1,5 +1,6 @@
 /**
- * Queue tab: numbered user queue + «Далее из «<context>»» — the next 5 tracks of the play context (dimmed).
+ * Queue tab: numbered user queue + «Далее из «<context>»» — the next 5 tracks of the play context (dimmed), from
+ * the engine's promise `PlayerState.upNext`: the real play order, the shuffle order too (double-click = play from there).
  *
  * The queue is virtualized (fixed 50 px rows inside the panel's scroll container `.np-body`): a queue of thousands
  * (Ctrl+A → «В очередь») mounts ~20 rows, and a change costs the same as with ten.
@@ -13,10 +14,11 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'r
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useShallow } from 'zustand/react/shallow';
 import { api } from '@/api';
-import type { TrackId } from '@/api/types';
-import { openAlbum, playTracks } from '@/actions';
+import { UP_NEXT_QUEUE_MAX, type TrackId } from '@/api/types';
+import { openAlbum } from '@/actions';
 import { runCommand } from '@/commands/registry';
 import { Icon } from '@/components/Icon';
+import { useT } from '@/i18n';
 import { useDropTarget } from '@/lib/dnd';
 import { formatTime } from '@/lib/format';
 import { glide, motionOn } from '@/lib/motion';
@@ -25,7 +27,7 @@ import { usePlayer } from '@/store/player';
 import { useUi } from '@/store/ui';
 import { clearQueue, insertIntoQueue, playQueueItem, removeQueueItem } from './queueActions';
 import { isNoopGap, moveToGap } from './reorder';
-import { upNextIndices } from './upNext';
+import { upNextContext, upNextIndices } from './upNext';
 
 // Kept for older importers (fullscreen now-playing); new code imports from './upNext'.
 export { upNextIndices };
@@ -66,12 +68,14 @@ function useQueueFlip(list: React.RefObject<HTMLDivElement | null>, keys: string
 }
 
 export function QueueTab() {
+  const t = useT();
   const queue = usePlayer(useShallow((s) => s.queue));
-  const shuffle = usePlayer((s) => s.shuffle);
   const repeatOne = usePlayer((s) => s.repeat === 'one');
   const ctxName = usePlayer((s) => s.context?.sourceName ?? null);
-  // One selector: [ctxIndex, trackId, ctxIndex, trackId, …] of the next context tracks.
-  const next = usePlayer(useShallow((s) => upNextIndices(s).flatMap((i) => [i, s.context!.trackIds[i]])));
+  // The engine's promise (`upNext`, the real shuffle order too) minus the queue rows above.
+  // One selector: [upNextIndex, trackId, upNextIndex, trackId, …].
+  const next = usePlayer(useShallow((s) => upNextContext(s).flatMap((e) => [e.index, e.trackId])));
+  const longQueue = queue.length > UP_NEXT_QUEUE_MAX;
 
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -174,20 +178,20 @@ export function QueueTab() {
     if (id == null) return;
     e.preventDefault();
     setCur(i);
-    const t = getTrack(id);
+    const trk = getTrack(id);
     // Keyboard-opened menus have no pointer position: anchor them to the row.
     const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : (() => { const r = listRef.current!.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + i * QROW_H + QROW_H - 6) }; })();
     const still = () => { const now = usePlayer.getState().queue; return now[i] === id ? i : now.indexOf(id); };
     useUi.setState({ menu: {
-      kind: 'custom', ...at, title: t ? `${t.artist} — ${t.title}` : 'Очередь',
+      kind: 'custom', ...at, title: trk ? `${trk.artist} — ${trk.title}` : t('player.queue.title'),
       items: [
-        { label: 'Играть сейчас', hint: 'Enter', run: () => { const j = still(); if (j >= 0) void playQueueItem(j); } },
-        ...(i > 0 ? [{ label: 'В начало очереди', run: () => { const j = still(); if (j > 0) void api.setQueue(moveToGap(usePlayer.getState().queue, j, 0)); } }] : []),
-        { label: 'Убрать из очереди', hint: 'Del', run: () => { const j = still(); if (j >= 0) void removeQueueItem(j); } },
-        ...(t && t.albumId > 0 ? [{ label: 'Перейти к альбому', run: () => openAlbum(t.albumId) }] : []),
-        ...(t ? [{ label: 'Свойства', run: () => useUi.setState({ detailsTrackId: t.id, overlay: 'details' }) }] : []),
-        { label: 'Очередь → плейлист…', run: () => runCommand('queue.saveAsPlaylist') },
-        { label: 'Очистить очередь', run: () => void clearQueue() },
+        { label: t('player.queue.playNow'), hint: 'Enter', run: () => { const j = still(); if (j >= 0) void playQueueItem(j); } },
+        ...(i > 0 ? [{ label: t('player.queue.toFront'), run: () => { const j = still(); if (j > 0) void api.setQueue(moveToGap(usePlayer.getState().queue, j, 0)); } }] : []),
+        { label: t('player.queue.remove'), hint: 'Del', run: () => { const j = still(); if (j >= 0) void removeQueueItem(j); } },
+        ...(trk && trk.albumId > 0 ? [{ label: t('player.queue.goAlbum'), run: () => openAlbum(trk.albumId) }] : []),
+        ...(trk ? [{ label: t('player.queue.properties'), run: () => useUi.setState({ detailsTrackId: trk.id, overlay: 'details' }) }] : []),
+        { label: t('player.queue.saveAsPlaylist'), run: () => runCommand('queue.saveAsPlaylist') },
+        { label: t('player.queue.clear'), run: () => void clearQueue() },
       ],
     } });
   };
@@ -196,7 +200,7 @@ export function QueueTab() {
   return (
     <div ref={rootRef} className="np-queue">
       <div
-        ref={listRef} className="np-qlist" role="listbox" aria-label="Очередь" tabIndex={queue.length ? 0 : -1}
+        ref={listRef} className="np-qlist" role="listbox" aria-label={t('player.queue.title')} tabIndex={queue.length ? 0 : -1}
         aria-activedescendant={curIdx >= 0 ? `q-${keys[curIdx]}` : undefined}
         style={{ height: queue.length * QROW_H, ['--qno' as string]: `${Math.max(22, digits * 7 + 4)}px` }}
         onKeyDown={onKeyDown} onContextMenu={onContextMenu}
@@ -207,19 +211,18 @@ export function QueueTab() {
         ))}
         <div ref={lineRef} className="np-qline" />
       </div>
-      {!queue.length && <div className="np-empty">Очередь пуста. «+» у трека ставит его в конец очереди, Ctrl + клик по «+» — следующим. Треки можно перетащить и сюда.</div>}
+      {!queue.length && <div className="np-empty">{t('player.queue.empty')}</div>}
       {ctxName != null && (
         <>
-          <div className="label np-next-label ellipsis">{ctxName ? `Далее из «${ctxName}»` : 'Далее'}</div>
-          {repeatOne ? (
-            <div className="np-next-note">Повтор трека: этот трек сыграет снова (R — сменить режим).</div>
-          ) : shuffle ? (
-            <div className="np-next-note">Перемешивание: следующий трек выбирается случайно.</div>
-          ) : next.length ? (
-            Array.from({ length: next.length / 2 }, (_, k) => <UpNextRow key={`${next[2 * k]}:${next[2 * k + 1]}`} ctxIndex={next[2 * k]} trackId={next[2 * k + 1]} />)
-          ) : (
-            <div className="np-next-note">Это последний трек.</div>
-          )}
+          <div className="label np-next-label ellipsis">{ctxName ? t('player.queue.nextFrom', { name: ctxName }) : t('player.mini.next')}</div>
+          {repeatOne && <div className="np-next-note">{t('player.queue.repeatOne')}</div>}
+          {next.length ? (
+            Array.from({ length: next.length / 2 }, (_, k) => <UpNextRow key={`${next[2 * k]}:${next[2 * k + 1]}`} index={next[2 * k]} trackId={next[2 * k + 1]} />)
+          ) : longQueue ? (
+            <div className="np-next-note">{t('player.queue.queueFirst')}</div>
+          ) : !repeatOne ? (
+            <div className="np-next-note">{t('player.queue.lastTrack')}</div>
+          ) : null}
         </>
       )}
     </div>
@@ -229,7 +232,8 @@ export function QueueTab() {
 const QueueRow = memo(function QueueRow({ rowKey, index, top, trackId, dragging, cur, onDown }: {
   rowKey: string; index: number; top: number; trackId: TrackId; dragging: boolean; cur: boolean; onDown: (e: React.PointerEvent, i: number) => void;
 }) {
-  const t = useLibrary((s) => s.tracks.get(trackId));
+  const t = useT();
+  const trk = useLibrary((s) => s.tracks.get(trackId));
   return (
     <div
       data-qrow data-qkey={rowKey} data-qi={index} id={`q-${rowKey}`} role="option" aria-selected={cur}
@@ -237,15 +241,15 @@ const QueueRow = memo(function QueueRow({ rowKey, index, top, trackId, dragging,
       style={{ transform: `translateY(${top}px)` }}
       onPointerDown={(e) => onDown(e, index)}
       onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('button')) void playQueueItem(index); }}
-      title="Двойной клик — играть сейчас · перетащите, чтобы изменить порядок"
+      title={t('player.queue.rowTip')}
     >
       <span className="np-qno mono">{index + 1}</span>
       <div className="np-qtext">
-        <div className="np-qtitle ellipsis">{t?.title ?? '—'}</div>
-        <div className="np-qartist ellipsis">{t?.artist ?? ''}</div>
+        <div className="np-qtitle ellipsis">{trk?.title ?? '—'}</div>
+        <div className="np-qartist ellipsis">{trk?.artist ?? ''}</div>
       </div>
-      <span className="np-qdur mono">{t ? formatTime(t.duration) : ''}</span>
-      <button className="np-qx" tabIndex={-1} title="Убрать из очереди" aria-label="Убрать из очереди" onClick={(e) => {
+      <span className="np-qdur mono">{trk ? formatTime(trk.duration) : ''}</span>
+      <button className="np-qx" tabIndex={-1} title={t('player.queue.remove')} aria-label={t('player.queue.remove')} onClick={(e) => {
         // Slide the row out (--dur-2), then remove; the rows below glide up (useQueueFlip).
         const row = e.currentTarget.closest<HTMLElement>('[data-qrow]');
         const ms = motionOn() ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-2')) || 0 : 0;
@@ -264,13 +268,18 @@ const QueueRow = memo(function QueueRow({ rowKey, index, top, trackId, dragging,
   );
 });
 
-const UpNextRow = memo(function UpNextRow({ trackId, ctxIndex }: { trackId: TrackId; ctxIndex: number }) {
-  const t = useLibrary((s) => s.tracks.get(trackId));
-  const play = () => { const c = usePlayer.getState().context; if (c) void playTracks(c.trackIds, ctxIndex, c.sourceId, c.sourceName); };
+/**
+ * A row of «Далее». Double-click jumps the play order there (`playUpNext`): the tracks before it count as skipped,
+ * the queue and the shuffle order stay, «назад» walks back over the passed tracks.
+ */
+const UpNextRow = memo(function UpNextRow({ trackId, index }: { trackId: TrackId; index: number }) {
+  const t = useT();
+  const trk = useLibrary((s) => s.tracks.get(trackId));
+  const play = () => void api.playUpNext(index, trackId);
   return (
-    <div className="np-nrow" onDoubleClick={play} title="Двойной клик — играть">
-      <div className="ellipsis">{t ? `${t.artist} — ${t.title}` : '—'}</div>
-      <span className="mono">{t ? formatTime(t.duration) : ''}</span>
+    <div className="np-nrow" data-upnext={index} onDoubleClick={play} title={t('player.queue.upNextTip')}>
+      <div className="ellipsis">{trk ? `${trk.artist} — ${trk.title}` : '—'}</div>
+      <span className="mono">{trk ? formatTime(trk.duration) : ''}</span>
     </div>
   );
 });

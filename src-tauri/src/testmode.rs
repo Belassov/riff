@@ -15,6 +15,10 @@
 //!   RIFF_TEST_PICK_FOLDER / RIFF_TEST_PICK_FILE   answers for the native pickers (never shown
 //!                        in test mode; unset = cancelled). «Показать в проводнике» is a no-op.
 //!   RIFF_TEST_ALLOW=…    opt back into Windows integration features (system.rs).
+//!   RIFF_TEST_SLOW_DIR_MS=<ms>    every directory listing of a library scan takes this long and
+//!                        cannot be interrupted (a scan thread stuck in a read on a busy disk).
+//!   RIFF_TEST_EXIT_STALL_MS=<ms>  after the orderly shutdown the main thread stalls this long
+//!                        (window / WebView2 teardown hanging) — the exit watchdog must cut it short.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
@@ -53,6 +57,37 @@ pub fn output_backend() -> riff_engine::OutputBackend {
         riff_engine::OutputBackend::Null(riff_engine::NullConfig { speed: 1.0, ..Default::default() })
     } else {
         Default::default()
+    }
+}
+
+fn millis(name: &str) -> Option<std::time::Duration> {
+    if !enabled() {
+        return None;
+    }
+    std::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|ms| *ms > 0).map(std::time::Duration::from_millis)
+}
+
+/// `RIFF_TEST_SLOW_DIR_MS`: the library scanner's file-system access with slow directory
+/// listings. The sleep ignores `cancel_scan` on purpose: a kernel call does not return early
+/// either, and the exit path must not depend on the scan thread coming back.
+pub fn slow_scan_io() -> Option<std::sync::Arc<dyn riff_library::ScanIo>> {
+    struct SlowDirs(std::time::Duration);
+    impl riff_library::ScanIo for SlowDirs {
+        fn dir_error(&self, _dir: &Path) -> Option<std::io::Error> {
+            std::thread::sleep(self.0);
+            None
+        }
+    }
+    let d = millis("RIFF_TEST_SLOW_DIR_MS")?;
+    log::info!("test mode: every directory listing of a scan takes {} ms", d.as_millis());
+    Some(std::sync::Arc::new(SlowDirs(d)))
+}
+
+/// `RIFF_TEST_EXIT_STALL_MS`: called on the main thread after the orderly shutdown
+/// (`RunEvent::Exit`) — stands in for a teardown that hangs.
+pub fn exit_stall() {
+    if let Some(d) = millis("RIFF_TEST_EXIT_STALL_MS") {
+        std::thread::sleep(d);
     }
 }
 

@@ -59,6 +59,7 @@ use librespot_core::authentication::Credentials;
 use librespot_core::cache::Cache;
 use librespot_core::{Session, SessionConfig};
 use parking_lot::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use riff_core::i18n::{tr, tr_args};
 use riff_core::{Track, TrackId};
 use riff_engine::TrackSource;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -80,10 +81,29 @@ const STALE_PLAYLISTS_SECS: i64 = 5 * 60;
 const REFRESH_RETRY_COOLDOWN: Duration = Duration::from_secs(60);
 /// One access-point connect attempt (librespot tries several access points inside).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+
+fn connect_timeout_text() -> String {
+    tr_args(
+        "spotify.err.connectTimeout",
+        "no connection to Spotify: the server didn't answer in {secs} s",
+        &[("secs", &CONNECT_TIMEOUT.as_secs())],
+    )
+}
+
+fn bad_page_url() -> anyhow::Error {
+    anyhow!(tr("spotify.err.badPageUrl", "Spotify API: unexpected page address"))
+}
 /// A confirmed Premium account is trusted for this long before `/me` is asked again.
 const PREMIUM_RECHECK: Duration = Duration::from_secs(6 * 3600);
 /// Connects that never came back (crash guard) before connecting is refused until re-login.
 const MAX_CONNECT_STRIKES: u32 = 2;
+/// The cover cache (`data/covers/spotify/`) may grow to this size …
+const COVERS_MAX_BYTES: u64 = 200 << 20;
+/// … and a cover nobody has looked at for this long is removed.
+const COVERS_MAX_AGE: Duration = Duration::from_secs(120 * 86_400);
+/// The cache is checked again after this many downloads.
+const COVERS_PRUNE_EVERY: u32 = 200;
+
 /// Safety net for paged endpoints (500 pages × 50 items covers the 20 000-item caps).
 const MAX_PAGES: usize = 500;
 /// «No network» is logged at most this often.
@@ -328,6 +348,8 @@ pub struct Spotify {
     generation: AtomicU64,
     dirty: AtomicBool,
     saver: std::sync::Once,
+    /// Covers downloaded in this run (the cache is pruned every `COVERS_PRUNE_EVERY`).
+    cover_downloads: std::sync::atomic::AtomicU32,
     listener: RwLock<Option<Listener>>,
     // Untracked outermost locks (see `locks`).
     switch_lock: Mutex<()>,
@@ -342,31 +364,50 @@ pub fn get() -> Option<&'static Arc<Spotify>> {
     INSTANCE.get()
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum SpError {
     /// Spotify mode is off (the default) — nothing Spotify-related runs.
-    #[error("Spotify отключён")]
     Disabled,
-    #[error("Spotify: вход не выполнен")]
     NotLoggedIn,
-    #[error("Spotify недоступен (нет сети?)")]
     Offline,
-    #[error("Spotify ограничил частоту запросов — попробуйте позже")]
     RateLimited,
-    #[error("Spotify: доступ запрещён ({0})")]
     Forbidden(String),
-    #[error("Spotify: не найдено")]
     NotFound,
     /// Streaming needs Premium; lists and search still work.
-    #[error("для воспроизведения нужен Spotify Premium (тип аккаунта: {0})")]
     NotPremium(String),
     /// The account type could not be confirmed, so no streaming session is opened.
-    #[error("не удалось проверить тип аккаунта Spotify — воспроизведение доступно только с Premium, попробуйте позже")]
     PremiumUnknown,
     /// Connecting killed the process repeatedly (crash guard).
-    #[error("подключение к Spotify дважды аварийно завершило Riff — воспроизведение Spotify остановлено. Выйдите из аккаунта Spotify и войдите снова, чтобы повторить")]
     CrashGuard,
 }
+
+/// User-facing (UI language): these errors reach the Spotify view and the player's error toast.
+impl std::fmt::Display for SpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            SpError::Disabled => tr("spotify.err.disabled", "Spotify is off"),
+            SpError::NotLoggedIn => tr("spotify.err.notLoggedIn", "Spotify: not signed in"),
+            SpError::Offline => tr("spotify.err.offline", "Spotify is unavailable (no network?)"),
+            SpError::RateLimited => tr("spotify.err.rateLimited", "Spotify limited the request rate — try again later"),
+            SpError::Forbidden(d) => tr_args("spotify.err.forbidden", "Spotify: access denied ({detail})", &[("detail", d)]),
+            SpError::NotFound => tr("spotify.err.notFound", "Spotify: not found"),
+            SpError::NotPremium(t) => {
+                tr_args("spotify.err.notPremium", "playback needs Spotify Premium (account type: {type})", &[("type", t)])
+            }
+            SpError::PremiumUnknown => tr(
+                "spotify.err.premiumUnknown",
+                "couldn't check the Spotify account type — playback works only with Premium, try again later",
+            ),
+            SpError::CrashGuard => tr(
+                "spotify.err.crashGuard",
+                "connecting to Spotify crashed Riff twice — Spotify playback is stopped. Sign out of Spotify and sign in again to retry",
+            ),
+        };
+        f.write_str(&s)
+    }
+}
+
+impl std::error::Error for SpError {}
 
 fn leaf<T>(m: &Mutex<T>) -> Held<MutexGuard<'_, T>> {
     Held::new(Level::Leaf, || m.lock())
@@ -417,6 +458,7 @@ impl Spotify {
             generation: AtomicU64::new(0),
             dirty: AtomicBool::new(false),
             saver: std::sync::Once::new(),
+            cover_downloads: std::sync::atomic::AtomicU32::new(0),
             listener: RwLock::new(None),
             switch_lock: Mutex::new(()),
             net_init: Mutex::new(()),
@@ -529,6 +571,13 @@ impl Spotify {
             s.user = user;
         }
         self.emit(SpEvent::Status);
+        // The cover cache only grows while Spotify is on: bring it back within its limits now
+        // (disk only, a few thousand directory entries — but not on the caller's thread).
+        if let Some(me) = self.me.upgrade() {
+            let _ = std::thread::Builder::new().name("riff-spotify-covers".into()).spawn(move || {
+                me.prune_covers();
+            });
+        }
     }
 
     fn deactivate(&self) {
@@ -563,7 +612,7 @@ impl Spotify {
         if let Some(n) = self.net.get() {
             return Ok(n);
         }
-        let n = Net::new().context("Spotify: не удалось запустить сетевой поток")?;
+        let n = Net::new().with_context(|| tr("spotify.err.netThread", "Spotify: couldn't start the network thread"))?;
         log::info!("spotify: network runtime started");
         Ok(self.net.get_or_init(|| n))
     }
@@ -577,7 +626,7 @@ impl Spotify {
             let _ = tx.send(fut.await);
         });
         // The sender is dropped without a value only if the task panicked or the runtime is gone.
-        rx.recv().map_err(|_| anyhow!("Spotify: внутренняя задача прервана"))?
+        rx.recv().map_err(|_| anyhow!(tr("spotify.err.taskAborted", "Spotify: an internal task was interrupted")))?
     }
 
     /// Start a background task. False (nothing started) while Spotify is disabled.
@@ -684,7 +733,7 @@ impl Spotify {
         let id = id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         if let Some(i) = &id {
             if i.len() != 32 || !i.bytes().all(|b| b.is_ascii_hexdigit()) {
-                bail!("Client ID — это 32 шестнадцатеричных символа");
+                bail!(tr("spotify.err.badClientId", "A Client ID is 32 hexadecimal characters"));
             }
         }
         let changed = {
@@ -719,7 +768,7 @@ impl Spotify {
     pub fn login(self: &Arc<Self>, own_client: bool) -> anyhow::Result<SpStatus> {
         self.require_enabled()?;
         let (client_id, redirect) = if own_client {
-            let id = self.config().client_id.ok_or_else(|| anyhow!("сначала укажите Client ID"))?;
+            let id = self.config().client_id.ok_or_else(|| anyhow!(tr("spotify.err.noClientId", "enter the Client ID first")))?;
             (id, auth::CUSTOM_REDIRECT)
         } else {
             (auth::KEYMASTER_CLIENT_ID.to_string(), auth::KEYMASTER_REDIRECT)
@@ -727,7 +776,7 @@ impl Spotify {
         {
             let mut s = self.st();
             if s.logging_in {
-                bail!("вход уже выполняется");
+                bail!(tr("spotify.err.loginRunning", "sign-in is already in progress"));
             }
             s.logging_in = true;
             s.error = None;
@@ -768,13 +817,13 @@ impl Spotify {
     fn login_inner(&self, client_id: &str, redirect: &str, own_client: bool) -> anyhow::Result<()> {
         let http = self.net()?.http.clone();
         let (addr, path) = auth::redirect_parts(redirect)?;
-        let listener = std::net::TcpListener::bind(&addr).with_context(|| format!("порт {addr} занят другим приложением"))?;
+        let listener = std::net::TcpListener::bind(&addr).with_context(|| tr_args("spotify.err.portBusy", "port {addr} is used by another application", &[("addr", &addr)]))?;
         let (verifier, challenge) = auth::pkce_pair();
         let state = auth::random_state();
         let url = auth::authorize_url(client_id, redirect, auth::SCOPES, &challenge, &state);
         if let Err(e) = open::that_detached(&url) {
             log::warn!("spotify: cannot open browser: {e}");
-            bail!("не удалось открыть браузер");
+            bail!(tr("spotify.err.noBrowser", "couldn't open the browser"));
         }
         let code = auth::wait_for_code(&listener, &path, &state, &self.cancel_login, Duration::from_secs(300))?;
         drop(listener);
@@ -849,7 +898,7 @@ impl Spotify {
             s.user = None;
             s.streaming = StreamState::Idle;
             s.premium_ok = None;
-            s.error = Some("Сессия Spotify истекла — войдите снова".into());
+            s.error = Some(tr("spotify.err.sessionExpired", "The Spotify session has expired — sign in again"));
         }
         self.emit(SpEvent::Status);
     }
@@ -871,7 +920,10 @@ impl Spotify {
         }
         if self.marker_count() > 0 {
             log::warn!("spotify: the previous session connect did not finish (crash?) — automatic connect skipped");
-            self.set_error(Some("Прошлое подключение к Spotify оборвалось — автоподключение пропущено. Запустите трек, чтобы подключиться".into()));
+            self.set_error(Some(tr(
+                "spotify.err.lastConnectCrashed",
+                "The last connection to Spotify broke off — auto-connect skipped. Play a track to connect",
+            )));
             return;
         }
         let me = self.clone();
@@ -1211,7 +1263,7 @@ impl Spotify {
                 Ok(Err(e)) => log::info!("spotify: stored credentials rejected ({e}); using OAuth token"),
                 Err(_) => {
                     s.shutdown();
-                    bail!("нет соединения с Spotify: сервер не ответил за {} с", CONNECT_TIMEOUT.as_secs());
+                    bail!(connect_timeout_text());
                 }
             }
         }
@@ -1222,16 +1274,16 @@ impl Spotify {
             Ok(Err(e)) => {
                 let m = format!("{e:?}");
                 Err(if m.contains("Premium") {
-                    anyhow!("для воспроизведения нужен Spotify Premium")
+                    anyhow!(tr("spotify.err.needPremium", "playback needs Spotify Premium"))
                 } else if m.contains("BadCredentials") {
-                    anyhow!("Spotify отклонил вход для воспроизведения — выйдите и войдите снова")
+                    anyhow!(tr("spotify.err.badCredentials", "Spotify rejected the playback sign-in — sign out and sign in again"))
                 } else {
-                    anyhow!("нет соединения с Spotify: {e}")
+                    anyhow!(tr_args("spotify.err.noConnection", "no connection to Spotify: {error}", &[("error", &e)]))
                 })
             }
             Err(_) => {
                 s.shutdown();
-                Err(anyhow!("нет соединения с Spotify: сервер не ответил за {} с", CONNECT_TIMEOUT.as_secs()))
+                Err(anyhow!(connect_timeout_text()))
             }
         }
     }
@@ -1282,7 +1334,7 @@ impl Spotify {
     /// GET an API path (or a paging `next` URL). `patient = false`: a single attempt that never
     /// waits (used where a quick «don't know» beats a late answer).
     async fn api_request<T: DeserializeOwned>(&self, path: &str, auth: ApiAuth, patient: bool) -> anyhow::Result<T> {
-        let url = api_url(&self.endpoints.api, path).ok_or_else(|| anyhow!("Spotify API: неожиданный адрес страницы"))?;
+        let url = api_url(&self.endpoints.api, path).ok_or_else(bad_page_url)?;
         // Never log the query string (it holds the search text).
         let what = path.split('?').next().unwrap_or("").trim_start_matches(self.endpoints.api.as_str()).to_string();
         let http = self.net()?.http.clone();
@@ -1358,7 +1410,7 @@ impl Spotify {
         let mut next = Some(first.to_string());
         let mut seen = HashSet::new();
         while let Some(u) = next.take() {
-            let abs = api_url(&self.endpoints.api, &u).ok_or_else(|| anyhow!("Spotify API: неожиданный адрес страницы"))?;
+            let abs = api_url(&self.endpoints.api, &u).ok_or_else(bad_page_url)?;
             if !seen.insert(abs) {
                 break; // a `next` that points at an earlier page would never end
             }
@@ -1777,12 +1829,20 @@ impl Spotify {
         })
     }
 
-    /// Count a play (TrackStarted).
-    pub fn record_play(&self, id: TrackId) {
+    /// Count a play that began now (see [`Spotify::record_play_at`]).
+    pub fn record_play(&self, id: TrackId) -> bool {
+        self.record_play_at(id, auth::now_unix() * 1000)
+    }
+
+    /// Count a play of a Spotify track that began at `started_at` (unix ms): the play count goes
+    /// up and `last_played` moves forward to it (never back). The app calls this when a play
+    /// has passed its scrobble rule — the same one as for library tracks — not when a track
+    /// merely starts. False = unknown track (nothing changed).
+    pub fn record_play_at(&self, id: TrackId, started_at: i64) -> bool {
         let hit = match self.tracks_w().map.get_mut(&id) {
             Some(t) => {
                 t.play_count += 1;
-                t.last_played = Some(auth::now_unix() * 1000);
+                t.last_played = Some(t.last_played.map_or(started_at, |l| l.max(started_at)));
                 true
             }
             None => false,
@@ -1790,6 +1850,7 @@ impl Spotify {
         if hit {
             self.mark_dirty();
         }
+        hit
     }
 
     // ------------------------------------------------------------------ covers
@@ -1810,6 +1871,7 @@ impl Spotify {
         };
         let path = self.cover_path(&url);
         if let Ok(b) = std::fs::read(&path) {
+            store::touch_cover(&path); // least-recently-used order for `prune_covers`
             return Some((sniff_mime(&b).into(), b));
         }
         if !self.is_enabled() {
@@ -1826,7 +1888,22 @@ impl Spotify {
             })
             .ok()?;
         let _ = store::write_atomic(&path, &b);
+        // a long browsing session must not outgrow the limit before the next start
+        if self.cover_downloads.fetch_add(1, Ordering::AcqRel) % COVERS_PRUNE_EVERY == COVERS_PRUNE_EVERY - 1 {
+            self.prune_covers();
+        }
         Some((sniff_mime(&b).into(), b))
+    }
+
+    /// Keep `data/covers/spotify/` within [`COVERS_MAX_BYTES`] / [`COVERS_MAX_AGE`] (see
+    /// `store::prune_cover_cache`). Disk only; called once when Spotify is switched on and
+    /// after every [`COVERS_PRUNE_EVERY`] downloads. Returns (files removed, bytes freed).
+    pub fn prune_covers(&self) -> (usize, u64) {
+        let (n, bytes) = store::prune_cover_cache(&self.paths.covers, COVERS_MAX_BYTES, COVERS_MAX_BYTES / 4 * 3, COVERS_MAX_AGE, std::time::SystemTime::now());
+        if n > 0 {
+            log::info!("spotify: cover cache: removed {n} files ({} MB)", bytes >> 20);
+        }
+        (n, bytes)
     }
 }
 
@@ -1993,7 +2070,7 @@ mod tests {
         for r in errs {
             let e = r.unwrap_err();
             assert!(matches!(e.downcast_ref::<SpError>(), Some(SpError::Disabled)), "{e:#}");
-            assert_eq!(format!("{e:#}"), "Spotify отключён");
+            assert_eq!(format!("{e:#}"), "Spotify is off");
         }
         sp.prewarm();
         assert!(sp.source(-1).is_none(), "a restored Spotify track is skipped, not resolved");
@@ -2043,20 +2120,24 @@ mod tests {
         assert!(sp.source(-2).is_none(), "albums are not playable");
         sp.learn_norm("spotify:track:aaa", Norm { track_gain: -5.0, track_peak: 0.9, album_gain: -6.0, album_peak: 1.0 });
         assert_eq!(sp.source(-1).unwrap().rg_track_gain, Some(-5.0));
-        sp.record_play(-3);
+        assert!(sp.record_play_at(-3, 2_000_000));
+        assert!(sp.record_play_at(-3, 1_000_000), "a play reported late still counts …");
+        assert_eq!(sp.track(-3).unwrap().last_played, Some(2_000_000), "… but does not move `last_played` back");
+        assert!(!sp.record_play_at(-99, 5), "unknown track");
+        assert!(!sp.record_play(-2), "an album id is not a track");
         sp.flush();
         drop(sp);
         let sp = new_detached(&d);
         sp.activate();
         assert_eq!(sp.uri_of(-3).as_deref(), Some("spotify:track:bbb"));
         let t = sp.track(-3).unwrap();
-        assert_eq!((t.play_count, t.added_at, t.title.as_str()), (1, 5, "T bbb"));
+        assert_eq!((t.play_count, t.added_at, t.title.as_str()), (2, 5, "T bbb"));
         assert_eq!(sp.track(-1).unwrap().rg_track_gain, Some(-5.0));
         assert_eq!(sp.known_tracks().len(), 2);
         // Re-ingesting keeps ids and play counts.
         let ids = sp.ingest([(&b, None, 0)]);
         assert_eq!(ids, vec![-3]);
-        assert_eq!(sp.track(-3).unwrap().play_count, 1);
+        assert_eq!(sp.track(-3).unwrap().play_count, 2);
     }
 
     #[test]
@@ -2120,12 +2201,12 @@ mod tests {
         };
         // Disabled: the registered factory answers at once (instead of "file not found") and
         // starts nothing.
-        assert_eq!(open(), "Spotify отключён");
+        assert_eq!(open(), "Spotify is off");
         assert!(sp.net.get().is_none());
         // Enabled but not logged in.
         sp.activate();
         let e = open();
-        assert!(e.contains("вход не выполнен"), "{e}");
+        assert!(e.contains("not signed in"), "{e}");
     }
 
     // -------------------------------------------------------------- tokens
@@ -2195,7 +2276,7 @@ mod tests {
         assert!(is_err(sp.run(async move { me.keymaster_token(false).await }), |e| matches!(e, SpError::NotLoggedIn)));
         let st = sp.status();
         assert!(!st.logged_in);
-        assert!(st.error.unwrap().contains("войдите снова"));
+        assert!(st.error.unwrap().contains("sign in again"));
         assert!(!sp.paths.token().exists());
         assert!(sp.paths.list("saved").exists(), "the offline cache survives an expired session");
         // A config-type refusal (wrong client) is not a dead token either.
@@ -2339,7 +2420,7 @@ mod tests {
         sp.marker_write(1);
         sp.prewarm();
         assert!(sp.net.get().is_none(), "prewarm did not even start the runtime");
-        assert!(sp.status().error.unwrap().contains("автоподключение"));
+        assert!(sp.status().error.unwrap().contains("auto-connect"));
 
         // Two: connecting is refused outright — before any request.
         sp.marker_write(2);
@@ -2453,7 +2534,7 @@ mod tests {
         assert_eq!(paged("/loop").unwrap().len(), 1, "a page that points at itself ends the walk");
         let hits = m.hits();
         let e = paged("/evil").unwrap_err();
-        assert!(format!("{e:#}").contains("неожиданный адрес"), "{e:#}");
+        assert!(format!("{e:#}").contains("unexpected page address"), "{e:#}");
         assert_eq!(m.hits(), hits + 1, "the token is not sent to the foreign `next` host");
     }
 

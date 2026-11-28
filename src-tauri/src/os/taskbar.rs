@@ -221,10 +221,15 @@ mod imp {
                 szTip: tip(text),
                 dwFlags: THBF_ENABLED,
             };
+            use riff_core::i18n::tr;
             Some([
-                b(ID_PREV, &ic.prev, "Предыдущий"),
-                if self.playing { b(ID_PLAY, &ic.pause, "Пауза") } else { b(ID_PLAY, &ic.play, "Играть") },
-                b(ID_NEXT, &ic.next, "Следующий"),
+                b(ID_PREV, &ic.prev, &tr("taskbar.prev", "Previous")),
+                if self.playing {
+                    b(ID_PLAY, &ic.pause, &tr("taskbar.pause", "Pause"))
+                } else {
+                    b(ID_PLAY, &ic.play, &tr("taskbar.play", "Play"))
+                },
+                b(ID_NEXT, &ic.next, &tr("taskbar.next", "Next")),
             ])
         }
 
@@ -396,10 +401,19 @@ mod imp {
             }
         });
     }
+
+    /// Re-send the buttons so their tooltips follow a UI language switch.
+    pub fn relabel() {
+        with_bar(|bar| {
+            if bar.added {
+                bar.sync_buttons(false);
+            }
+        });
+    }
 }
 
 #[cfg(windows)]
-pub use imp::{install, set_playing, set_progress};
+pub use imp::{install, relabel, set_playing, set_progress};
 
 #[cfg(not(windows))]
 mod imp {
@@ -409,9 +423,10 @@ mod imp {
     }
     pub fn set_playing(_playing: bool) {}
     pub fn set_progress(_p: Progress) {}
+    pub fn relabel() {}
 }
 #[cfg(not(windows))]
-pub use imp::{install, set_playing, set_progress};
+pub use imp::{install, relabel, set_playing, set_progress};
 
 #[cfg(test)]
 mod tests {

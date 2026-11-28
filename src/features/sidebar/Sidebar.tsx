@@ -7,17 +7,17 @@
  */
 import { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { api } from '@/api';
 import type { PlaylistId, TrackId } from '@/api/types';
 import { addToPlaylist, createPlaylist, openPlaylist, playPlaylist } from '@/actions';
 import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
+import { useT } from '@/i18n';
 import { beginDrag, useDropTarget } from '@/lib/dnd';
 import { coverSlot, initials, tracksWord } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
-import { usePlaylists } from '@/store/playlists';
+import { savePlaylistOrder, usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import { firstAlbums, usePlaylistIds } from '@/features/playlist/data';
@@ -28,6 +28,7 @@ import './sidebar.css';
 const FIXED_FIRST = 'all';
 
 export function Sidebar() {
+  const t = useT();
   // First run (empty library): the built-in smart playlists would be a column of «0 треков» — they appear with the music.
   const libraryEmpty = useLibrary((s) => s.loaded && s.tracks.size === 0);
   const ids = usePlaylists(useShallow((s) => s.list.filter((p) => !libraryEmpty || p.kind === 'normal').map((p) => p.id)));
@@ -75,7 +76,7 @@ export function Sidebar() {
       const next = moveIndices(list, [from], at).list;
       if (next.every((p, i) => p === list[i])) return;
       usePlaylists.setState({ list: next });
-      void api.setPlaylistOrder(next.map((p) => p.id));
+      void savePlaylistOrder(next.map((p) => p.id));
     },
   });
 
@@ -84,17 +85,17 @@ export function Sidebar() {
   return (
     <div className="sb">
       <div className="sb-head">
-        <span className="label">Плейлисты</span>
-        <button className="sb-add" title="Новый плейлист (Ctrl N) или умный плейлист" aria-haspopup="menu"
+        <span className="label">{t('sidebar.title')}</span>
+        <button className="sb-add" title={t('sidebar.addTitle')} aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            useUi.setState({ menu: { kind: 'custom', x: r.left, y: r.bottom + 4, title: 'Создать', items: [
-              { label: 'Плейлист', hint: 'Ctrl N', run: () => void createPlaylist() },
-              { label: 'Умный плейлист…', run: () => runCommand('playlist.newSmart') },
+            useUi.setState({ menu: { kind: 'custom', x: r.left, y: r.bottom + 4, title: t('sidebar.createMenu'), items: [
+              { label: t('sidebar.newPlaylist'), hint: 'Ctrl N', run: () => void createPlaylist() },
+              { label: t('sidebar.newSmart'), run: () => runCommand('playlist.newSmart') },
             ] } });
           }}><Icon name="plus" size={14} /></button>
       </div>
-      <div className="sb-list" ref={listRef} data-dnd-scroll role="listbox" aria-label="Плейлисты"
+      <div className="sb-list" ref={listRef} data-dnd-scroll role="listbox" aria-label={t('sidebar.listAria')}
         onPointerDown={(e) => {
           const id = pidOf(e.target); if (!id || id === FIXED_FIRST) return;
           const name = usePlaylists.getState().byId(id)?.name ?? '';
@@ -109,7 +110,7 @@ export function Sidebar() {
         }}>
         <div className="sb-ind" ref={indRef} aria-hidden />
         {ids.map((id) => <SidebarItem key={id} id={id} />)}
-        {libraryEmpty && !ids.length && <div className="sb-empty">Плейлисты появятся, когда в библиотеке будет музыка.</div>}
+        {libraryEmpty && !ids.length && <div className="sb-empty">{t('sidebar.empty')}</div>}
         <div className="sb-line" ref={lineRef} />
       </div>
       <SidebarFoot />
@@ -119,6 +120,7 @@ export function Sidebar() {
 
 /** Tiny footer link to the «Статистика» page (no header tab on purpose; also `view.stats` in the palette). */
 const SidebarFoot = memo(function SidebarFoot() {
+  const t = useT();
   const on = useSettings((s) => s.view === 'stats');
   // No history (switched off, or nothing to listen to yet) → nothing to show there: the link goes away
   // (the page stays in Ctrl+K and Настройки → Библиотека).
@@ -127,12 +129,13 @@ const SidebarFoot = memo(function SidebarFoot() {
   if ((!history || empty) && !on) return null;
   return (
     <div className="sb-foot">
-      <button className={on ? 'sb-foot-link on' : 'sb-foot-link'} title="Статистика прослушиваний" onClick={() => runCommand('view.stats')}>Статистика</button>
+      <button className={on ? 'sb-foot-link on' : 'sb-foot-link'} title={t('sidebar.statsTitle')} onClick={() => runCommand('view.stats')}>{t('sidebar.stats')}</button>
     </div>
   );
 });
 
 const SidebarItem = memo(function SidebarItem({ id }: { id: PlaylistId }) {
+  const t = useT();
   const p = usePlaylists((s) => s.list.find((x) => x.id === id));
   const ids = usePlaylistIds(p);
   const isActive = useUi((s) => s.activePlaylistId === id);
@@ -152,7 +155,7 @@ const SidebarItem = memo(function SidebarItem({ id }: { id: PlaylistId }) {
       <PlaylistThumb ids={ids} name={p.name} />
       <span className="sb-text">
         <span className="sb-name ellipsis">{p.name}</span>
-        <span className="sb-meta">{tracksWord(ids.length)}{normal || p.rule === 'all' ? '' : ' · умный'}</span>
+        <span className="sb-meta">{normal || p.rule === 'all' ? tracksWord(ids.length) : t('sidebar.metaSmart', { tracks: tracksWord(ids.length) })}</span>
       </span>
       {playing ? <Bars paused={playing === 1} /> : null}
     </button>

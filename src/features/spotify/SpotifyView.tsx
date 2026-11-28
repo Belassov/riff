@@ -4,6 +4,7 @@
  * Pages: a track list ('saved' | 'playlist:<id>' | 'album:<id>' | 'artist:<id>'), «Альбомы» grid,
  * search results, account. Logged out → connect screen.
  */
+import { useT, type Key } from '@/i18n';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api';
 import type { TrackId } from '@/api/types';
@@ -25,9 +26,10 @@ import './spotify.css';
 const EMPTY: TrackId[] = [];
 
 export function SpotifyView() {
+  const t = useT();
   const status = useSpotify((s) => s.status);
   const key = useSettings((s) => s.spotifyList);
-  if (!status) return <div className="pl-view sp-view"><div className="sp-center">Загрузка…</div></div>;
+  if (!status) return <div className="pl-view sp-view"><div className="sp-center">{t('common.state.loading')}</div></div>;
   if (!status.loggedIn) return <SpotifyConnect />;
   if (key === 'account') return <SpotifyAccount />;
   if (key === 'albums') return <AlbumsPane />;
@@ -54,7 +56,7 @@ function useWidthFlags(ref: React.RefObject<HTMLElement | null>) {
   return f;
 }
 
-const KIND_LABEL: Record<string, string> = { saved: 'Медиатека Spotify', playlist: 'Плейлист Spotify', album: 'Альбом Spotify', artist: 'Популярное у исполнителя', search: 'Поиск Spotify' };
+const KIND_LABEL = { saved: 'spotify.kind.saved', playlist: 'spotify.kind.playlist', album: 'spotify.kind.album', artist: 'spotify.kind.artist', search: 'spotify.list.search' } satisfies Record<string, Key>;
 
 /** Table + filter/sort state shared by list and search pages. */
 function useTable(key: string, ids: TrackId[], rootRef: React.RefObject<HTMLElement | null>) {
@@ -88,31 +90,32 @@ function playTracksFrom(ids: TrackId[], index: number, key: string) {
 }
 
 function ListPane({ listKey }: { listKey: string }) {
+  const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const st = useSpotify((s) => s.lists[listKey]);
   const ids = st?.ids ?? EMPTY;
   useEffect(() => { if (!useSpotify.getState().lists[listKey]) void loadList(listKey); }, [listKey]);
-  const t = useTable(listKey, ids, rootRef);
+  const tb = useTable(listKey, ids, rootRef);
   const kind = listKey.split(':')[0];
   const title = useSpotify(() => listTitle(listKey));
   const sub = useSpotify((s) => s.titles[listKey]?.sub);
   return (
     <div className="pl-view sp-view" ref={rootRef}>
-      <Header label={KIND_LABEL[kind] ?? 'Spotify'} title={title} ids={ids} shown={t.query ? t.order.length : -1} sub={sub}
-        onPlay={() => t.play(false)} onShuffle={() => t.play(true)} filter={t.text} setFilter={t.setText}
+      <Header label={kind in KIND_LABEL ? t(KIND_LABEL[kind as keyof typeof KIND_LABEL]) : 'Spotify'} title={title} ids={ids} shown={tb.query ? tb.order.length : -1} sub={sub}
+        onPlay={() => tb.play(false)} onShuffle={() => tb.play(true)} filter={tb.text} setFilter={tb.setText}
         onRefresh={() => void loadList(listKey, true)} busy={!!st?.loading || !!st?.refreshing} />
       <SpotifyChipsGate active={listKey} />
       {!ids.length ? (
         <div className="tt-empty sp-empty">
-          {st?.loading || !st ? <div className="tt-empty-t">Загрузка…</div> : st.error ? (
+          {st?.loading || !st ? <div className="tt-empty-t">{t('common.state.loading')}</div> : st.error ? (
             <>
-              <div className="tt-empty-t">Не удалось загрузить</div>
+              <div className="tt-empty-t">{t('spotify.view.loadFailed')}</div>
               <div className="tt-empty-s">{st.error}</div>
-              <button className="btn btn-sm tt-empty-b" onClick={() => void loadList(listKey, true)}>Повторить</button>
+              <button className="btn btn-sm tt-empty-b" onClick={() => void loadList(listKey, true)}>{t('common.action.retry')}</button>
             </>
-          ) : <div className="tt-empty-t">Здесь пока пусто</div>}
+          ) : <div className="tt-empty-t">{t('spotify.view.empty')}</div>}
         </div>
-      ) : t.table}
+      ) : tb.table}
     </div>
   );
 }
@@ -124,6 +127,7 @@ interface HeaderProps {
 }
 
 function Header({ label, title, sub, ids, shown, busy, onPlay, onShuffle, onRefresh, filter, setFilter }: HeaderProps) {
+  const t = useT();
   const version = useLibrary((s) => s.version);
   const meta = useMemo(() => metaLine(listMeta(ids)), [ids, version]);
   return (
@@ -131,23 +135,23 @@ function Header({ label, title, sub, ids, shown, busy, onPlay, onShuffle, onRefr
       <div className="pl-head-l">
         <div className="label">{label}</div>
         <h1 className="h1 pl-h1">{title}</h1>
-        <div className="pl-meta">{sub ? `${sub} · ` : ''}{shown >= 0 ? <span className="pl-found">Найдено {shown} из {ids.length} · </span> : null}{meta}</div>
+        <div className="pl-meta">{sub ? `${sub} · ` : ''}{shown >= 0 ? <span className="pl-found">{t('spotify.view.found', { shown, total: ids.length })} · </span> : null}{meta}</div>
       </div>
       <div className="pl-actions">
-        <button className="btn btn-primary" onClick={onPlay} disabled={!ids.length}><Icon name="playSmall" size={14} />Слушать</button>
-        <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title="Перемешать и слушать"><Icon name="shuffle" size={15} />Перемешать</button>
+        <button className="btn btn-primary" onClick={onPlay} disabled={!ids.length}><Icon name="playSmall" size={14} />{t('common.action.listen')}</button>
+        <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title={t('spotify.view.shufflePlay')}><Icon name="shuffle" size={15} />{t('spotify.view.shuffle')}</button>
         {onRefresh && (
-          <button className={`btn pl-goto ${busy ? 'sp-busy' : ''}`} onClick={onRefresh} title="Обновить из Spotify" aria-label="Обновить из Spotify"><Icon name="undo" size={14} /></button>
+          <button className={`btn pl-goto ${busy ? 'sp-busy' : ''}`} onClick={onRefresh} title={t('spotify.view.refresh')} aria-label={t('spotify.view.refresh')}><Icon name="undo" size={14} /></button>
         )}
         <label className="field pl-filter">
           <Icon name="filter" size={14} />
-          <input value={filter} placeholder="Фильтр" spellCheck={false} data-pl-filter
+          <input value={filter} placeholder={t('spotify.view.filter')} spellCheck={false} data-pl-filter
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && filter) { e.preventDefault(); setFilter(''); }
               else if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); (document.querySelector('.tt-scroll') as HTMLElement | null)?.focus(); }
             }} />
-          {filter && <button className="pl-filter-x" title="Сбросить" onClick={() => setFilter('')}><Icon name="close" size={13} /></button>}
+          {filter && <button className="pl-filter-x" title={t('common.action.reset')} onClick={() => setFilter('')}><Icon name="close" size={13} /></button>}
         </label>
       </div>
     </div>
@@ -161,11 +165,12 @@ function SpotifyChipsGate({ active }: { active: string }) {
 }
 
 const SpotifyChips = memo(function SpotifyChips({ active }: { active: string }) {
+  const t = useT();
   const list = useSpotify((s) => s.playlists);
   const chip = (k: string, name: string) => <button key={k} className={active === k ? 'pl-chip on' : 'pl-chip'} onClick={() => openSpotifyList(k)}>{name}</button>;
   return (
     <div className="pl-chips">
-      {chip('saved', 'Любимые треки')}{chip('albums', 'Альбомы')}
+      {chip('saved', t('spotify.list.saved'))}{chip('albums', t('spotify.sidebar.albums'))}
       {list.map((p) => chip(`playlist:${p.id}`, p.name))}
     </div>
   );
@@ -174,6 +179,7 @@ const SpotifyChips = memo(function SpotifyChips({ active }: { active: string }) 
 // ---------------------------------------------------------------- albums grid
 
 function AlbumsPane() {
+  const t = useT();
   const albums = useSpotify((s) => s.albums);
   const loading = useSpotify((s) => s.albumsLoading);
   useEffect(() => { if (!useSpotify.getState().albums.length) void loadAlbums(); }, []);
@@ -181,12 +187,12 @@ function AlbumsPane() {
     <div className="pl-view sp-view">
       <div className="pl-head">
         <div className="pl-head-l">
-          <div className="label">Медиатека Spotify</div>
-          <h1 className="h1 pl-h1">Альбомы</h1>
-          <div className="pl-meta">{albums.length ? `${albums.length} альбомов` : loading ? 'Загрузка…' : 'Нет сохранённых альбомов'}</div>
+          <div className="label">{t('spotify.kind.saved')}</div>
+          <h1 className="h1 pl-h1">{t('spotify.sidebar.albums')}</h1>
+          <div className="pl-meta">{albums.length ? t('common.count.albums', { n: albums.length }) : loading ? t('common.state.loading') : t('spotify.view.noAlbums')}</div>
         </div>
         <div className="pl-actions">
-          <button className={`btn pl-goto ${loading ? 'sp-busy' : ''}`} onClick={() => void loadAlbums(true)} title="Обновить из Spotify" aria-label="Обновить из Spotify"><Icon name="undo" size={14} /></button>
+          <button className={`btn pl-goto ${loading ? 'sp-busy' : ''}`} onClick={() => void loadAlbums(true)} title={t('spotify.view.refresh')} aria-label={t('spotify.view.refresh')}><Icon name="undo" size={14} /></button>
         </div>
       </div>
       <SpotifyChipsGate active="albums" />
@@ -216,32 +222,33 @@ const AlbumCard = memo(function AlbumCard({ id, name, artist, year, coverKey }: 
 // ---------------------------------------------------------------- search
 
 function SearchPane() {
+  const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const s = useSpotify((x) => x.search);
   const ids = s.result?.trackIds ?? EMPTY;
-  const t = useTable('search', ids, rootRef);
+  const tb = useTable('search', ids, rootRef);
   const r = s.result;
   return (
     <div className="pl-view sp-view" ref={rootRef}>
-      <Header label="Поиск Spotify" title={s.query || 'Поиск'} ids={ids} shown={t.query ? t.order.length : -1}
-        onPlay={() => t.play(false)} onShuffle={() => t.play(true)} filter={t.text} setFilter={t.setText} />
+      <Header label={t('spotify.list.search')} title={s.query || t('spotify.sidebar.search')} ids={ids} shown={tb.query ? tb.order.length : -1}
+        onPlay={() => tb.play(false)} onShuffle={() => tb.play(true)} filter={tb.text} setFilter={tb.setText} />
       {r && (r.artists.length + r.albums.length + r.playlists.length > 0) && (
         <div className="sp-strip">
-          {r.artists.map((a) => <StripItem key={`ar${a.id}`} k={`artist:${a.id}`} kind="artist" name={a.name} sub="Исполнитель" coverKey={a.coverKey} />)}
-          {r.albums.map((a) => <StripItem key={`al${a.id}`} k={`album:${a.id}`} kind="album" name={a.name} sub={`Альбом · ${a.artist}`} coverKey={a.coverKey} />)}
-          {r.playlists.map((p) => <StripItem key={`pl${p.id}`} k={`playlist:${p.id}`} kind="playlist" name={p.name} sub={`Плейлист · ${p.owner}`} coverKey={p.coverKey} />)}
+          {r.artists.map((a) => <StripItem key={`ar${a.id}`} k={`artist:${a.id}`} kind="artist" name={a.name} sub={t('spotify.view.artist')} coverKey={a.coverKey} />)}
+          {r.albums.map((a) => <StripItem key={`al${a.id}`} k={`album:${a.id}`} kind="album" name={a.name} sub={t('spotify.view.albumBy', { artist: a.artist })} artist={a.artist} coverKey={a.coverKey} />)}
+          {r.playlists.map((p) => <StripItem key={`pl${p.id}`} k={`playlist:${p.id}`} kind="playlist" name={p.name} sub={t('spotify.view.playlistBy', { owner: p.owner })} coverKey={p.coverKey} />)}
         </div>
       )}
-      {s.loading && !ids.length ? <div className="tt-empty sp-empty"><div className="tt-empty-t">Ищем…</div></div>
-        : s.error ? <div className="tt-empty sp-empty"><div className="tt-empty-t">Поиск не удался</div><div className="tt-empty-s">{s.error}</div></div>
-          : !ids.length ? <div className="tt-empty sp-empty"><div className="tt-empty-t">{s.query ? 'Ничего не найдено' : 'Введите запрос в поле «Поиск в Spotify»'}</div></div>
-            : t.table}
+      {s.loading && !ids.length ? <div className="tt-empty sp-empty"><div className="tt-empty-t">{t('spotify.view.searching')}</div></div>
+        : s.error ? <div className="tt-empty sp-empty"><div className="tt-empty-t">{t('spotify.view.searchFailed')}</div><div className="tt-empty-s">{s.error}</div></div>
+          : !ids.length ? <div className="tt-empty sp-empty"><div className="tt-empty-t">{s.query ? t('spotify.view.nothingFound') : t('spotify.view.typeQuery')}</div></div>
+            : tb.table}
     </div>
   );
 }
 
-function StripItem({ k, kind, name, sub, coverKey }: { k: string; kind: 'album' | 'artist' | 'playlist'; name: string; sub: string; coverKey: string | null }) {
-  const open = () => { nameList(k, kind, name, kind === 'album' ? sub.replace(/^Альбом · /, '') : undefined); openSpotifyList(k); };
+function StripItem({ k, kind, name, sub, artist, coverKey }: { k: string; kind: 'album' | 'artist' | 'playlist'; name: string; sub: string; artist?: string; coverKey: string | null }) {
+  const open = () => { nameList(k, kind, name, artist); openSpotifyList(k); };
   return (
     <button className={`sp-strip-item ${kind === 'artist' ? 'round' : ''}`} onClick={open} title={name}>
       <Cover coverKey={coverKey} size={40} album={name} artist={name} />

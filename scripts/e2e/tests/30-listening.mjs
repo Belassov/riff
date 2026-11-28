@@ -23,8 +23,10 @@ test('crossfeed: Выкл → Сильный → Выкл flips bit-perfect and 
     await actions.playTracks(pl.trackIds, 0, pl.id, pl.name);
   });
   await riff.waitFor(() => window.__riffTest.usePlayer.getState().status === 'playing', { timeout: 10_000 });
-  const saved = await riff.eval(() => window.__riffTest.api.getHeadphoneSettings());
-  assert.equal(saved.crossfeed, 'off', 'crossfeed is off by default');
+  // the copied live data may have crossfeed on (the default is off — unit-tested): start from «Выкл» explicitly
+  await riff.command('headphones.crossfeed.off');
+  const saved = await riff.poll(() => riff.eval(() => window.__riffTest.api.getHeadphoneSettings()), (s) => s.crossfeed === 'off', { what: 'crossfeed off' });
+  assert.equal(saved.crossfeed, 'off', 'crossfeed off');
   await riff.poll(() => player(riff), (p) => p.output?.bitPerfect === true, { what: 'bit-perfect with every DSP stage off' });
 
   await riff.command('headphones.crossfeed.strong');

@@ -98,6 +98,18 @@ fn unreachable_failures(job: &AnalysisJob, m: &Measured, reachable: impl Fn(&std
 /// offline; the next scan / start kicks a new pass).
 const OFFLINE_ALBUMS: usize = 3;
 
+/// `AnalyzeProgress` from the library's counters. `done` / `total` are the overall progress —
+/// tracks that have both measurements (or need no loudness) of all in-library tracks — so the
+/// number the UI shows moves with every analysed album, also while an album that only lacks
+/// spectra is processed (the loudness counter alone stands still there: `loudness_done`).
+pub fn progress_from(lib: &riff_library::Library, running: bool, phase: AnalyzePhase, album: Option<String>) -> AnalyzeProgress {
+    let (done, total) = lib.analysis_status().unwrap_or((0, 0));
+    let (loudness_done, loudness_total) = lib.loudness_status().unwrap_or((0, 0));
+    let (spectra_done, spectra_total) = lib.spectrum_status().unwrap_or((0, 0));
+    let curves = lib.auto_eq_curve_count().unwrap_or(0);
+    AnalyzeProgress { running, done, total, current_album: album, phase, spectra_done, spectra_total, curves, loudness_done, loudness_total }
+}
+
 // Thread priority: this thread itself runs at NORMAL priority. Only the decode + measure step is
 // in Windows background mode — the engine enters it for the duration of `analyze_album_full_with`
 // (`AnalyzeOpts::background`) and leaves it before returning. Everything that takes a library
@@ -203,10 +215,7 @@ impl AppState {
 
     /// Fresh counters from the DB (+ running state / phase / album).
     pub fn analyze_status(&self, running: bool, phase: AnalyzePhase, album: Option<String>) -> AnalyzeProgress {
-        let (done, total) = self.lib.loudness_status().unwrap_or((0, 0));
-        let (spectra_done, spectra_total) = self.lib.spectrum_status().unwrap_or((0, 0));
-        let curves = self.lib.auto_eq_curve_count().unwrap_or(0);
-        AnalyzeProgress { running, done, total, current_album: album, phase, spectra_done, spectra_total, curves }
+        progress_from(&self.lib, running, phase, album)
     }
 
     fn set_status(&self, running: bool, phase: AnalyzePhase, album: Option<String>) {
@@ -277,8 +286,14 @@ impl AppState {
             if !loud.is_empty() || !spec.is_empty() {
                 // one transaction per album: loudness + spectra together
                 match self.lib.put_analysis(job.album_id, &loud, m.album, &spec) {
-                    // a gain measured for the playing track applies now, not from the next track on
-                    Ok(changed) if !changed.is_empty() => self.player.refresh_current_source(),
+                    Ok(changed) if !changed.is_empty() => {
+                        // a gain measured for the playing track applies now, not from the next track on
+                        self.player.refresh_current_source();
+                        // … and the UI's copy of these tracks gets the new gains (one small patch per
+                        // album): without it «Данные ReplayGain есть у N из M» and the track details
+                        // showed the state from before the pass until the next restart
+                        self.emit_patch(&changed);
+                    }
                     Ok(_) => {}
                     Err(e) => {
                         log::warn!("analysis: store album {}: {e:#}", job.album_id);

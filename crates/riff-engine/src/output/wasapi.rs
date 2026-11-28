@@ -226,12 +226,12 @@ fn hns_to_frames(hns: i64, rate: u32) -> u32 {
 /// A WASAPI error as a classified `OutputError` (kind + English detail for the log).
 fn dev_err(e: windows::core::Error) -> anyhow::Error {
     use PlayerErrorKind as K;
-    let (kind, hint, detail): (K, Option<&'static str>, String) = match e.code() {
+    let (kind, hint, detail): (K, Option<String>, String) = match e.code() {
         AUDCLNT_E_DEVICE_INVALIDATED => (K::DeviceLost, None, "output device disconnected".into()),
         E_IN_USE => (K::DeviceBusy, None, "output device is busy (used exclusively by another application)".into()),
         E_EXCL_NOT_ALLOWED => (
             K::DeviceFormat,
-            Some("Монопольный режим запрещён для этого устройства (настройки звука Windows)"),
+            Some(riff_core::i18n::tr("output.exclusiveForbidden", "Exclusive mode is not allowed for this device (Windows sound settings)")),
             "exclusive mode is not allowed for this device (Windows sound settings)".into(),
         ),
         _ => (K::Other, None, format!("{e}")),

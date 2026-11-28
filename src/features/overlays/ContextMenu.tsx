@@ -12,7 +12,8 @@ import type { Playlist, TrackId } from '@/api/types';
 import * as A from '@/actions';
 import { Icon } from '@/components/Icon';
 import { EQ_PRESETS } from '@/lib/eq';
-import { tracksDone, tracksWord } from '@/lib/format';
+import { lower, t, useT } from '@/i18n';
+import { tracksWord } from '@/lib/format';
 import { getTrack, useLibrary } from '@/store/library';
 import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
 import { openAlbumEq, toast, useUi } from '@/store/ui';
@@ -48,7 +49,7 @@ function playlistTargets(ids: TrackId[], scroll: boolean): Entry[] {
 async function setLovedAll(ids: TrackId[], loved: boolean) {
   // No batch call in the contract yet: run the per-track calls 32 at a time instead of one by one (Ctrl+A → ♥).
   for (let i = 0; i < ids.length; i += 32) await Promise.all(ids.slice(i, i + 32).map((id) => api.setLoved(id, loved)));
-  toast(loved ? (ids.length === 1 ? 'Добавлено в любимые' : `${tracksDone(ids.length, 'добавлен', 'добавлено')} в любимые`) : 'Убрано из любимых');
+  toast(loved ? (ids.length === 1 ? t('overlays.menu.lovedOne') : t('overlays.menu.lovedMany', { n: ids.length })) : t('overlays.menu.unloved'));
 }
 
 function playSelection(req: MenuRequest, ids: TrackId[]) {
@@ -60,10 +61,10 @@ function playSelection(req: MenuRequest, ids: TrackId[]) {
   }
   if (from) return A.playTracks(ids, 0, from.id, from.name);
   if (ids.length === 1) {
-    const t = getTrack(ids[0]); const al = t ? useLibrary.getState().albums.get(t.albumId) : undefined;
+    const tk = getTrack(ids[0]); const al = tk ? useLibrary.getState().albums.get(tk.albumId) : undefined;
     if (al) return A.playTracks(al.trackIds, Math.max(0, al.trackIds.indexOf(ids[0])), `album:${al.id}`, al.title);
   }
-  return A.playTracks(ids, 0, 'selection', 'Выбранные треки');
+  return A.playTracks(ids, 0, 'selection', t('overlays.menu.selection'));
 }
 
 function trackEntries(req: MenuRequest): { title: string; entries: Entry[] } {
@@ -77,30 +78,30 @@ function trackEntries(req: MenuRequest): { title: string; entries: Entry[] } {
   if (ids.some((id) => id < 0)) {
     // Spotify tracks (negative ids): playback + queue only — no local file, tags or local playlists.
     return { title, entries: [
-      { t: 'item', label: 'Играть', hint: 'Enter', run: () => void playSelection(req, ids) },
-      { t: 'item', label: 'Играть следующим', run: () => void A.playNext(ids) },
-      { t: 'item', label: 'В очередь', hint: '+', run: () => void A.enqueue(ids) },
+      { t: 'item', label: t('common.action.play'), hint: 'Enter', run: () => void playSelection(req, ids) },
+      { t: 'item', label: t('overlays.menu.playNext'), run: () => void A.playNext(ids) },
+      { t: 'item', label: t('overlays.menu.enqueue'), hint: '+', run: () => void A.enqueue(ids) },
     ] };
   }
   const entries: Entry[] = [
-    { t: 'item', label: 'Играть', hint: 'Enter', run: () => void playSelection(req, ids) },
-    { t: 'item', label: 'Играть следующим', run: () => void A.playNext(ids) },
-    { t: 'item', label: 'В очередь', hint: '+', run: () => void A.enqueue(ids) },
+    { t: 'item', label: t('common.action.play'), hint: 'Enter', run: () => void playSelection(req, ids) },
+    { t: 'item', label: t('overlays.menu.playNext'), run: () => void A.playNext(ids) },
+    { t: 'item', label: t('overlays.menu.enqueue'), hint: '+', run: () => void A.enqueue(ids) },
     // «Радио по треку»: a mix of similar tracks starting with this one (features/listening)
-    ...(ids.length === 1 ? [{ t: 'item', label: 'Радио по треку', run: () => void import('@/features/listening/actions').then((m) => m.playRadio(ids[0])) } as Entry] : []),
-    { t: 'label', label: 'Добавить в плейлист' },
+    ...(ids.length === 1 ? [{ t: 'item', label: t('overlays.menu.radio'), run: () => void import('@/features/listening/actions').then((m) => m.playRadio(ids[0])) } as Entry] : []),
+    { t: 'label', label: t('overlays.menu.addToPlaylist') },
     ...playlistTargets(ids, true),
-    { t: 'item', label: 'Новый плейлист…', run: () => void A.createPlaylist(ids) },
+    { t: 'item', label: t('overlays.menu.newPlaylist'), run: () => void A.createPlaylist(ids) },
   ];
   if (from && from.kind === 'normal' && req.fromIndices?.length) {
-    entries.push({ t: 'item', label: `Убрать из «${from.name}»`, tone: 'accent', hint: 'Del', run: () => void A.removeFromPlaylist(from.id, req.fromIndices!) });
+    entries.push({ t: 'item', label: t('overlays.menu.removeFrom', { name: from.name }), tone: 'accent', hint: 'Del', run: () => void A.removeFromPlaylist(from.id, req.fromIndices!) });
   }
   entries.push({ t: 'sep' });
-  if (first) entries.push({ t: 'item', label: 'Перейти к альбому', run: () => A.openAlbum(first.albumId) });
-  entries.push({ t: 'item', label: allLoved ? 'Убрать из любимых' : 'В любимые', mark: allLoved ? '♥' : undefined, run: () => void setLovedAll(ids, !allLoved) });
+  if (first) entries.push({ t: 'item', label: t('overlays.menu.goToAlbum'), run: () => A.openAlbum(first.albumId) });
+  entries.push({ t: 'item', label: allLoved ? t('overlays.menu.unlove') : t('overlays.menu.love'), mark: allLoved ? '♥' : undefined, run: () => void setLovedAll(ids, !allLoved) });
   if (first) {
-    entries.push({ t: 'item', label: 'Свойства', run: () => useUi.setState({ detailsTrackId: first.id, overlay: 'details' }) });
-    entries.push({ t: 'item', label: 'Показать в Проводнике', run: () => void api.revealInExplorer(first.path) });
+    entries.push({ t: 'item', label: t('overlays.menu.props'), run: () => useUi.setState({ detailsTrackId: first.id, overlay: 'details' }) });
+    entries.push({ t: 'item', label: t('overlays.menu.reveal'), run: () => void api.revealInExplorer(first.path) });
   }
   return { title, entries };
 }
@@ -113,13 +114,13 @@ async function exportPlaylist(p: Playlist) {
   if (!path) return;
   // smart playlists (user rules and the built-in ones): the contents are computed in the UI → pass what the playlist shows
   const ids = p.kind === 'normal' ? undefined : resolvePlaylistIds(p);
-  try { const written = await api.exportPlaylist(p.id, path, ids); toast(`«${p.name}» → ${written}`); } catch (e) { toast(`Не удалось экспортировать: ${String(e)}`); }
+  try { const written = await api.exportPlaylist(p.id, path, ids); toast(t('overlays.menu.exported', { name: p.name, path: written })); } catch (e) { toast(t('overlays.menu.exportFailed', { err: String(e) })); }
 }
 
 async function bindEq(p: Playlist, preset: string | null) {
   await api.setPlaylistEqPreset(p.id, preset);
   await usePlaylists.getState().load();
-  toast(preset ? `Пресет ${preset} привязан к «${p.name}»` : `Пресет отвязан от «${p.name}»`);
+  toast(preset ? t('eq.toast.bound', { preset, name: p.name }) : t('eq.toast.unbound', { name: p.name }));
 }
 
 function playlistEntries(req: MenuRequest): { title: string; entries: Entry[] } | null {
@@ -127,37 +128,37 @@ function playlistEntries(req: MenuRequest): { title: string; entries: Entry[] } 
   if (!p) return null;
   const n = resolvePlaylistIds(p).length;
   const entries: Entry[] = [
-    { t: 'item', label: 'Слушать', run: () => void A.playPlaylist(p.id), disabled: !n },
-    { t: 'item', label: 'Перемешать', run: () => void A.playPlaylist(p.id, true), disabled: !n },
-    { t: 'item', label: 'Играть следующим', run: () => void A.playNext(resolvePlaylistIds(p)), disabled: !n },
-    { t: 'item', label: 'В очередь', run: () => void A.enqueue(resolvePlaylistIds(p)), disabled: !n },
+    { t: 'item', label: t('common.action.listen'), run: () => void A.playPlaylist(p.id), disabled: !n },
+    { t: 'item', label: t('overlays.menu.shuffle'), run: () => void A.playPlaylist(p.id, true), disabled: !n },
+    { t: 'item', label: t('overlays.menu.playNext'), run: () => void A.playNext(resolvePlaylistIds(p)), disabled: !n },
+    { t: 'item', label: t('overlays.menu.enqueue'), run: () => void A.enqueue(resolvePlaylistIds(p)), disabled: !n },
   ];
   if (p.kind === 'normal') {
     entries.push(
-      { t: 'item', label: 'Переименовать', hint: 'F2', run: () => void A.renamePlaylist(p.id) },
+      { t: 'item', label: t('common.action.rename'), hint: 'F2', run: () => void A.renamePlaylist(p.id) },
       {
-        t: 'item', label: 'Пресет эквалайзера', hint: p.eqPreset, sub: [
-          { t: 'item', label: 'Без пресета', mark: !p.eqPreset ? '✓' : undefined, run: () => void bindEq(p, null) },
+        t: 'item', label: t('overlays.menu.eqPreset'), hint: p.eqPreset, sub: [
+          { t: 'item', label: t('overlays.menu.noPreset'), mark: !p.eqPreset ? '✓' : undefined, run: () => void bindEq(p, null) },
           { t: 'sep' },
           ...Object.keys(EQ_PRESETS).map((k) => ({ t: 'item', label: k, mark: p.eqPreset === k ? '✓' : undefined, run: () => void bindEq(p, k) }) as Entry),
         ],
       },
-      { t: 'item', label: 'Экспорт .m3u8…', run: () => void exportPlaylist(p) },
+      { t: 'item', label: t('overlays.menu.export'), run: () => void exportPlaylist(p) },
       { t: 'sep' },
-      { t: 'item', label: 'Удалить', tone: 'accent', run: () => void A.deletePlaylist(p.id) },
+      { t: 'item', label: t('common.action.delete'), tone: 'accent', run: () => void A.deletePlaylist(p.id) },
     );
   } else if (isSmartRule(p.rule)) {
     // user-defined smart playlist (rule builder): editable rules, otherwise like a normal one
     entries.push(
-      { t: 'item', label: 'Изменить правила…', run: () => openSmartBuilder(p.id) },
-      { t: 'item', label: 'Переименовать', hint: 'F2', run: () => void A.renamePlaylist(p.id) },
-      { t: 'item', label: 'Экспорт .m3u8…', run: () => void exportPlaylist(p) },
+      { t: 'item', label: t('overlays.menu.editRules'), run: () => openSmartBuilder(p.id) },
+      { t: 'item', label: t('common.action.rename'), hint: 'F2', run: () => void A.renamePlaylist(p.id) },
+      { t: 'item', label: t('overlays.menu.export'), run: () => void exportPlaylist(p) },
       { t: 'sep' },
-      { t: 'item', label: 'Удалить', tone: 'accent', run: () => void A.deletePlaylist(p.id) },
+      { t: 'item', label: t('common.action.delete'), tone: 'accent', run: () => void A.deletePlaylist(p.id) },
     );
   } else {
     // built-in smart playlists («Все треки», «Любимые» …): nothing to edit, but they export like any other
-    entries.push({ t: 'item', label: 'Экспорт .m3u8…', run: () => void exportPlaylist(p) });
+    entries.push({ t: 'item', label: t('overlays.menu.export'), run: () => void exportPlaylist(p) });
   }
   return { title: `${p.name} · ${tracksWord(n)}`, entries };
 }
@@ -169,13 +170,13 @@ function albumEntries(req: MenuRequest): { title: string; entries: Entry[] } | n
   return {
     title: `${a.title} · ${a.artist}`,
     entries: [
-      { t: 'item', label: 'Слушать', run: () => void A.playTracks(ids, 0, `album:${a.id}`, a.title) },
-      { t: 'item', label: 'Играть следующим', run: () => void A.playNext(ids) },
-      { t: 'item', label: 'В очередь', hint: '+', run: () => void A.enqueue(ids) },
-      { t: 'item', label: 'Добавить в плейлист', sub: [...playlistTargets(ids, false), { t: 'sep' }, { t: 'item', label: 'Новый плейлист…', run: () => void A.createPlaylist(ids) }] },
+      { t: 'item', label: t('common.action.listen'), run: () => void A.playTracks(ids, 0, `album:${a.id}`, a.title) },
+      { t: 'item', label: t('overlays.menu.playNext'), run: () => void A.playNext(ids) },
+      { t: 'item', label: t('overlays.menu.enqueue'), hint: '+', run: () => void A.enqueue(ids) },
+      { t: 'item', label: t('overlays.menu.addToPlaylist'), sub: [...playlistTargets(ids, false), { t: 'sep' }, { t: 'item', label: t('overlays.menu.newPlaylist'), run: () => void A.createPlaylist(ids) }] },
       { t: 'sep' },
-      { t: 'item', label: 'Авто-EQ альбома…', run: () => openAlbumEq(a.id) },
-      { t: 'item', label: 'Свойства первого трека', run: () => useUi.setState({ detailsTrackId: ids[0], overlay: 'details' }), disabled: !ids.length },
+      { t: 'item', label: t('overlays.menu.albumAutoEq'), run: () => openAlbumEq(a.id) },
+      { t: 'item', label: t('overlays.menu.firstTrackProps'), run: () => useUi.setState({ detailsTrackId: ids[0], overlay: 'details' }), disabled: !ids.length },
     ],
   };
 }
@@ -184,6 +185,7 @@ function albumEntries(req: MenuRequest): { title: string; entries: Entry[] } | n
 const toEntry = (it: MenuItem): Entry => ({ ...it, t: it.t ?? 'item', sub: it.sub?.map(toEntry) });
 
 export function ContextMenu() {
+  useT(); // re-render on a language switch
   const req = useUi((s) => s.menu);
   // Re-evaluate on playlist/library changes while open (✓ marks, loved state).
   usePlaylists((s) => s.list); useLibrary((s) => s.version);
@@ -195,6 +197,8 @@ export function ContextMenu() {
 }
 
 const isItem = (e: Entry) => e.t === 'item' && !e.disabled;
+/** Scroll / wheel events this soon after a menu opened are the tail of the scroll that was under way. */
+const SCROLL_GRACE_MS = 200;
 
 /** Exported for reuse (e.g. a "⋯" button can render its own static menu). */
 export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anchor, autoFocus = true }: {
@@ -202,6 +206,7 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
   /** Submenus: the parent item rect, to flip left when there's no room on the right. */
   anchor?: DOMRect;
 }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; origin: string } | null>(null);
   const [active, setActive] = useState(-1);
@@ -241,7 +246,10 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
     const prev = document.activeElement as HTMLElement | null;
     const inside = (t: EventTarget | null) => t instanceof Node && !!document.querySelector('.cm-layer')?.contains(t);
     const onDown = (e: PointerEvent) => { if (!inside(e.target)) onClose(); };
-    const onScroll = (e: Event) => { if (!inside(e.target)) onClose(); };
+    // A menu opened while the list is still coasting (wheel inertia / smooth scrolling) must not flash and
+    // close: scrolling that is merely finishing is ignored for a moment; a deliberate scroll after that closes.
+    const openedAt = performance.now();
+    const onScroll = (e: Event) => { if (performance.now() - openedAt < SCROLL_GRACE_MS) return; if (!inside(e.target)) onClose(); };
     const onBlur = () => onClose();
     window.addEventListener('pointerdown', onDown, true);
     window.addEventListener('wheel', onScroll, { capture: true, passive: true });
@@ -294,11 +302,11 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
     else if (k.length === 1) {
       // Type-ahead: the next item whose label starts with the typed character.
       e.preventDefault();
-      const ch = k.toLocaleLowerCase('ru-RU');
+      const ch = lower(k);
       const from = items.indexOf(active);
       for (let n = 1; n <= items.length; n++) {
         const i = items[(from + n + items.length) % items.length];
-        if ((entries[i].label ?? '').toLocaleLowerCase('ru-RU').startsWith(ch)) { jump(i); break; }
+        if (lower(entries[i].label ?? '').startsWith(ch)) { jump(i); break; }
       }
     } else e.preventDefault(); // F-keys etc. do nothing while a menu is open
   };
@@ -328,7 +336,7 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
   };
 
   const panel = (
-    <div ref={ref} className={`cm surface ${anchor ? 'cm-sub' : ''} ${pos?.origin.endsWith('right') ? 'from-right' : ''}`} role="menu" aria-label={title ?? 'Меню'} tabIndex={-1} style={style} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}
+    <div ref={ref} className={`cm surface ${anchor ? 'cm-sub' : ''} ${pos?.origin.endsWith('right') ? 'from-right' : ''}`} role="menu" aria-label={title ?? t('overlays.menu.aria')} tabIndex={-1} style={style} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}
       onMouseLeave={() => { if (!sub) setActive(-1); }}>
       {title && <div className="cm-title ellipsis">{title}</div>}
       {blocks.map((b) => (b.scroll

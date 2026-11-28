@@ -1,12 +1,14 @@
-/** Russian labels, defaults and ready-made templates for the smart playlist builder (model: evaluate.ts). */
+/** Labels (message keys), defaults and ready-made templates for the smart playlist builder (model: evaluate.ts). */
+import type { Key } from '@/i18n';
 import { SMART_FIELDS, SMART_OPS, type SmartCondition, type SmartField, type SmartFieldType, type SmartOp, type SmartRule, type SmartSortKey } from './evaluate';
 
-export const FIELD_LABEL: Record<SmartField, string> = {
-  title: 'Название', artist: 'Исполнитель', albumArtist: 'Исполнитель альбома', album: 'Альбом', genre: 'Жанр', codec: 'Формат', path: 'Путь к файлу',
-  year: 'Год', duration: 'Длительность, мин', playCount: 'Прослушиваний', bitDepth: 'Разрядность, бит', sampleRate: 'Частота, кГц',
-  lastPlayed: 'Последнее прослушивание', added: 'Добавлен',
-  loved: 'В любимых', lossless: 'Lossless', hires: 'Hi-Res',
-};
+/** Display labels are message keys (resolved with `t(FIELD_LABEL[f])` when rendered; stored rules keep the field ids). */
+export const FIELD_LABEL = {
+  title: 'smart.field.title', artist: 'smart.field.artist', albumArtist: 'smart.field.albumArtist', album: 'smart.field.album', genre: 'smart.field.genre',
+  codec: 'smart.field.codec', path: 'smart.field.path', year: 'smart.field.year', duration: 'smart.field.duration', playCount: 'smart.field.playCount',
+  bitDepth: 'smart.field.bitDepth', sampleRate: 'smart.field.sampleRate', lastPlayed: 'smart.field.lastPlayed', added: 'smart.field.added',
+  loved: 'smart.field.loved', lossless: 'smart.field.lossless', hires: 'smart.field.hires',
+} satisfies Record<SmartField, Key>;
 
 /** Builder order: what people filter by most first. */
 export const FIELD_ORDER: SmartField[] = [
@@ -14,15 +16,15 @@ export const FIELD_ORDER: SmartField[] = [
   'playCount', 'lastPlayed', 'added', 'loved', 'path',
 ];
 
-export const OP_LABEL: Record<SmartOp, string> = {
-  contains: 'содержит', notContains: 'не содержит', is: 'равно', isNot: 'не равно', startsWith: 'начинается с',
-  gt: 'больше', lt: 'меньше', between: 'между', inLast: 'за последние', notInLast: 'не за последние', true: 'да', false: 'нет',
-};
+export const OP_LABEL = {
+  contains: 'smart.op.contains', notContains: 'smart.op.notContains', is: 'smart.op.is', isNot: 'smart.op.isNot', startsWith: 'smart.op.startsWith',
+  gt: 'smart.op.gt', lt: 'smart.op.lt', between: 'smart.op.between', inLast: 'smart.op.inLast', notInLast: 'smart.op.notInLast', true: 'smart.op.true', false: 'smart.op.false',
+} satisfies Record<SmartOp, Key>;
 
-export const SORT_LABEL: Record<SmartSortKey, string> = {
-  artist: 'Исполнитель', album: 'Альбом', title: 'Название', year: 'Год', duration: 'Длительность',
-  playCount: 'Прослушивания', lastPlayed: 'Последнее прослушивание', added: 'Дата добавления', random: 'Случайно',
-};
+export const SORT_LABEL = {
+  artist: 'smart.sort.artist', album: 'smart.sort.album', title: 'smart.sort.title', year: 'smart.sort.year', duration: 'smart.sort.duration',
+  playCount: 'smart.sort.playCount', lastPlayed: 'smart.sort.lastPlayed', added: 'smart.sort.added', random: 'smart.sort.random',
+} satisfies Record<SmartSortKey, Key>;
 
 export const typeOf = (f: SmartField): SmartFieldType => SMART_FIELDS[f];
 export const opsOf = (f: SmartField): readonly SmartOp[] => SMART_OPS[typeOf(f)];
@@ -37,20 +39,20 @@ export function conditionFor(field: SmartField, prev?: SmartCondition): SmartCon
   return type === 'text' ? { field, op, value: '' } : type === 'age' ? { field, op, value: 30 } : { field, op };
 }
 
-export interface SmartTemplate { id: string; label: string; name: string; rule: SmartRule }
+export interface SmartTemplate { id: string; label: Key; name: Key; rule: SmartRule }
 
 /** Ready-made starting points shown in the builder (nothing is created automatically). */
 export const TEMPLATES: SmartTemplate[] = [
   {
-    id: 'unheard', label: 'Ещё не слушал: 0 прослушиваний', name: 'Ещё не слушал',
+    id: 'unheard', label: 'smart.tpl.unheard', name: 'smart.tpl.unheardName',
     rule: { v: 1, match: 'all', conditions: [{ field: 'playCount', op: 'is', value: 0 }] },
   },
   {
-    id: 'hires', label: 'Hi-Res', name: 'Hi-Res',
+    id: 'hires', label: 'smart.tpl.hires', name: 'smart.tpl.hires',
     rule: { v: 1, match: 'all', conditions: [{ field: 'hires', op: 'true' }] },
   },
   {
-    id: 'loved-year', label: 'Любимое за год', name: 'Любимое за год',
+    id: 'loved-year', label: 'smart.tpl.lovedYear', name: 'smart.tpl.lovedYear',
     rule: { v: 1, match: 'all', conditions: [{ field: 'loved', op: 'true' }, { field: 'lastPlayed', op: 'inLast', value: 365 }], sort: { by: 'playCount', dir: 'desc' } },
   },
 ];

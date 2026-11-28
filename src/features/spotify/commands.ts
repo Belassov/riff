@@ -1,4 +1,5 @@
 /** Commands owned by the Spotify view. */
+import { t } from '@/i18n';
 import { registerCommands } from '@/commands/registry';
 import { useSettings } from '@/store/settings';
 import { loadAlbums, loadList, loadPlaylists, login, logout, useSpotify } from '@/store/spotify';
@@ -10,32 +11,32 @@ const inSpotify = () => useSettings.getState().view === 'spotify';
 
 registerCommands([
   {
-    id: 'view.toggleSpotify', title: 'Раздел Spotify вкл/выкл', group: 'Вид', keywords: 'spotify спотифай включить вкладка показать скрыть',
+    id: 'view.toggleSpotify', title: () => t('spotify.cmd.toggle'), group: 'view', keywords: () => t('spotify.cmd.toggleKw'),
     run: () => { const s = useSettings.getState(); const on = !s.spotifyEnabled; s.set({ spotifyEnabled: on, ...(on ? {} : s.view === 'spotify' ? { view: 'playlist' as const } : {}) }); },
   },
   {
-    id: 'view.spotify', title: 'Spotify', group: 'Навигация', keys: ['Ctrl+3'], keywords: 'спотифай стриминг', enabled: on,
+    id: 'view.spotify', title: 'Spotify', group: 'navigation', keys: ['Ctrl+3'], keywords: () => t('spotify.cmd.openKw'), enabled: on,
     run: () => openSpotifyList(useSettings.getState().spotifyList || 'saved'),
   },
-  { id: 'spotify.saved', title: 'Spotify: любимые треки', group: 'Навигация', keywords: 'spotify liked songs', enabled: loggedIn, run: () => openSpotifyList('saved') },
-  { id: 'spotify.albums', title: 'Spotify: альбомы', group: 'Навигация', keywords: 'spotify albums', enabled: loggedIn, run: () => openSpotifyList('albums') },
+  { id: 'spotify.saved', title: () => t('spotify.cmd.saved'), group: 'navigation', keywords: () => t('spotify.cmd.savedKw'), enabled: loggedIn, run: () => openSpotifyList('saved') },
+  { id: 'spotify.albums', title: () => t('spotify.cmd.albums'), group: 'navigation', keywords: () => t('spotify.cmd.albumsKw'), enabled: loggedIn, run: () => openSpotifyList('albums') },
   {
-    id: 'spotify.search', title: 'Поиск в Spotify', group: 'Навигация', keywords: 'spotify найти', enabled: loggedIn,
+    id: 'spotify.search', title: () => t('spotify.cmd.search'), group: 'navigation', keywords: () => t('spotify.cmd.searchKw'), enabled: loggedIn,
     run: () => { openSpotifyList(useSettings.getState().spotifyList); requestAnimationFrame(() => { const el = document.querySelector<HTMLInputElement>('input[data-sp-search]'); el?.focus(); el?.select(); }); },
   },
   {
-    id: 'spotify.playOpen', title: 'Spotify: слушать открытый список', group: 'Воспроизведение', enabled: () => loggedIn() && inSpotify() && !isPageKey(useSettings.getState().spotifyList),
+    id: 'spotify.playOpen', title: () => t('spotify.cmd.playOpen'), group: 'playback', enabled: () => loggedIn() && inSpotify() && !isPageKey(useSettings.getState().spotifyList),
     run: () => void playSpotifyList(useSettings.getState().spotifyList),
   },
   {
-    id: 'spotify.refresh', title: 'Spotify: обновить', group: 'Библиотека', keywords: 'spotify reload sync', enabled: loggedIn,
+    id: 'spotify.refresh', title: () => t('spotify.cmd.refresh'), group: 'library', keywords: () => t('spotify.cmd.refreshKw'), enabled: loggedIn,
     run: () => {
       void loadPlaylists(true);
       const k = useSettings.getState().spotifyList;
       if (k === 'albums') void loadAlbums(true); else if (!isPageKey(k)) void loadList(k, true);
     },
   },
-  { id: 'spotify.login', title: 'Spotify: войти', group: 'Приложение', keywords: 'spotify login подключить', enabled: () => on() && !loggedIn(), run: () => { openSpotifyList('saved'); void login(false); } },
-  { id: 'spotify.account', title: 'Spotify: аккаунт и качество', group: 'Приложение', keywords: 'spotify client id качество bitrate', enabled: loggedIn, run: () => openSpotifyList('account') },
-  { id: 'spotify.logout', title: 'Spotify: выйти', group: 'Приложение', keywords: 'spotify logout', enabled: loggedIn, run: () => void logout() },
+  { id: 'spotify.login', title: () => t('spotify.cmd.login'), group: 'app', keywords: () => t('spotify.cmd.loginKw'), enabled: () => on() && !loggedIn(), run: () => { openSpotifyList('saved'); void login(false); } },
+  { id: 'spotify.account', title: () => t('spotify.cmd.account'), group: 'app', keywords: () => t('spotify.cmd.accountKw'), enabled: loggedIn, run: () => openSpotifyList('account') },
+  { id: 'spotify.logout', title: () => t('spotify.cmd.logout'), group: 'app', keywords: () => t('spotify.cmd.logoutKw'), enabled: loggedIn, run: () => void logout() },
 ]);

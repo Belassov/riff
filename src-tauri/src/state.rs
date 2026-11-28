@@ -357,7 +357,7 @@ impl AppState {
             s.position_at = now;
             s.status = riff_core::PlaybackStatus::Paused;
         }
-        s.last_error = Some("Аудиодвижок остановился".into());
+        s.last_error = Some(riff_core::i18n::tr("engine.stopped", "The audio engine has stopped"));
         let _ = self.app.emit("player:state", &s);
         self.on_state(&s); // also marks the session dirty → saved (from `last`, see save_session)
     }
@@ -380,16 +380,12 @@ impl AppState {
         crate::recover::engine_restarted(&self.app);
     }
 
-    /// Called on the engine thread → keep it short. A library track's play count is NOT bumped
-    /// here: it goes up when the play has passed the scrobble rule (history.rs `count_play`),
-    /// so skipping through tracks does not mark them as played.
+    /// Called on the engine thread → keep it short. A play count is NOT bumped here — neither a
+    /// library track's nor a Spotify track's: it goes up when the play has passed the scrobble
+    /// rule (history.rs `count_play` / `count_spotify_play`), so skipping through tracks does
+    /// not mark them as played.
     fn on_track_started(&self, id: TrackId) {
         crate::history::on_track_started(self, id); // a new play begins (history.rs)
-        if id < 0 {
-            if let Some(sp) = riff_spotify::get() {
-                sp.record_play(id); // Spotify track (play stats live in data/spotify/tracks.json)
-            }
-        }
     }
 
     /// `library:patch` for a few tracks (♥, play counts) — no full snapshot.
@@ -603,8 +599,13 @@ impl AppState {
         }
     }
 
-    /// (Re)start the folder watcher for the current roots.
+    /// (Re)start the folder watcher for the current roots. Never in a test instance (testmode.rs):
+    /// not at startup and not when a test changes the library folders — a watcher would keep the
+    /// test's scratch folders open and rescan behind the test's back.
     pub fn restart_watcher(self: &Arc<Self>) {
+        if crate::testmode::enabled() {
+            return;
+        }
         let weak = Arc::downgrade(self);
         let w = self.lib.watch(move |res| match (weak.upgrade(), res) {
             (Some(me), Ok(rep)) => {

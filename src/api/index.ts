@@ -9,13 +9,14 @@
  *                                        Demo build with the mock: `VITE_RIFF_MOCK=1 npx vite build`.
  */
 import { createTauriBackend } from './tauri';
+import { t } from '@/i18n';
 import type { Backend } from './types';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 /** A production bundle opened outside the app: every call fails with a clear message (main.tsx shows it). */
 function createNoBackend(): Backend {
-  const fail = () => Promise.reject(new Error('Riff: эта сборка работает только внутри приложения (нет backend). Демо в браузере: npm run dev или сборка с VITE_RIFF_MOCK=1.'));
+  const fail = () => Promise.reject(new Error(t('app.error.noBackend')));
   return new Proxy({ kind: 'mock' } as Backend, {
     get: (t, k) => (k in t ? t[k as keyof Backend] : k === 'on' ? () => () => {} : k === 'coverUrl' ? () => '' : fail),
   });

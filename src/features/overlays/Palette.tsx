@@ -7,8 +7,9 @@ import type { TrackId } from '@/api/types';
 import * as A from '@/actions';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
-import { getCommand, keysFor, prettyCombo, runCommand, type Command } from '@/commands/registry';
-import { formatTime, plural, tracksWord } from '@/lib/format';
+import { commandGroupLabel, commandTitle, getCommand, keysFor, prettyCombo, runCommand, type Command } from '@/commands/registry';
+import { t as tr, useT, type Key } from '@/i18n';
+import { formatTime, tracksWord } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
 import { normalize } from '@/lib/searchIndex';
@@ -29,10 +30,15 @@ interface Item {
   thumb: { kind: 'cover'; coverKey: string | null; artist: string; album: string } | { kind: 'icon'; icon: IconName } | { kind: 'glyph'; text: string };
   run: (m: Mods) => void;
 }
-interface Group { name: string; items: Item[] }
+type GroupId = 'recent' | 'commands' | 'tracks' | 'albums' | 'artists' | 'playlists' | 'spotify';
+interface Group { id: GroupId; items: Item[] }
+const GROUP_LABEL = {
+  recent: 'overlays.palette.group.recent', commands: 'overlays.palette.group.commands', tracks: 'overlays.palette.group.tracks', albums: 'overlays.palette.group.albums',
+  artists: 'overlays.palette.group.artists', playlists: 'overlays.palette.group.playlists', spotify: 'overlays.palette.group.spotify',
+} satisfies Record<GroupId, Key>;
 
 const GROUP_ICON: Record<Command['group'], IconName> = {
-  'Воспроизведение': 'play', 'Навигация': 'search', 'Плейлист': 'music', 'Вид': 'layout', 'Звук': 'eq', 'Библиотека': 'folder', 'Приложение': 'settings',
+  playback: 'play', navigation: 'search', playlist: 'music', view: 'layout', sound: 'eq', library: 'folder', app: 'settings',
 };
 /** Commands shown with an empty query (brief §3.8). */
 // (styles are one step away in «Оформление» — three of eight of them used to take three rows here)
@@ -71,7 +77,7 @@ function trackItem(id: TrackId): Item | null {
 function commandItem(c: Command): Item {
   const k = keysFor(c)[0];
   return {
-    key: `c:${c.id}`, primary: c.title, secondary: c.group, right: k ? prettyCombo(k) : '',
+    key: `c:${c.id}`, primary: commandTitle(c), secondary: commandGroupLabel(c.group), right: k ? prettyCombo(k) : '',
     thumb: { kind: 'icon', icon: GROUP_ICON[c.group] ?? 'settings' },
     run: () => { close(); runCommand(c.id); },
   };
@@ -91,8 +97,8 @@ function buildGroups(query: string): Group[] {
     const cmds = DEFAULT_COMMANDS.map(getCommand).filter((c): c is Command => !!c && !c.hidden && (c.enabled?.() ?? true));
     if (useSettings.getState().view === 'library') { const i = cmds.findIndex((c) => c.id === 'view.library'); if (i >= 0) cmds.splice(i, 1, getCommand('view.playlists') ?? cmds[i]); }
     return [
-      { name: 'Недавние', items: recent.map((r) => trackItem(r.id)).filter((x): x is Item => !!x) },
-      { name: 'Команды', items: cmds.map(commandItem) },
+      { id: 'recent' as const, items: recent.map((r) => trackItem(r.id)).filter((x): x is Item => !!x) },
+      { id: 'commands' as const, items: cmds.map(commandItem) },
     ].filter((g) => g.items.length);
   }
   const ix = libraryIndexes();
@@ -102,14 +108,14 @@ function buildGroups(query: string): Group[] {
   const all = usePlaylists.getState().byId('all') ?? usePlaylists.getState().list.find((p) => p.kind === 'auto' && p.rule === 'all');
   if (trackHits.length > TRACKS_SHOWN && all) {
     tracks.push({
-      key: 't:all', primary: `Все треки по запросу «${q}»`, secondary: `Откроет «${all.name}» с этим фильтром`, right: '',
+      key: 't:all', primary: tr('overlays.palette.allTracks', { q }), secondary: tr('overlays.palette.opensFiltered', { name: all.name }), right: '',
       thumb: { kind: 'icon', icon: 'search' },
       run: () => { close(); useUi.setState((s) => ({ filter: { ...s.filter, [all.id]: q } })); A.openPlaylist(all.id); },
     });
   }
   const albumHits = ix.albums.search(q, 4), artistHits = ix.artists.search(q, 3), playlistHits = playlistIndex().search(q, 4);
   const albums: Item[] = albumHits.map(({ item: a }) => ({
-    key: `a${a.id}`, primary: a.title, secondary: `Альбом · ${a.artist}${a.year ? ` · ${a.year}` : ''}`, right: tracksWord(a.trackIds.length),
+    key: `a${a.id}`, primary: a.title, secondary: a.year ? tr('overlays.palette.albumYear', { artist: a.artist, year: String(a.year) }) : tr('overlays.palette.album', { artist: a.artist }), right: tracksWord(a.trackIds.length),
     thumb: { kind: 'cover', coverKey: a.coverKey, artist: a.artist, album: a.title },
     run: ({ shift, ctrl }) => {
       close();
@@ -119,7 +125,7 @@ function buildGroups(query: string): Group[] {
     },
   }));
   const artists: Item[] = artistHits.map(({ item: ar }) => ({
-    key: `r:${ar.name}`, primary: ar.name, secondary: 'Исполнитель', right: `${ar.albumIds.length} ${plural(ar.albumIds.length, ['альбом', 'альбома', 'альбомов'])}`,
+    key: `r:${ar.name}`, primary: ar.name, secondary: tr('overlays.palette.artist'), right: tr('common.count.albums', { n: ar.albumIds.length }),
     thumb: { kind: 'glyph', text: ar.name.slice(0, 1) },
     run: ({ shift, ctrl }) => {
       close();
@@ -130,7 +136,7 @@ function buildGroups(query: string): Group[] {
     },
   }));
   const playlists: Item[] = playlistHits.map(({ item: p }) => ({
-    key: `p:${p.id}`, primary: p.name, secondary: p.kind !== 'auto' ? 'Плейлист' : isSmartRule(p.rule) ? 'Умный плейлист' : 'Автоплейлист', right: tracksWord(resolvePlaylistIds(p).length),
+    key: `p:${p.id}`, primary: p.name, secondary: p.kind !== 'auto' ? tr('overlays.palette.playlist') : isSmartRule(p.rule) ? tr('overlays.palette.smartPlaylist') : tr('overlays.palette.autoPlaylist'), right: tracksWord(resolvePlaylistIds(p).length),
     thumb: { kind: 'cover', coverKey: null, artist: '', album: p.name },
     run: ({ shift, ctrl }) => {
       close();
@@ -145,12 +151,12 @@ function buildGroups(query: string): Group[] {
     .sort((a, b) => Math.round(b.score / 2) - Math.round(a.score / 2) || a.index - b.index);
   const commands = commandHits.map((h) => h.item).map(commandItem);
   const groups = [
-    { name: 'Треки', items: tracks }, { name: 'Альбомы', items: albums }, { name: 'Исполнители', items: artists },
-    { name: 'Плейлисты', items: playlists }, { name: 'Spotify', items: useSettings.getState().spotifyEnabled ? spotifyPaletteItems(q) : [] }, { name: 'Команды', items: commands },
+    { id: 'tracks' as const, items: tracks }, { id: 'albums' as const, items: albums }, { id: 'artists' as const, items: artists },
+    { id: 'playlists' as const, items: playlists }, { id: 'spotify' as const, items: useSettings.getState().spotifyEnabled ? spotifyPaletteItems(q) : [] }, { id: 'commands' as const, items: commands },
   ].filter((g) => g.items.length);
   // A whole artist/album/playlist name typed exactly («кино») → that group goes first; otherwise fixed order.
   const nq = normalize(q);
-  const exact = groups.findIndex((g) => g.name !== 'Треки' && g.name !== 'Команды' && normalize(g.items[0].primary) === nq);
+  const exact = groups.findIndex((g) => g.id !== 'tracks' && g.id !== 'commands' && normalize(g.items[0].primary) === nq);
   if (exact > 0) groups.unshift(...groups.splice(exact, 1));
   else if (exact < 0) {
     // A command whose title starts (or has a word starting) with the query beats weaker music hits — «экв» + Enter
@@ -158,13 +164,14 @@ function buildGroups(query: string): Group[] {
     const tokens = nq.split(' ').length || 1;
     const top = (hits: Array<{ score: number }>) => (hits[0]?.score ?? 0) / tokens;
     const music = Math.max(top(trackHits), top(albumHits), top(artistHits), top(playlistHits));
-    const ci = groups.findIndex((g) => g.name === 'Команды');
+    const ci = groups.findIndex((g) => g.id === 'commands');
     if (ci > 0 && top(commandHits) >= 76 && top(commandHits) > music + 8) groups.unshift(...groups.splice(ci, 1));
   }
   return groups;
 }
 
 export function Palette() {
+  const t = useT();
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const version = useLibrary((s) => s.version);
@@ -172,7 +179,7 @@ export function Palette() {
   const spotifyOn = useSettings((s) => s.spotifyEnabled);
   useSpotifyPaletteSearch(spotifyOn ? q : '');
   const spLive = usePaletteSpotify((s) => s.result);
-  const groups = useMemo(() => buildGroups(q), [q, version, plList, spLive]);
+  const groups = useMemo(() => buildGroups(q), [q, version, plList, spLive, t]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   const sel = Math.min(active, Math.max(0, flat.length - 1));
   const listRef = useRef<HTMLDivElement>(null);
@@ -206,12 +213,12 @@ export function Palette() {
 
   let i = 0;
   return (
-    <OverlayFrame align="top" width={640} className="pal" label="Поиск и команды">
+    <OverlayFrame align="top" width={640} className="pal" label={t('overlays.palette.label')}>
       <div className="pal-head">
         <Icon name="search" size={18} style={{ color: 'var(--mu)' }} />
         <input
           data-autofocus className="pal-input" value={q} spellCheck={false} autoComplete="off"
-          placeholder="Трек, альбом, исполнитель или команда"
+          placeholder={t('overlays.palette.placeholder')}
           onChange={(e) => { setQ(e.target.value); setActive(0); listRef.current?.scrollTo(0, 0); }}
           onKeyDown={onKey}
           aria-controls="pal-list" aria-activedescendant={flat[sel] ? `pal-${sel}` : undefined}
@@ -220,18 +227,18 @@ export function Palette() {
       </div>
       <div className="pal-list" id="pal-list" role="listbox" ref={listRef}>
         {groups.map((g) => (
-          <div key={g.name} role="group" aria-label={g.name}>
-            <div className="pal-group label">{g.name}</div>
+          <div key={g.id} role="group" aria-label={t(GROUP_LABEL[g.id])}>
+            <div className="pal-group label">{t(GROUP_LABEL[g.id])}</div>
             {g.items.map((it) => {
               const idx = i++;
               return <Row key={it.key} item={it} idx={idx} active={idx === sel} onHover={setActive} />;
             })}
           </div>
         ))}
-        {q.trim() && !flat.length && <div className="pal-empty">Ничего не найдено по запросу «{q.trim()}»</div>}
+        {q.trim() && !flat.length && <div className="pal-empty">{t('overlays.palette.empty', { q: q.trim() })}</div>}
       </div>
       <div className="pal-foot mono">
-        <span>↑↓ выбор</span><span>Enter открыть</span><span>Shift+Enter играть</span><span>Ctrl+Enter в очередь</span><span>Esc закрыть</span>
+        <span>{t('overlays.palette.footNav')}</span><span>{t('overlays.palette.footOpen')}</span><span>{t('overlays.palette.footPlay')}</span><span>{t('overlays.palette.footQueue')}</span><span>{t('overlays.palette.footClose')}</span>
       </div>
     </OverlayFrame>
   );

@@ -139,7 +139,22 @@ export interface PlayerState {
   lastErrorPath: string | null;
   /** A slow source is still being opened: `status` is already 'playing' and `trackId` is the new track, but nothing is audible yet and `position` stands still. */
   loading: boolean;
+  /**
+   * What plays after the current track, in order: the user queue first (its first `UP_NEXT_QUEUE_MAX` entries), then
+   * the next `UP_NEXT_LEN` tracks of the context in play order — the engine's fixed shuffle order when shuffling,
+   * wrapping with repeat 'all'. A promise: `next()` and the natural track ends play exactly these while nothing is
+   * changed; every edit republishes it. Repeat 'one' and stop-after-current are ignored (show a note). Shorter near
+   * the end of the context; empty when no track is selected. May hold an id twice (queued twice, a short context on
+   * repeat). «The next n tracks» = `upNext.slice(0, n)`; the context part = `upNextContext()` (features/nowplaying/upNext.ts).
+   * `playUpNext(index, id)` plays an entry.
+   */
+  upNext: TrackId[];
 }
+
+/** How many context tracks `PlayerState.upNext` announces after the queue (riff-core `UP_NEXT_LEN`). */
+export const UP_NEXT_LEN = 5;
+/** At most this many queue entries lead `PlayerState.upNext` (riff-core `UP_NEXT_QUEUE_MAX`). */
+export const UP_NEXT_QUEUE_MAX = 100;
 
 /**
  * fileNotFound — the file is gone; unsupported — cannot be opened (format / no decoder);
@@ -156,6 +171,11 @@ export interface VizFrame {
   peakR: number;
   rmsL: number;
   rmsR: number;
+  /** Onset strength (positive log-spectral flux of the raw signal, ≈0 steady, 0.3–3 on hits; not auto-gained):
+   *  the strongest ≈5.8 ms hop since the previous frame — the beat pulse's input. Absent = derive from `bands`. */
+  onset?: number;
+  /** Same over the kick region (40–150 Hz). */
+  onsetLow?: number;
 }
 
 export interface EqState {
@@ -284,18 +304,26 @@ export type AnalyzePhase = 'idle' | 'tracks' | 'curves';
 /** Background analysis: loudness (computed ReplayGain for files without RG tags) + spectra (album Auto-EQ), one decode per file. */
 export interface AnalyzeProgress {
   running: boolean;
-  /** Tracks analysed / tracks needing analysis (in-library files without ReplayGain tags). */
+  /**
+   * THE overall progress of the pass: tracks fully analysed / all in-library tracks. «Fully analysed» = nothing
+   * left to do for the track (it has a current spectrum and its loudness is measured or not needed — the file has
+   * ReplayGain tags). Grows album by album; `done === total` exactly when no album is pending. Show this pair
+   * (features/settings/analyzeLine.ts); the pairs below are detail.
+   */
   done: number;
   total: number;
   /** "Artist — Album" being analysed, null when idle. */
   currentAlbum: string | null;
-  /** 'tracks' = decoding albums, 'curves' = computing the Auto-EQ curves. */
+  /** 'tracks' = decoding albums (`done` grows), 'curves' = computing the Auto-EQ curves (a moment), 'idle' = not running. */
   phase: AnalyzePhase;
-  /** In-library tracks with a spectrum / all in-library tracks. */
+  /** In-library tracks with a current spectrum / all in-library tracks (`spectraTotal === total`). */
   spectraDone: number;
   spectraTotal: number;
   /** Albums with an Auto-EQ curve. */
   curves: number;
+  /** Loudness alone: tracks measured / tracks that need measuring (files without ReplayGain tags — usually far fewer than `total`). Optional: detail only, absent from older snapshots. */
+  loudnessDone?: number;
+  loudnessTotal?: number;
 }
 
 /** Auto-EQ: off · preset by playlist (`Playlist.eqPreset`, UI side) · per-album tonal balance correction (backend). */
@@ -559,6 +587,12 @@ export interface Backend {
   pause(): Promise<void>;
   stop(): Promise<void>;
   next(): Promise<void>;
+  /**
+   * Play entry `index` of `PlayerState.upNext` now; ignored when that entry is no longer `trackId` (the list moved on).
+   * A context entry: the play order jumps there (the tracks before it count as skipped, `prev` walks back over them;
+   * the queue stays). A queue entry: it plays and leaves the queue.
+   */
+  playUpNext(index: number, trackId: TrackId): Promise<void>;
   /** >3 s into the track → restart, else previous. */
   prev(): Promise<void>;
   seek(seconds: number): Promise<void>;
@@ -634,6 +668,12 @@ export interface Backend {
   uiReady(): Promise<void>;
   /** Quit for real (also when «Закрывать в трей» is on). */
   quitApp(): Promise<void>;
+
+  // ---- language (src/i18n) ----
+  /** The user's Windows UI languages in preference order (BCP 47: ["de-DE", "en-US"]); test mode: `RIFF_TEST_LANG`. */
+  getSystemLocale(): Promise<string[]>;
+  /** The UI language in use + the `backend` dictionary for it (flat keys, English filled in): tray, toasts, taskbar, dialogs, errors. Not persisted by the backend. */
+  setUiLanguage(lang: string, strings: Record<string, string>): Promise<void>;
 
   on<K extends keyof BackendEvents>(event: K, cb: (payload: BackendEvents[K]) => void): Unsubscribe;
 }

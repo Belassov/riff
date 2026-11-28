@@ -5,17 +5,19 @@
  *
  * Beat pulse (user request; overrides the brief's "no glows" for this element only), setting
  * `wavePulse: off | soft | strong`, off only with Riff's «Анимации» switch (explicit choice beats OS reduced-motion):
- *   - beats are detected from the engine viz stream (wavePulse.ts: kick-weighted spectral flux + RMS rise,
- *     adaptive threshold, refractory) → envelope with ~10 ms attack and ~220 ms decay;
- *   - on a beat: a blurred `--acc` glow blooms behind the PLAYED part (strongest near the playhead), played bars
- *     in a ±40-bar region swell up to +35 % with a raised-cosine falloff, the playhead gets an accent halo, and
- *     the unplayed bars just ahead shimmer with the accent;
- *   - between beats the same region breathes with the live RMS.
+ *   - beats come from the shared detector (`beat.ts` → wavePulse.ts: the engine's onset strength, adaptive
+ *     threshold, refractory) → envelope with ~10 ms attack and ~220 ms decay;
+ *   - local, not a block: only ~18 bars behind and ~6 ahead of the playhead react, with an exponential falloff;
+ *     each bar follows its own spectrum band (a fixed hash of its index) plus a fixed per-bar jitter, so
+ *     neighbours differ and the shape moves with the music; between beats the same bars breathe with the RMS;
+ *   - on a beat (strong preset) a ripple runs back from the playhead through the played bars (≈110 bars/s,
+ *     ≈0.2 s), a blurred `--acc` glow blooms only on the last ~64 px before the playhead (fading out backwards),
+ *     the playhead gets an accent halo and the unplayed bars just ahead shimmer. Soft = smaller, no ripple.
  * The canvas overhangs the seekbar box by PAD px on every side so the glow isn't clipped; pointer events go to
  * the wrapper (the original box), so the hit area is unchanged.
  *
  * Perf: zero React renders per frame. Bars, glow (pre-blurred) and halo are pre-rendered layers rebuilt only on
- * size / theme / peaks change; a pulsing frame = 3–5 drawImage() + ≤81 fillRect (≈0.1–0.3 ms). Without pulse the
+ * size / theme / peaks change; a pulsing frame = 3–11 drawImage() + ≤ 33 fillRect (≈0.1–0.2 ms). Without pulse the
  * frame is skipped unless the playhead moved a device pixel. The rAF tick runs only while playing, hovering,
  * dragging or while an envelope is still decaying.
  */
@@ -25,46 +27,44 @@ import type { TrackId } from '@/api/types';
 import { addTick, fitCanvas, onThemeChange, palette, type CanvasSize, type Palette } from '@/lib/canvas';
 import { motionOn } from '@/lib/motion';
 import { formatTime } from '@/lib/format';
-import { getPosition, usePlayer, vizRef } from '@/store/player';
+import { getPosition, usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
 import { useVizStream } from '@/features/nowplaying/vizStream';
-import { PulseDetector } from './wavePulse';
+import { beatState, type BeatState } from './beat';
 import { BAR_STEP, BAR_W, barCount, cachedWaveform, fracAt, loadWaveform, resamplePeaks, setScrub } from './waveData';
 
 // ------------------------------------------------------------------ tuning (all the knobs in one place)
+// (beat detection itself: `PULSE_TUNING` in wavePulse.ts)
 const WAVE_PULSE = {
-  // --- beat detection (replayed on real `riff-play --viz-dump` CSVs: metal / Aphex / acoustic / electro / hip-hop
-  //     → 80–116 beats/min, envelope > 0.3 for 26–49 % of the time)
-  detect: {
-    lowBands: 10, // bands 0..9 ≈ 31–150 Hz = kick region
-    lowWeight: 2, // kick flux weight vs. the rest of the spectrum
-    rmsWeight: 2, // weight of the positive RMS rise
-    thresholdK: 3, // threshold = running mean + K × running deviation
-    floor: 0.06, // absolute minimum onset strength
-    adaptTau: 1.5, // threshold memory, s
-    refractory: 0.25, // min time between beats, s
-    attack: 0.01, // envelope attack, s
-    decay: 0.22, // envelope decay, s
-    breatheTau: 0.1, // continuous RMS follower, s
-  },
-  /** Bars on each side of the playhead that swell (raised-cosine falloff). */
-  region: 40,
+  /** Bars behind / ahead of the playhead that react, and their exponential falloff lengths (bars). */
+  back: 18,
+  ahead: 6,
+  fallBack: 5,
+  fallAhead: 2,
   /** Max extra bar height on a full-strength beat (×, strong preset). */
-  swell: 0.35,
+  swell: 0.42,
   /** Extra bar height from the continuous RMS (×, strong preset). */
-  breathe: 0.12,
-  /** Unplayed bars ahead of the playhead that shimmer (fraction of `region`) and max accent alpha. */
-  shimmerSpan: 0.4,
+  breathe: 0.1,
+  /** Per-bar variation: share of a bar's amplitude that follows its own spectrum band (0 = all bars alike) and
+   *  the spread of the fixed per-bar jitter (±). */
+  vary: 0.7,
+  jitter: 0.2,
+  /** Ripple from the playhead back through the played bars on each beat: speed (bars/s), half-width (bars), life
+   *  (s), height (× of a bar), farthest bar it reaches. Only from `rippleMin` intensity up (strong preset). */
+  ripple: { speed: 110, width: 2.2, life: 0.22, height: 0.5, reach: 26 },
+  rippleMin: 0.75,
+  /** Unplayed bars ahead of the playhead that shimmer: max accent alpha. */
   shimmer: 0.55,
   /** Glow: blur radius (CSS px) and peak alpha, per mode (light themes: tighter + stronger). */
   glowDark: { blur: 6, alpha: 0.85 },
   glowLight: { blur: 3, alpha: 1 },
-  /** Extra glow on the last `nearPx` CSS px before the playhead. */
-  nearPx: 90,
+  /** The glow covers only the last `nearPx` CSS px before the playhead, fading out backwards in `glowSteps`. */
+  nearPx: 64,
+  glowSteps: 8,
   /** Playhead halo: blur radius (CSS px) and peak alpha. */
   halo: { blur: 5, alpha: 0.9 },
   /** Intensity presets multiply every amplitude above. */
-  intensity: { off: 0, soft: 0.5, strong: 1 } as Record<'off' | 'soft' | 'strong', number>,
+  intensity: { off: 0, soft: 0.55, strong: 1 } as Record<'off' | 'soft' | 'strong', number>,
   /** Canvas overhang (CSS px) so the glow isn't clipped: normal / compact (mini player). */
   pad: 8,
   padCompact: 6,
@@ -72,23 +72,8 @@ const WAVE_PULSE = {
   compactScale: 0.8,
 };
 
-// One detector shared by every waveform (only one is mounted at a time, but keep it frame-idempotent).
-const detector = new PulseDetector(WAVE_PULSE.detect);
-if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { riffPulse: unknown }).riffPulse = { detector, vizRef };
-let lastVizAt = 0, lastStep = 0;
-function updatePulse(now: number, enabled: boolean) {
-  if (now === lastStep) return;
-  const dt = lastStep ? Math.min(0.1, (now - lastStep) / 1000) : 1 / 60;
-  lastStep = now;
-  const f = vizRef.frame;
-  const live = enabled && !!f && usePlayer.getState().status === 'playing' && performance.now() - vizRef.at < 250;
-  if (live && vizRef.at !== lastVizAt) {
-    detector.frame(f, lastVizAt ? (vizRef.at - lastVizAt) / 1000 : 1 / 60);
-    lastVizAt = vizRef.at;
-  }
-  if (!enabled) { detector.reset(); return; }
-  detector.step(dt, live);
-}
+/** Fixed pseudo-random 0..1 per bar index (same bar → same value on every frame and redraw). */
+const hash = (i: number, salt: number) => { const v = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453; return v - Math.floor(v); };
 
 // The user's explicit «Пульсация дорожки» choice wins over the OS reduced-motion hint (Windows reports it
 // whenever system animation effects are off); only Riff's own «Анимации» switch turns the pulse off globally.
@@ -122,6 +107,11 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
     // hover preview line fades in/out (~40 ms τ) instead of popping
     let hoverA = 0, hoverDrawX = -1, lastHoverA = -1, lastT = 0;
     let pulseOn = false;
+    // beat state of the current frame (null while the pulse is off), animation time, ripples in flight
+    let bs: BeatState | null = null, nowMs = 0, seenBeats = -1;
+    const ripples: { t0: number; s: number }[] = [];
+    // per bar: the spectrum band it follows and its fixed jitter (rebuilt with the layers)
+    let barBand: Uint8Array | null = null, barJit: Float32Array | null = null;
 
     /** Seekbar box in CSS px (the canvas overhangs it by PAD on every side). */
     const W = () => Math.max(0, size.w - 2 * PAD), H = () => Math.max(0, size.h - 2 * PAD);
@@ -137,6 +127,8 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
       light = document.documentElement.dataset.mode === 'light';
       const n = barCount(w);
       bars = peaks ? resamplePeaks(peaks, n) : null;
+      barBand = new Uint8Array(n); barJit = new Float32Array(n);
+      for (let i = 0; i < n; i++) { barBand[i] = 1 + Math.floor(hash(i, 1) * 32); barJit[i] = 1 + WAVE_PULSE.jitter * (2 * hash(i, 2) - 1); }
       pc.fillStyle = P.acc; rc.fillStyle = P.mu; rc.globalAlpha = 0.38;
       // Snap bars to device pixels so 2px bars stay crisp at 125/150 % scaling.
       const bw = Math.max(1, Math.round(BAR_W * dpr)), o = Math.round(PAD * dpr);
@@ -177,8 +169,8 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
       const px = o + Math.round(x * dpr);
       const hv = hoverA > 0 && hoverDrawX >= 0 ? o + Math.round(hoverDrawX * dpr) : -1;
       const k = pulseIntensity() * scale;
-      const env = detector.env * k, br = detector.breathe * k;
-      pulseOn = k > 0 && (env > 0 || br > 0);
+      const env = bs ? bs.env * k : 0, br = bs ? bs.breathe * k : 0;
+      pulseOn = k > 0 && (env > 0 || br > 0 || ripples.length > 0);
       if (!dirty && !pulseOn && px === lastPx && hv === lastHover && hoverA === lastHoverA) return;
       dirty = false; lastPx = px; lastHover = hv; lastHoverA = hoverA;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -188,28 +180,44 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
       if (trackId == null) { ctx.fillStyle = P.line; ctx.fillRect(o, Math.round(ch / 2), cw - 2 * o, Math.max(1, Math.round(dpr))); return; }
       if (px < cw) ctx.drawImage(rest, px, 0, cw - px, ch, px, 0, cw - px, ch);
       if (px > 0) ctx.drawImage(played, 0, 0, Math.min(px, cw), ch, 0, 0, Math.min(px, cw), ch);
-      if (pulseOn && bars) drawPulse(P, x, px, env, br);
+      if (pulseOn && bars && bs) drawPulse(P, x, px, env, br, k, bs);
       const ph = Math.max(2, Math.round(2 * dpr));
       ctx.fillStyle = P.tx;
       ctx.fillRect(Math.max(o, Math.min(cw - o - ph, px - (ph >> 1))), o, ph, ch - 2 * o);
       if (hv >= 0) { ctx.globalAlpha = 0.5 * hoverA; ctx.fillRect(hv, o, Math.max(1, Math.round(dpr)), ch - 2 * o); ctx.globalAlpha = 1; }
     };
 
-    /** Swell + shimmer around the playhead, glow behind the played part, halo on the playhead. */
-    const drawPulse = (P: Palette, x: number, px: number, env: number, br: number) => {
-      const b = bars!, { dpr } = size, h = H(), ch = canvas.height, o = Math.round(PAD * dpr);
-      const R = WAVE_PULSE.region, c = Math.floor(x / BAR_STEP);
+    /** Local swell (per-bar varied) + ripple + shimmer around the playhead, glow just behind it, halo on it. */
+    const drawPulse = (P: Palette, x: number, px: number, env: number, br: number, k: number, st: BeatState) => {
+      const b = bars!, band = barBand!, jit = barJit!, spec = st.spectrum, { dpr } = size, h = H(), ch = canvas.height, o = Math.round(PAD * dpr);
+      const W = WAVE_PULSE, c = Math.floor(x / BAR_STEP);
       const bw = Math.max(1, Math.round(BAR_W * dpr));
-      const amp = WAVE_PULSE.swell * env + WAVE_PULSE.breathe * br;
-      const shimmerBars = Math.max(1, Math.round(R * WAVE_PULSE.shimmerSpan));
+      const amp = W.swell * env + W.breathe * br;
       const maxH = h + 2 * PAD * 0.75;
-      for (let d = -R; d <= R; d++) {
+      // ripples in flight: front position (bars behind the playhead) and height
+      const rp = W.ripple;
+      let r0f = -1e9, r0a = 0, r1f = -1e9, r1a = 0;
+      for (let j = 0; j < ripples.length; j++) {
+        const age = (nowMs - ripples[j].t0) / 1000;
+        const f = rp.speed * age, a = rp.height * ripples[j].s * k * Math.exp(-age / (0.5 * rp.life)) * (1 - age / rp.life);
+        if (a <= 0) continue;
+        if (j === ripples.length - 1) { r0f = f; r0a = a; } else { r1f = f; r1a = a; }
+      }
+      const reach = r0a > 0 || r1a > 0 ? Math.max(W.back, rp.reach) : W.back;
+      const iw = 1 / (2 * rp.width * rp.width);
+      for (let d = -reach; d <= W.ahead; d++) {
         const i = c + d;
         if (i < 0 || i >= b.length) continue;
-        const fall = 0.5 * (1 + Math.cos((Math.PI * d) / R));
-        const grow = amp * fall;
-        const ahead = d > 0 && d <= shimmerBars;
-        const sh = ahead ? WAVE_PULSE.shimmer * env * (1 - d / (shimmerBars + 1)) : 0;
+        // this bar's own band (auto-gained 0..1, ≈0.45 average) → 0..1 liveliness
+        const lvl = Math.max(0, Math.min(1, spec[band[i]] * 1.6 - 0.3));
+        const vary = (1 - W.vary + W.vary * lvl) * jit[i];
+        const fall = d <= 0 ? (d >= -W.back ? Math.exp(d / W.fallBack) : 0) : Math.exp(-d / W.fallAhead);
+        let grow = amp * fall * vary;
+        if (d <= 0) {
+          const q0 = -d - r0f, q1 = -d - r1f;
+          grow += (r0a * Math.exp(-q0 * q0 * iw) + r1a * Math.exp(-q1 * q1 * iw)) * (0.55 + 0.45 * lvl);
+        }
+        const sh = d > 0 ? W.shimmer * env * Math.exp(-(d - 1) / W.fallAhead) * (0.5 + 0.5 * lvl) : 0;
         if (grow < 0.01 && sh < 0.02) continue;
         const base = Math.max(2, b[i] * h), bh = Math.min(maxH, base * (1 + grow) + 3 * grow);
         const bx = o + Math.round(i * BAR_STEP * dpr), y = o + Math.round(((h - bh) / 2) * dpr), hh = Math.max(1, Math.round(bh * dpr));
@@ -220,21 +228,23 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
         ctx.fillRect(bx, y, bw, hh);
         if (!playedBar && sh > 0.02) { ctx.fillStyle = P.acc; ctx.globalAlpha = Math.min(0.9, sh); ctx.fillRect(bx, y, bw, hh); }
       }
-      // Glow behind what's already drawn (destination-over): whole played part, stronger near the playhead.
-      const g = light ? WAVE_PULSE.glowLight : WAVE_PULSE.glowDark;
+      // Glow behind what's already drawn (destination-over), only just behind the playhead, fading backwards.
+      const g = light ? W.glowLight : W.glowDark;
       const gEnv = Math.min(1, env + 0.25 * br);
       if (gEnv > 0.01 && px > 0) {
-        const gx = Math.min(px + o, canvas.width);
+        const gx = Math.min(px + o, canvas.width), near = Math.round(W.nearPx * dpr), n = W.glowSteps;
         ctx.globalCompositeOperation = 'destination-over';
-        ctx.globalAlpha = g.alpha * gEnv * 0.45;
-        ctx.drawImage(glow, 0, 0, gx, ch, 0, 0, gx, ch);
-        const near = Math.max(0, px - Math.round(WAVE_PULSE.nearPx * dpr));
-        ctx.globalAlpha = g.alpha * gEnv * 0.55;
-        ctx.drawImage(glow, near, 0, gx - near, ch, near, 0, gx - near, ch);
+        for (let s = 0; s < n; s++) {
+          const x1 = Math.max(0, gx - Math.round((near * s) / n)), x0 = Math.max(0, gx - Math.round((near * (s + 1)) / n));
+          if (x1 <= x0) break;
+          const f = 1 - (s + 0.5) / n;
+          ctx.globalAlpha = g.alpha * gEnv * f * f;
+          ctx.drawImage(glow, x0, 0, x1 - x0, ch, x0, 0, x1 - x0, ch);
+        }
         ctx.globalCompositeOperation = 'source-over';
       }
       // Playhead halo (screen in dark themes = brightens; plain alpha on light backgrounds).
-      const hA = WAVE_PULSE.halo.alpha * Math.min(1, env + 0.2 * br);
+      const hA = W.halo.alpha * Math.min(1, env + 0.2 * br);
       if (hA > 0.01) {
         ctx.globalCompositeOperation = light ? 'source-over' : 'screen';
         ctx.globalAlpha = hA;
@@ -247,7 +257,19 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
     const step = (now: number) => {
       const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 1 / 60;
       lastT = now;
-      updatePulse(now, pulseIntensity() > 0);
+      nowMs = now;
+      const k = pulseIntensity() * scale;
+      bs = k > 0 ? beatState(now) : null;
+      if (!bs) ripples.length = 0;
+      else {
+        // a new beat → a ripple (strong preset); drop the finished ones
+        if (seenBeats >= 0 && bs.beats !== seenBeats && bs.live && k >= WAVE_PULSE.rippleMin * scale && motionOn()) {
+          if (ripples.length >= 3) ripples.shift();
+          ripples.push({ t0: now, s: bs.strength });
+        }
+        while (ripples.length && now - ripples[0].t0 > WAVE_PULSE.ripple.life * 1000) ripples.shift();
+      }
+      seenBeats = bs ? bs.beats : -1;
       const want = hoverX >= 0 && dragX < 0 ? 1 : 0;
       if (hoverX >= 0) hoverDrawX = hoverX;
       hoverA = motionOn() ? hoverA + (want - hoverA) * (1 - Math.exp(-dt / 0.04)) : want;

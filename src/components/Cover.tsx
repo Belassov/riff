@@ -1,11 +1,14 @@
 /**
- * Album cover: real image when available (served by backend, lazy + async decode),
+ * Album cover: real image when available (served by backend, lazy + async decode; the thumbnail bucket comes from
+ * lib/thumb.ts and loaded files are kept "the same image" across re-mounts by lib/coverKeep.ts — both are about memory),
  * otherwise the procedural poster placeholder from the design (palette slot --cvN, halftone, text).
  * Poster text shows only when size ≥ 100px; tiny covers show initials.
  */
 import { memo, useState } from 'react';
 import { api } from '@/api';
 import { coverSlot, initials } from '@/lib/format';
+import { keepCover } from '@/lib/coverKeep';
+import { thumbSize } from '@/lib/thumb';
 import './cover.css';
 
 export interface CoverProps {
@@ -25,9 +28,9 @@ export const Cover = memo(function Cover({ coverKey, size, artist = '', album = 
   const slot = coverSlot(album || artist || '?');
   // Fixed covers get px padding from their own size (a % padding would resolve against the PARENT width).
   const style = fluid ? undefined : { width: size, height: size, padding: Math.round(size * 0.08) };
-  const src = coverKey && failed !== coverKey ? api.coverUrl(coverKey, Math.ceil(size * (window.devicePixelRatio || 1))) : '';
+  const src = coverKey && failed !== coverKey ? api.coverUrl(coverKey, thumbSize(size)) : '';
   if (src) {
-    return <img className={`cover ${className ?? ''}`} style={style} src={src} loading="lazy" decoding="async" alt="" onError={() => setFailed(coverKey)} draggable={false} />;
+    return <img className={`cover ${className ?? ''}`} style={style} src={src} loading="lazy" decoding="async" alt="" onLoad={(e) => keepCover(e.currentTarget)} onError={() => setFailed(coverKey)} draggable={false} />;
   }
   const big = size >= 100;
   const dot = size >= 240 ? 7 : size >= 100 ? 6 : 5;

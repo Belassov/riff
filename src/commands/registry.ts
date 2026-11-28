@@ -6,25 +6,45 @@
  * Add a command: put it in the feature's `commands.ts` and `registerCommands([...])` there;
  * import that file from src/commands/index.ts.
  */
+import { getLang, inEnglish, t } from '@/i18n';
+
 export interface Command {
   /** Stable id, 'group.action' (e.g. 'player.togglePlay'). Used for hotkey overrides. */
   id: string;
-  /** Russian label shown in Ctrl+K and the hotkeys screen. */
-  title: string;
-  /** Palette group/section. */
-  group: 'Воспроизведение' | 'Навигация' | 'Плейлист' | 'Вид' | 'Звук' | 'Библиотека' | 'Приложение';
+  /**
+   * Label shown in Ctrl+K and the hotkeys screen: `() => t('…')` so it follows the UI language (read through
+   * `commandTitle`). A plain string only for names that are data (a playlist's name …).
+   */
+  title: Text;
+  /** Palette group/section (label: `commandGroupLabel`). */
+  group: CommandGroup;
   /** Default key combos, e.g. ['Space'], ['Ctrl+K'], ['Ctrl+ArrowRight']. Format: Ctrl+Shift+Alt+<KeyboardEvent.key | code-ish>. */
   keys?: string[];
   /** Fire even when focus is in a text input (e.g. Escape, Ctrl+K). */
   global?: boolean;
   /** Hide from palette (e.g. arrow navigation). */
   hidden?: boolean;
-  /** Extra search words for the palette. */
-  keywords?: string;
+  /** Extra search words for the palette (current language; the English title + keywords are searched as well). */
+  keywords?: Text;
   /** Return false to disable (greyed / not run). */
   enabled?: () => boolean;
   run: () => void | Promise<void>;
 }
+
+export type CommandGroup = 'playback' | 'navigation' | 'playlist' | 'view' | 'sound' | 'library' | 'app';
+/** A string, or a function returning it in the current language. */
+export type Text = string | (() => string);
+const text = (v: Text | undefined) => (typeof v === 'function' ? v() : v ?? '');
+
+/** The command's title in the current UI language. */
+export const commandTitle = (c: Command) => text(c.title);
+/** Palette search words: current language + English (title, keywords) so «settings» finds «Настройки» everywhere. */
+export function commandSearchText(c: Command): { title: string; keywords: string; group: string; english: string } {
+  const title = text(c.title), keywords = text(c.keywords), group = commandGroupLabel(c.group);
+  const english = getLang() === 'en' ? '' : inEnglish(() => `${text(c.title)} ${text(c.keywords)}`);
+  return { title, keywords, group, english };
+}
+export const commandGroupLabel = (g: CommandGroup) => t(`common.cmdGroup.${g}`);
 
 const commands = new Map<string, Command>();
 let overrides: Record<string, string[]> = {};
@@ -58,7 +78,7 @@ const PUNCT_CODE: Record<string, string> = {
  */
 const KEY_ALIAS: Record<string, string> = {
   '?': '/', '<': ',', '>': '.', ':': ';', '"': "'", '{': '[', '}': ']', '|': '\\', '_': '-', '+': '=', '~': '`',
-  'Б': ',', 'Ю': '.', 'Ж': ';', 'Э': "'", 'Х': '[', 'Ъ': ']', 'Ё': '`',
+  'Б': ',', 'Ю': '.', 'Ж': ';', 'Э': "'", 'Х': '[', 'Ъ': ']', 'Ё': '`', // i18n-ok: keyboard-layout alias table
 };
 
 /** Canonical form of a stored / default combo: «Shift+?» → «Shift+/», «Ctrl++» → «Ctrl+=», «Ctrl+Б» → «Ctrl+,». */
@@ -89,7 +109,7 @@ export function comboFromEvent(e: KeyboardEvent): string {
 export function prettyCombo(c: string): string {
   // «Shift+/» reads better as the character it types; a trailing «+=» key keeps its sign.
   const m = /^(.*\+)?(.+)$/.exec(c.replace(/Shift\+\/$/, 'Shift+?'));
-  const key = (m?.[2] ?? c).replace('ArrowRight', '→').replace('ArrowLeft', '←').replace('ArrowUp', '↑').replace('ArrowDown', '↓').replace('Space', 'Пробел').replace('Escape', 'Esc');
+  const key = (m?.[2] ?? c).replace('ArrowRight', '→').replace('ArrowLeft', '←').replace('ArrowUp', '↑').replace('ArrowDown', '↓').replace('Space', t('common.key.space')).replace('Escape', 'Esc');
   return (m?.[1] ?? '').replace(/\+/g, ' ') + key;
 }
 

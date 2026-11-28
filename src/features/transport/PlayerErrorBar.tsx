@@ -5,11 +5,13 @@
  */
 import { memo, useEffect } from 'react';
 import { Icon } from '@/components/Icon';
+import { useT } from '@/i18n';
 import { openSettings } from '@/features/overlays/settingsNav';
 import { useAudio } from '@/store/audio';
 import { dismissDeviceError, retryInSharedMode, retryPlayback, useDeviceError } from './playerErrors';
 
 export const PlayerErrorBar = memo(function PlayerErrorBar() {
+  const t = useT();
   const error = useDeviceError((s) => s.error);
   const exclusive = useAudio((s) => s.s?.mode === 'exclusive');
   useEffect(() => { if (error) void useAudio.getState().load(); }, [error]);
@@ -18,10 +20,10 @@ export const PlayerErrorBar = memo(function PlayerErrorBar() {
     <div className="tr-alert" role="alert" data-kind={error.kind}>
       <Icon name="warning" size={15} />
       <span className="tr-alert-text ellipsis" title={error.text}>{error.text}</span>
-      <button className="tr-alert-btn" onClick={retryPlayback}>Повторить</button>
-      {exclusive && <button className="tr-alert-btn" title="Переключить вывод в общий режим (через микшер Windows) и повторить" onClick={() => void retryInSharedMode()}>Общий режим</button>}
-      <button className="tr-alert-btn tr-alert-link" onClick={() => openSettings('sound')}>Настройки звука</button>
-      <button className="tr-alert-x" title="Скрыть" aria-label="Скрыть" onClick={dismissDeviceError}><Icon name="close" size={14} /></button>
+      <button className="tr-alert-btn" onClick={retryPlayback}>{t('common.action.retry')}</button>
+      {exclusive && <button className="tr-alert-btn" title={t('player.errorBar.sharedTip')} onClick={() => void retryInSharedMode()}>{t('player.errorBar.shared')}</button>}
+      <button className="tr-alert-btn tr-alert-link" onClick={() => openSettings('sound')}>{t('player.errorBar.soundSettings')}</button>
+      <button className="tr-alert-x" title={t('player.errorBar.hide')} aria-label={t('player.errorBar.hide')} onClick={dismissDeviceError}><Icon name="close" size={14} /></button>
     </div>
   );
 });

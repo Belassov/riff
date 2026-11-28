@@ -3,6 +3,7 @@
  * replaced by live Web API search results once they arrive (debounced, own slot so the palette
  * never changes the Spotify view's search page).
  */
+import { t as tr } from '@/i18n';
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { Track, TrackId } from '@/api/types';
@@ -65,7 +66,7 @@ function trackItem(t: Track, all: TrackId[]): PaletteItem {
       close();
       if (ctrl) { void A.enqueue([t.id]); return; }
       const i = Math.max(0, all.indexOf(t.id));
-      void A.playTracks(all.length ? all : [t.id], i, spSourceId('search'), 'Поиск Spotify');
+      void A.playTracks(all.length ? all : [t.id], i, spSourceId('search'), tr('spotify.list.search'));
     },
   };
 }
@@ -83,7 +84,7 @@ export function spotifyPaletteItems(query: string): PaletteItem[] {
     for (const a of r.albums.slice(0, 2)) {
       const k = `album:${a.id}`;
       items.push({
-        key: `sp-a${a.id}`, primary: a.name, secondary: `Альбом Spotify · ${a.artist}${a.year ? ` · ${a.year}` : ''}`, right: a.total ? tracksWord(a.total) : '',
+        key: `sp-a${a.id}`, primary: a.name, secondary: tr('spotify.palette.album', { artist: a.artist, year: a.year ? ` · ${a.year}` : '' }), right: a.total ? tracksWord(a.total) : '',
         thumb: { kind: 'cover', coverKey: a.coverKey, artist: a.artist, album: a.name },
         run: ({ shift, ctrl }) => { close(); nameList(k, 'album', a.name, a.artist); if (shift || ctrl) void playSpotifyList(k); else openSpotifyList(k); },
       });
@@ -91,7 +92,7 @@ export function spotifyPaletteItems(query: string): PaletteItem[] {
     for (const p of r.playlists.slice(0, 2)) {
       const k = `playlist:${p.id}`;
       items.push({
-        key: `sp-p${p.id}`, primary: p.name, secondary: `Плейлист Spotify · ${p.owner}`, right: p.total ? tracksWord(p.total) : '',
+        key: `sp-p${p.id}`, primary: p.name, secondary: tr('spotify.palette.playlist', { owner: p.owner }), right: p.total ? tracksWord(p.total) : '',
         thumb: { kind: 'cover', coverKey: p.coverKey, artist: p.owner, album: p.name },
         run: ({ shift, ctrl }) => { close(); nameList(k, 'playlist', p.name); if (shift || ctrl) void playSpotifyList(k); else openSpotifyList(k); },
       });

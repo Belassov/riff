@@ -7,6 +7,7 @@
  */
 import { memo, useEffect, useRef } from 'react';
 import { addTick } from '@/lib/canvas';
+import { useT } from '@/i18n';
 import { formatTime } from '@/lib/format';
 import { getPosition, usePlayer } from '@/store/player';
 import { isRemaining, onTimeMode, toggleRemaining } from './timeMode';
@@ -15,6 +16,7 @@ import { onScrub, scrub } from './waveData';
 type Kind = 'position' | 'duration';
 
 export const TimeText = memo(function TimeText({ kind = 'position', className }: { kind?: Kind; className?: string }) {
+  const t = useT();
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const el = ref.current!;
@@ -43,7 +45,7 @@ export const TimeText = memo(function TimeText({ kind = 'position', className }:
   }, [kind]);
   if (kind === 'duration') {
     return (
-      <span ref={ref} className={`tt-toggle ${className ?? ''}`} role="button" tabIndex={-1} title="Длительность / оставшееся время (клик)"
+      <span ref={ref} className={`tt-toggle ${className ?? ''}`} role="button" tabIndex={-1} title={t('player.time.toggleTip')}
         onClick={toggleRemaining}>0:00</span>
     );
   }

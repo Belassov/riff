@@ -12,6 +12,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Track, TrackId, Unsubscribe } from './types';
 import { mockExtraTracks } from './mockExtra';
+import { lower, t } from '@/i18n';
 
 export interface SpUser { id: string; name: string; product: string | null; country: string | null; coverKey: string | null }
 
@@ -118,8 +119,8 @@ const MOCK_SONGS: Array<[string, string, string, number, number]> = [
   ['Portishead', 'Glory Box', 'Dummy', 1994, 301], ['Tame Impala', 'Let It Happen', 'Currents', 2015, 467],
   ['Tame Impala', 'The Less I Know the Better', 'Currents', 2015, 216], ['Daft Punk', 'Instant Crush', 'Random Access Memories', 2013, 337],
   ['Daft Punk', 'Get Lucky', 'Random Access Memories', 2013, 369], ['Muse', 'Hysteria', 'Absolution', 2003, 227],
-  ['Muse', 'Time Is Running Out', 'Absolution', 2003, 237], ['Земфира', 'Хочешь?', 'Земфира', 1999, 240],
-  ['Кино', 'Группа крови', 'Группа крови', 1988, 285], ['Кино', 'Кукушка', 'Чёрный альбом', 1990, 401],
+  ['Muse', 'Time Is Running Out', 'Absolution', 2003, 237], ['Земфира', 'Хочешь?', 'Земфира', 1999, 240], // i18n-ok: demo data
+  ['Кино', 'Группа крови', 'Группа крови', 1988, 285], ['Кино', 'Кукушка', 'Чёрный альбом', 1990, 401], // i18n-ok: demo data
   ['The Weeknd', 'Blinding Lights', 'After Hours', 2020, 200], ['Arctic Monkeys', 'Do I Wanna Know?', 'AM', 2013, 272],
   ['Arctic Monkeys', 'R U Mine?', 'AM', 2013, 201], ['Gorillaz', 'Feel Good Inc.', 'Demon Days', 2005, 222],
   ['Gorillaz', 'DARE', 'Demon Days', 2005, 245], ['Röyksopp', 'Eple', 'Melody A.M.', 2001, 220],
@@ -150,8 +151,8 @@ function createMockSpotify(): SpotifyBackend {
   for (const t of tracks) mockExtraTracks.set(t.id, t);
   const pick = (seed: number, n: number) => Array.from({ length: n }, (_, k) => tracks[(seed * 7 + k * 5) % tracks.length].id);
   const playlists: SpPlaylist[] = [
-    ['Discover Weekly', 'Spotify', false, 18], ['Ночной трип', 'Demo', true, 14], ['Тренировка', 'Demo', true, 11],
-    ['Chill Electronica', 'Spotify', false, 20], ['Русский рок', 'Demo', true, 9], ['Release Radar', 'Spotify', false, 16],
+    ['Discover Weekly', 'Spotify', false, 18], ['Ночной трип', 'Demo', true, 14], ['Тренировка', 'Demo', true, 11], // i18n-ok: demo data
+    ['Chill Electronica', 'Spotify', false, 20], ['Русский рок', 'Demo', true, 9], ['Release Radar', 'Spotify', false, 16], // i18n-ok: demo data
   ].map(([name, owner, own, total], i) => ({ id: `mockpl${i}`, name: name as string, owner: owner as string, own: own as boolean, description: '', coverKey: null, total: total as number, snapshotId: 's1' }));
   const lists = new Map<string, TrackId[]>(playlists.map((p, i) => [`playlist:${p.id}`, pick(i + 1, p.total)]));
   lists.set('saved', tracks.map((t) => t.id));
@@ -160,12 +161,12 @@ function createMockSpotify(): SpotifyBackend {
     lists.set(`album:mockal${-id}`, ts.map((t) => t.id));
     return { id: `mockal${-id}`, name, artist: ts[0].artist, year: ts[0].year, coverKey: null, total: ts.length };
   });
-  const need = () => { if (!st.loggedIn) throw new Error('Spotify: вход не выполнен'); };
+  const need = () => { if (!st.loggedIn) throw new Error(t('spotify.err.notLoggedIn')); };
   const listOf = (key: string): SpList => {
     const ids = lists.get(key) ?? (key.startsWith('artist:') ? tracks.filter((t) => `artist:${t.artist}` === key.replace('artist:mockar-', 'artist:')).map((t) => t.id) : []);
     return { key, trackIds: ids, tracks: ids.map((id) => tracks[-id - 1]), fetchedAt: Date.now(), refreshing: false };
   };
-  const lower = (s: string) => s.toLocaleLowerCase('ru');
+  
 
   return {
     setEnabled: async () => {},
@@ -174,7 +175,7 @@ function createMockSpotify(): SpotifyBackend {
       st.loggingIn = true; st.error = null; emit({ kind: 'status' });
       const ok = await Promise.race([wait(1500).then(() => true), new Promise<boolean>((r) => { loginAbort = () => r(false); })]);
       loginAbort = null; st.loggingIn = false;
-      if (!ok) { st.error = 'вход отменён'; emit({ kind: 'status' }); throw new Error('вход отменён'); }
+      if (!ok) { st.error = t('spotify.err.loginCancelled'); emit({ kind: 'status' }); throw new Error(t('spotify.err.loginCancelled')); }
       if (ownClient) st.clientIdConnected = true;
       else { st.loggedIn = true; st.user = user; st.streaming = 'ready'; try { localStorage.setItem('riff-mock-spotify', '1'); } catch { /* ignore */ } }
       emit({ kind: 'status' });
@@ -188,7 +189,7 @@ function createMockSpotify(): SpotifyBackend {
     },
     setClientId: async (id) => {
       const v = id?.trim() || null;
-      if (v && !/^[0-9a-fA-F]{32}$/.test(v)) throw new Error('Client ID — это 32 шестнадцатеричных символа');
+      if (v && !/^[0-9a-fA-F]{32}$/.test(v)) throw new Error(t('spotify.err.clientId'));
       st.clientId = v; st.clientIdConnected = false; emit({ kind: 'status' });
     },
     setBitrate: async (kbps) => { st.bitrate = kbps; emit({ kind: 'status' }); },

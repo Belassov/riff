@@ -1,30 +1,34 @@
 /** Listening commands: radio by track, queue → playlist, add the playing track to a playlist, shuffle flavour, auto-continue, crossfeed. */
 import type { CrossfeedLevel, ShuffleMode } from '@/api/types';
 import { registerCommands, type Command } from '@/commands/registry';
-import { CROSSFEED, SHUFFLE_MODES } from './labels';
+import { lower, t } from '@/i18n';
+import { crossfeedLabel, shuffleModeLabel } from './labels';
 import { usePlayer } from '@/store/player';
 import { addCurrentToPlaylist, currentTrackId, playRadio, saveQueueAsPlaylist, setCrossfeed, setShuffleMode, toggleAutoContinue } from './actions';
 
+const MODES: ShuffleMode[] = ['random', 'smart', 'albums'];
+const LEVELS: CrossfeedLevel[] = ['off', 'light', 'medium', 'strong'];
+
 registerCommands([
   {
-    id: 'player.radio', title: 'Радио по треку (похожие на текущий)', group: 'Воспроизведение', keywords: 'radio похожие similar микс mix станция',
+    id: 'player.radio', title: () => t('listening.cmd.radio'), group: 'playback', keywords: () => t('listening.cmd.radioKw'),
     enabled: () => currentTrackId() != null, run: () => { const id = currentTrackId(); if (id != null) return playRadio(id); },
   },
-  { id: 'player.autoContinue', title: 'Автопродолжение похожими вкл/выкл', group: 'Воспроизведение', keywords: 'radio радио похожие autoplay автоплей продолжать', run: toggleAutoContinue },
-  ...SHUFFLE_MODES.map(([mode, label]: [ShuffleMode, string]): Command => ({
-    id: `player.shuffleMode.${mode}`, title: `Перемешивание: ${label.toLowerCase()}`, group: 'Воспроизведение', keywords: 'shuffle перемешать умное smart альбомами albums случайное random',
+  { id: 'player.autoContinue', title: () => t('listening.cmd.autoContinue'), group: 'playback', keywords: () => t('listening.cmd.autoContinueKw'), run: toggleAutoContinue },
+  ...MODES.map((mode): Command => ({
+    id: `player.shuffleMode.${mode}`, title: () => t('listening.cmd.shuffleMode', { mode: lower(shuffleModeLabel(mode)) }), group: 'playback', keywords: () => t('listening.cmd.shuffleModeKw'),
     run: () => setShuffleMode(mode),
   })),
   {
-    id: 'queue.saveAsPlaylist', title: 'Очередь → плейлист', group: 'Плейлист', keywords: 'queue сохранить очередь save',
+    id: 'queue.saveAsPlaylist', title: () => t('listening.cmd.queueToPlaylist'), group: 'playlist', keywords: () => t('listening.cmd.queueToPlaylistKw'),
     enabled: () => usePlayer.getState().queue.length > 0, run: saveQueueAsPlaylist,
   },
   {
-    id: 'playlist.addCurrent', title: 'Добавить текущий трек в плейлист…', group: 'Плейлист', keywords: 'add playing играющий сейчас',
+    id: 'playlist.addCurrent', title: () => t('listening.cmd.addCurrent'), group: 'playlist', keywords: () => t('listening.cmd.addCurrentKw'),
     enabled: () => currentTrackId() != null, run: addCurrentToPlaylist,
   },
-  ...CROSSFEED.map(([level, label]: [CrossfeedLevel, string]): Command => ({
-    id: `headphones.crossfeed.${level}`, title: `Crossfeed: ${label.toLowerCase()}`, group: 'Звук', keywords: 'наушники headphones кроссфид bs2b стерео сцена',
+  ...LEVELS.map((level): Command => ({
+    id: `headphones.crossfeed.${level}`, title: () => t('listening.cmd.crossfeed', { level: lower(crossfeedLabel(level)) }), group: 'sound', keywords: () => t('listening.cmd.crossfeedKw'),
     run: () => setCrossfeed(level),
   })),
 ]);

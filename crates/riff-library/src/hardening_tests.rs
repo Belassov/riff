@@ -765,6 +765,52 @@ fn put_analysis_stores_loudness_and_spectra_together() {
     assert_eq!(patched, serde_json::to_string(&*lib.snapshot().unwrap()).unwrap());
 }
 
+/// The overall progress of the analysis pass counts whole tracks: one that has both its loudness
+/// and its spectrum. While an album that only lacks spectra is processed the loudness counter
+/// stands still (that looked like a hung analysis in the UI) — the overall one moves.
+#[test]
+fn analysis_status_counts_fully_analysed_tracks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music");
+    for (album, n) in [("A", 3), ("B", 2)] {
+        for i in 1..=n {
+            write_wav_tagged(&m.join(album).join(format!("{i}.wav")), 44100, 0.3, &[(b"INAM", &format!("{album}{i}")), (b"IART", "X"), (b"IPRD", album)]);
+        }
+    }
+    let lib = lib_in(tmp.path());
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    scan(&lib);
+    let snap = lib.snapshot().unwrap();
+    let ids = |album: &str| -> (i64, Vec<TrackId>) {
+        let a = snap.albums.iter().find(|a| a.title == album).unwrap();
+        (a.id, a.track_ids.clone())
+    };
+    let ((a, a_ids), (b, b_ids)) = (ids("A"), ids("B"));
+    let loud = |ids: &[TrackId]| ids.iter().map(|id| (*id, Some(TrackLoudness { lufs: -12.0, peak: 0.9 }))).collect::<Vec<_>>();
+    let spec = |ids: &[TrackId]| ids.iter().map(|id| (*id, Some(TrackSpectrum { bands_db: [-30.0; autoeq::BANDS], secs: 100.0 }))).collect::<Vec<_>>();
+    let status = |lib: &Library| (lib.analysis_status().unwrap(), lib.loudness_status().unwrap(), lib.spectrum_status().unwrap());
+    assert_eq!(status(&lib), ((0, 5), (0, 5), (0, 5)));
+    // album A: loudness only (as an older version left it) — nothing is fully analysed yet
+    lib.put_analysis(a, &loud(&a_ids), None, &[]).unwrap();
+    assert_eq!(status(&lib), ((0, 5), (3, 5), (0, 5)));
+    // … then its spectra, track by track: the loudness counter stands still, the overall one moves
+    lib.put_analysis(a, &[], None, &spec(&a_ids[..1])).unwrap();
+    assert_eq!(status(&lib), ((1, 5), (3, 5), (1, 5)));
+    lib.put_analysis(a, &[], None, &spec(&a_ids[1..])).unwrap();
+    assert_eq!(status(&lib), ((3, 5), (3, 5), (3, 5)));
+    // album B: spectra first — its tracks still need loudness, so they are not done yet
+    lib.put_analysis(b, &[], None, &spec(&b_ids)).unwrap();
+    assert_eq!(status(&lib), ((3, 5), (3, 5), (5, 5)));
+    // a track that could not be measured counts as done (it is not retried until the file changes)
+    lib.put_analysis(b, &[(b_ids[0], None), (b_ids[1], Some(TrackLoudness { lufs: -9.0, peak: 1.0 }))], None, &[]).unwrap();
+    assert_eq!(status(&lib), ((5, 5), (5, 5), (5, 5)));
+    assert!(lib.analysis_pending_albums().unwrap().is_empty(), "the overall counter is complete exactly when no album is pending");
+    // spectra reset (a new spectrum version, «перемерить спектры»): everything is pending again
+    lib.reset_spectra().unwrap();
+    assert_eq!(status(&lib), ((0, 5), (5, 5), (0, 5)));
+    assert_eq!(lib.analysis_pending_albums().unwrap().len(), 2);
+}
+
 /// Library calls made from a thread in Windows background mode (the glue's analysis thread) run
 /// with the lock held at normal priority, and the thread is back in background mode afterwards.
 #[test]

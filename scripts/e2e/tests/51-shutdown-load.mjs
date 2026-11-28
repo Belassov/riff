@@ -72,11 +72,16 @@ test('quitting under load is fast and loses nothing', async ({ assert, launch, n
     assert.equal(code, 0, 'the app exited by itself');
     assert.ok(done, 'the orderly shutdown ran to its end');
     assert.ok(backendMs < 2000, `backend shutdown took ${backendMs} ms`);
-    // The process itself normally ends ~0.1 s later. Not asserted as tightly: once in ~25 runs on
-    // a machine saturated by other test instances it lingered for 7.6 s after a 0.16 s backend
-    // shutdown (a worker thread stuck in a slow directory read — Windows ends a process only when
-    // such a kernel call returns). Everything is on disk by then; a real hang still fails here.
-    if (exitMs > 2000) note('slow process exit', `${exitMs} ms after a ${backendMs} ms backend shutdown`);
+    // The process itself normally ends ~0.1 s later. Once in ~25 runs on a machine saturated by
+    // other test instances it lingered for 7.6 s after a 0.16 s backend shutdown. Since round 4
+    // the shutdown ends by releasing the single-instance lock and arming a 1.5 s exit watchdog
+    // (lifecycle.rs; `71-rust-round4.mjs` shows it cutting a stalled teardown short), so a
+    // teardown that hangs in user mode cannot do that any more. What no process can cut short
+    // is one of its own threads sitting inside a kernel call (a directory read on a saturated
+    // disk): Windows ends the process when that call returns. Hence still the loose bound here —
+    // everything is on disk by then and a relaunch is a fresh start; a real hang still fails.
+    const forced = log.some((l) => /^exit: still running/.test(l.msg));
+    if (exitMs > 2000 || forced) note('slow process exit', `${exitMs} ms after a ${backendMs} ms backend shutdown${forced ? ' (ended by the exit watchdog)' : ''}`);
     assert.ok(exitMs < 15_000, `the process was gone after ${exitMs} ms`);
     assert.deepEqual(log.filter((l) => /did not finish/.test(l.msg)).map((l) => l.msg), [], 'no shutdown step timed out');
     assert.deepEqual(log.filter((l) => l.level === 'ERROR').map((l) => l.msg), [], 'no backend errors');

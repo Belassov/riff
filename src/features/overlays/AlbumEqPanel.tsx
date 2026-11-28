@@ -3,9 +3,10 @@
  * balance correction (curve + why), and the per-album override: own curve (copied from the user
  * EQ), back to auto, or off. Data: `store/autoEq.ts` (api.getAlbumAutoEq / setAlbumAutoEqOverride).
  */
+import { t as tr, useT } from '@/i18n';
 import type { AutoEqCurve } from '@/api/types';
 import { EQ_LABELS } from '@/lib/eq';
-import { effectiveCurve, ruDb, scaleCurve, setAlbumOverride, useAlbumAutoEq } from '@/store/autoEq';
+import { effectiveCurve, localDb, scaleCurve, setAlbumOverride, useAlbumAutoEq } from '@/store/autoEq';
 import { useEq } from '@/store/eq';
 import { useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
@@ -18,6 +19,7 @@ const CHART_DB = 6;
 const fmtDb = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1);
 
 export function AlbumEqPanel() {
+  const t = useT();
   const albumId = useUi((s) => s.albumEqId);
   const album = useLibrary((s) => (albumId != null ? s.albums.get(albumId) : undefined));
   const info = useAlbumAutoEq(albumId);
@@ -35,21 +37,21 @@ export function AlbumEqPanel() {
     await setAlbumOverride(albumId, { kind: 'curve', bandsDb: [...prev.bands], preampDb: prev.preamp });
     // Own album curve plays on top of the user EQ: reset the user EQ so it doesn't apply twice.
     useEq.getState().reset();
-    toast(`Свой EQ для «${album?.title ?? 'альбома'}» сохранён · основной EQ сброшен`, { label: 'Вернуть EQ', run: () => useEq.getState().set({ ...prev }) });
+    toast(tr('eq.album.savedOwn', { name: album?.title ?? tr('eq.album.fallbackName') }), { label: tr('eq.album.restoreEq'), run: () => useEq.getState().set({ ...prev }) });
   };
-  const status = !info ? 'Загрузка…'
-    : o?.kind === 'off' ? 'Авто-EQ отключён для этого альбома'
-    : o?.kind === 'curve' ? 'Свой пресет для альбома (играет как задан, без учёта силы)'
-    : !info.auto ? (info.tracksTotal ? `Ещё не проанализирован: ${info.tracksAnalyzed} из ${info.tracksTotal} треков` : 'Нет данных анализа')
-    : !eff ? 'Коррекция не нужна'
-    : mode !== 'album' ? 'Кривая рассчитана — сейчас не применяется'
-    : `Автоматическая коррекция · сила ${Math.round(strength * 100)} %`;
+  const status = !info ? t('common.state.loading')
+    : o?.kind === 'off' ? t('eq.auto.off')
+    : o?.kind === 'curve' ? t('eq.album.statusCurve')
+    : !info.auto ? (info.tracksTotal ? t('eq.album.notAnalyzed', { done: info.tracksAnalyzed, total: t('common.count.tracksGen', { n: info.tracksTotal }) }) : t('eq.auto.noData'))
+    : !eff ? t('eq.album.noCorrection')
+    : mode !== 'album' ? t('eq.album.notApplied')
+    : t('eq.album.statusAuto', { pct: t('common.unit.percent', { v: String(Math.round(strength * 100)) }) });
 
   return (
-    <OverlayFrame align="center" width={560} className="aeq" label="Авто-EQ альбома">
+    <OverlayFrame align="center" width={560} className="aeq" label={t('eq.album.title')}>
       <div className="ov-head">
         <div style={{ minWidth: 0 }}>
-          <div className="ov-title display">Авто-EQ альбома</div>
+          <div className="ov-title display">{t('eq.album.title')}</div>
           <div className="aeq-sub ellipsis">{album ? `${album.artist} — ${album.title}` : ''}</div>
         </div>
         <div className="ov-head-actions"><CloseButton /></div>
@@ -57,14 +59,14 @@ export function AlbumEqPanel() {
 
       {mode !== 'album' && (
         <div className="aeq-note">
-          <span>Режим «Авто-EQ по альбомам» сейчас выключен — кривая не применяется.</span>
-          <button className="btn btn-sm" onClick={() => useSettings.getState().set({ autoEqMode: 'album' })}>Включить</button>
+          <span>{t('eq.album.modeOff')}</span>
+          <button className="btn btn-sm" onClick={() => useSettings.getState().set({ autoEqMode: 'album' })}>{t('eq.album.enable')}</button>
         </div>
       )}
 
       <div className="aeq-body">
         <div className="label">{status}</div>
-        <div className="aeq-chart" title={dev ? 'Тонкая линия — отклонение спектра альбома от эталона; заливка — коррекция' : undefined}>
+        <div className="aeq-chart" title={dev ? t('eq.album.chartTitle') : undefined}>
           <div className="eq-grid" aria-hidden><i /><i /><i className="mid" /><i /><i /></div>
           <svg className="eq-curve" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden>
             {dev && <path d={eqCurvePath(dev, CHART_DB)} className="aeq-dev" />}
@@ -80,19 +82,19 @@ export function AlbumEqPanel() {
           </div>
         ))}</div>
         {info && info.reasons.length > 0 && (
-          <div className="aeq-reasons">{info.reasons.map((r) => <span key={r} className="badge">{ruDb(r)}</span>)}</div>
+          <div className="aeq-reasons">{info.reasons.map((r) => <span key={r} className="badge">{localDb(r)}</span>)}</div>
         )}
-        {info?.reference && <div className="set-hint">Эталон: {info.reference}. Кривая выравнивает тональный баланс альбома к медиане вашей библиотеки, мягко и с запасом по уровню (не более ±4 дБ).</div>}
+        {info?.reference && <div className="set-hint">{t('eq.album.reference', { ref: info.reference })}</div>}
       </div>
 
       <div className="ov-foot aeq-foot">
-        <button className="btn btn-sm" disabled={userFlat} title={userFlat ? 'Основной EQ выключен или ровный — нечего сохранять' : 'Текущая кривая основного EQ станет кривой этого альбома'}
-          onClick={() => void saveOwn()}>Свой пресет для альбома</button>
-        <button className="btn btn-sm" disabled={!o} onClick={() => void setAlbumOverride(albumId, null).then(() => toast('Авто-EQ альбома: автоматически'))}>Сбросить к авто</button>
+        <button className="btn btn-sm" disabled={userFlat} title={userFlat ? t('eq.album.saveOwnFlat') : t('eq.album.saveOwnTitle')}
+          onClick={() => void saveOwn()}>{t('eq.album.saveOwn')}</button>
+        <button className="btn btn-sm" disabled={!o} onClick={() => void setAlbumOverride(albumId, null).then(() => toast(t('eq.album.toastAuto')))}>{t('eq.album.resetAuto')}</button>
         <span style={{ flex: 1 }} />
-        <button className="btn btn-sm" disabled={o?.kind === 'off'} onClick={() => void setAlbumOverride(albumId, { kind: 'off' }).then(() => toast('Авто-EQ отключён для альбома'))}>Отключить для альбома</button>
+        <button className="btn btn-sm" disabled={o?.kind === 'off'} onClick={() => void setAlbumOverride(albumId, { kind: 'off' }).then(() => toast(t('eq.album.toastOff')))}>{t('eq.album.disable')}</button>
       </div>
-      <div className="aeq-hint mono">Изменения применяются со следующего трека</div>
+      <div className="aeq-hint mono">{t('eq.album.nextTrack')}</div>
     </OverlayFrame>
   );
 }

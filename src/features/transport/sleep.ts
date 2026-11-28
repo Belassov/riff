@@ -5,6 +5,7 @@
  */
 import { create } from 'zustand';
 import { api } from '@/api';
+import { t } from '@/i18n';
 import { usePlayer } from '@/store/player';
 import { toast } from '@/store/ui';
 
@@ -29,7 +30,7 @@ export function cancelSleep(silent = false) {
   const f = fade;
   stopTimer();
   if (f) void api.setVolume(f.from);
-  if (!silent) toast('Таймер сна выключен');
+  if (!silent) toast(t('player.sleep.off'));
 }
 
 function tick() {
@@ -40,13 +41,13 @@ function tick() {
     const from = fade?.from ?? s.volume;
     stopTimer();
     void api.pause().then(() => api.setVolume(from));
-    toast('Таймер сна: воспроизведение остановлено');
+    toast(t('player.sleep.stopped'));
     return;
   }
   if (left <= FADE_S && s.status === 'playing') {
     if (!fade) fade = { from: s.volume, last: s.volume };
     else if (Math.abs(s.volume - fade.last) > 0.02) { // user moved the volume → awake
-      fade = null; stopTimer(); toast('Таймер сна отменён'); return;
+      fade = null; stopTimer(); toast(t('player.sleep.cancelled')); return;
     }
     // Equal-loudness-ish curve: square of the linear ramp.
     const k = left / FADE_S, v = Math.round(fade.from * k * k * 1000) / 1000;
@@ -60,7 +61,7 @@ export function startSleep(minutes: number) {
   stopTimer();
   useSleep.setState({ endsAt: Date.now() + minutes * 60_000, minutes });
   timer = setInterval(tick, 250);
-  toast(`Таймер сна: пауза через ${minutes} мин`);
+  toast(t('player.sleep.started', { m: String(minutes) }));
 }
 
 /** Push the end of a running timer back by `minutes` (starts one when none runs). A fade in progress is undone. */
@@ -69,7 +70,7 @@ export function extendSleep(minutes: number) {
   if (end == null) { startSleep(minutes); return; }
   if (fade) { void api.setVolume(fade.from); fade = null; }
   useSleep.setState({ endsAt: end + minutes * 60_000, minutes: null });
-  toast(`Таймер сна: ещё ${minutes} мин`);
+  toast(t('player.sleep.extended', { m: String(minutes) }));
 }
 
 /** «12:34» left, or '' when off. */

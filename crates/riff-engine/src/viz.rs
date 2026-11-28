@@ -3,7 +3,7 @@
 //! The renderer copies its output (L/R pairs) into a lock-free ring only while viz is enabled
 //! (`Shared::viz_enabled`), so the cost is zero when the panel is hidden. This thread drains the
 //! ring into a history, and every 16.7 ms analyzes the window that is being *heard* right now
-//! (history end minus device latency).
+//! (see «Timing» below).
 //!
 //! Spectrum (36 log bands, 31 Hz – 16 kHz):
 //! - Two Hann FFTs of the mono mix with aligned centers: 4096 points for bands below 500 Hz
@@ -22,9 +22,26 @@
 //! mapped −30..0 dB. Masters whose loud passages are quieter than −9 dB RMS get up to +15 dB of
 //! slow display gain (identical for RMS and peak), so a quiet vinyl rip still moves.
 //!
+//! Onsets (`VizFrame::onset` / `onset_low`, the beat pulse's input): the displayed bands are
+//! auto-gained, clamped and come from a 93 ms window at 60 Hz — transients get flattened and land
+//! late. So a separate FFT (≈46 ms) runs every ≈5.8 ms hop over the raw signal: log-compressed
+//! energy in 48 log bands, positive flux against the max of the neighbouring bands two hops back
+//! (SuperFlux), each band whitened by its own running mean flux (≈3 s) so steadily busy bands
+//! (distorted guitars, cymbal wash) don't drown the hits. Each frame carries the strongest hop
+//! since the previous frame (nothing between two frames is lost). Tuned offline: `riff-play
+//! --viz-dump` CSVs of metal / electronic / hip-hop / rock / OST tracks replayed through the UI
+//! detector (`src/features/transport/wavePulse.ts`) against percussive onsets from a full-rate
+//! HPSS analysis of the same files.
+//!
+//! Timing: the renderer publishes, after every write, which viz-stream frame the listener hears
+//! at that instant (`Shared::viz_clock`); this thread extrapolates it with the wall clock, so the
+//! analysis follows what is audible now (± a device period) and not what was just written. The
+//! windows end `LOOKAHEAD_S` after the heard point when the device queue holds that much (it
+//! does with every real output): a window's onset response peaks before its end, this centers it.
+//!
 //! Measure with `riff-play <file> --null --viz-dump out.csv` (prints distribution stats).
 
-use crate::pipeline::Shared;
+use crate::pipeline::{Shared, VizClock};
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 use realfft::{RealFftPlanner, RealToComplex};
 use riff_core::VizFrame;
@@ -38,7 +55,9 @@ pub const FFT_N: usize = 4096;
 const FFT_HI_N: usize = 1024;
 /// Bands centered at/above this use the short FFT.
 const SPLIT_HZ: f32 = 500.0;
-const HIST: usize = 16384;
+/// History of stereo frames: the device queue + a drain period + the longest window
+/// (192 kHz: ≈ 8k queued + 8k onset window) must fit.
+const HIST: usize = 32768;
 const BAND_LO: f32 = 31.0;
 const BAND_HI: f32 = 16000.0;
 /// Extra tilt on top of per-band energy (dB per octave, re 1 kHz).
@@ -64,6 +83,23 @@ const VU_FLOOR_DB: f32 = -30.0;
 const VU_TARGET_DB: f32 = -12.0;
 const VU_MAX_BOOST_DB: f32 = 18.0;
 const VU_ONSET_GAIN: f32 = 0.8;
+
+/// Onset analysis (tuned offline against percussive onsets of real tracks, see the docs above):
+/// window length, log bands and their range, the kick region.
+const ONSET_WINDOW_S: f32 = 0.0464;
+const ONSET_FFT_MAX: usize = 8192;
+const ONSET_BANDS: usize = 48;
+const ONSET_LO: f32 = 30.0;
+const ONSET_HI: f32 = 16000.0;
+const ONSET_LOW_HZ: f32 = 150.0;
+/// Log compression `ln(1 + γ·E)`: the knee sits at −50 dBFS (quiet noise adds no flux).
+const ONSET_GAMMA: f32 = 1e5;
+/// Whitening: memory of each band's mean flux (s) and the floor added to it.
+const ONSET_WHITEN_TAU: f32 = 3.0;
+const ONSET_WHITEN_FLOOR: f32 = 0.05;
+/// How far past the heard point the analysis windows may end (when the device queue has it —
+/// WASAPI keeps ≥ 20 ms queued in both modes; the null output only 0–10 ms).
+pub const LOOKAHEAD_S: f32 = 0.020;
 
 pub(crate) enum VizCmd {
     Attach { ring: Consumer<f32>, rate: u32 },
@@ -154,6 +190,102 @@ fn band_power(p: &[f32], lo: f32, hi: f32) -> f32 {
     s
 }
 
+/// Onset strength from a short FFT every hop (see the module docs).
+struct Onset {
+    fft: Fft,
+    hop: u64,
+    /// Fractional bin ranges of the log bands.
+    bands: Vec<(f32, f32)>,
+    /// Bands [0, low_n) are the kick region.
+    low_n: usize,
+    /// Log-compressed band energies of the last two hops (lag-2 flux: ≈11.6 ms apart).
+    prev: [Vec<f32>; 2],
+    cur: Vec<f32>,
+    /// Per-band running mean of the flux (whitening: a band that always moves — distorted
+    /// guitars, a hi-hat carpet — counts less than one that jumps only on hits).
+    flux_mean: Vec<f32>,
+    /// Hops analysed since the (re)start: warm-up of `flux_mean` and of the two-hop lag.
+    hops: u32,
+    /// One-pole coefficient of `flux_mean` per hop.
+    mean_k: f32,
+    /// Absolute index (frames pushed) where the next hop's window ends.
+    next: u64,
+    /// Strongest hop since the last frame: (all bands, kick region).
+    peak: (f32, f32),
+}
+
+impl Onset {
+    fn new(planner: &mut RealFftPlanner<f32>, rate: u32) -> Onset {
+        // ≈46 ms at any rate: 2048 at 44.1 / 48 kHz, 4096 at 88.2 / 96, 8192 at 176.4 / 192.
+        let n = ((rate as f32 * ONSET_WINDOW_S).log2().round().exp2() as usize).clamp(1024, ONSET_FFT_MAX);
+        let df = rate as f32 / n as f32;
+        let ratio = (ONSET_HI / ONSET_LO).powf(1.0 / ONSET_BANDS as f32);
+        let edge = |i: usize| ONSET_LO * ratio.powi(i as i32);
+        let bands: Vec<(f32, f32)> = (0..ONSET_BANDS).map(|i| (edge(i) / df, edge(i + 1) / df)).collect();
+        let low_n = (0..ONSET_BANDS).filter(|&i| edge(i + 1) <= ONSET_LOW_HZ * 1.05).count().max(1);
+        let hop = (n / 8) as u64;
+        Onset {
+            fft: Fft::new(planner, n),
+            hop,
+            bands,
+            low_n,
+            prev: [vec![0.0; ONSET_BANDS], vec![0.0; ONSET_BANDS]],
+            cur: vec![0.0; ONSET_BANDS],
+            flux_mean: vec![0.0; ONSET_BANDS],
+            hops: 0,
+            mean_k: k(hop as f32 / rate as f32, ONSET_WHITEN_TAU),
+            next: 0,
+            peak: (0.0, 0.0),
+        }
+    }
+
+    /// Run every hop whose window ends at or before `end_abs` (absolute frame index; the history
+    /// holds the frames `[pushed − HIST, pushed)`).
+    fn advance(&mut self, hl: &[f32], hr: &[f32], pushed: u64, end_abs: u64) {
+        let n = self.fft.n as u64;
+        let oldest = pushed.saturating_sub(HIST as u64) + n;
+        if self.next < oldest {
+            // first call, or the history moved on without us (a stall): restart at the end
+            self.next = end_abs.max(oldest);
+            self.hops = 0;
+        }
+        while self.next <= end_abs {
+            self.fft.run(hl, hr, (self.next % HIST as u64) as usize);
+            for (c, &(lo, hi)) in self.cur.iter_mut().zip(self.bands.iter()) {
+                *c = (ONSET_GAMMA * band_power(&self.fft.power, lo, hi)).ln_1p();
+            }
+            if self.hops >= 2 {
+                // positive flux against the max of the neighbouring bands two hops back
+                // (SuperFlux: a tone that only glides or wobbles adds nothing)
+                let a = self.mean_k.max(1.0 / (self.hops - 1) as f32);
+                let (mut all, mut low) = (0.0f32, 0.0f32);
+                let p = &self.prev[0];
+                for i in 0..ONSET_BANDS {
+                    let r = p[i].max(p[i.saturating_sub(1)]).max(p[(i + 1).min(ONSET_BANDS - 1)]);
+                    let d = (self.cur[i] - r).max(0.0);
+                    self.flux_mean[i] += (d - self.flux_mean[i]) * a;
+                    let w = d / (self.flux_mean[i] + ONSET_WHITEN_FLOOR);
+                    all += w;
+                    if i < self.low_n {
+                        low += w;
+                    }
+                }
+                let (all, low) = (all / ONSET_BANDS as f32, low / self.low_n as f32);
+                self.peak = (self.peak.0.max(all), self.peak.1.max(low));
+            }
+            self.hops = self.hops.saturating_add(1);
+            // prev[0] = two hops back, prev[1] = one hop back
+            self.prev.swap(0, 1);
+            self.prev[1].copy_from_slice(&self.cur);
+            self.next += self.hop;
+        }
+    }
+
+    fn take(&mut self) -> (f32, f32) {
+        std::mem::take(&mut self.peak)
+    }
+}
+
 #[inline]
 fn db_pow(p: f32) -> f32 {
     10.0 * p.max(1e-12).log10()
@@ -179,6 +311,9 @@ pub struct Analyzer {
     w: usize,
     /// Frames pushed since the last `frame()` (drives the time constants).
     fresh: usize,
+    /// Frames pushed in total.
+    pushed: u64,
+    onset: Onset,
     // --- adaptive state (dB)
     db: Vec<f32>,
     band_mean: Vec<f32>,
@@ -194,6 +329,7 @@ impl Analyzer {
         let mut planner = RealFftPlanner::<f32>::new();
         let lo_fft = Fft::new(&mut planner, FFT_N);
         let hi_fft = Fft::new(&mut planner, FFT_HI_N);
+        let onset = Onset::new(&mut planner, rate);
         let ratio = (BAND_HI / BAND_LO).powf(1.0 / (BANDS - 1) as f32);
         let half = ratio.sqrt();
         let bands = (0..BANDS)
@@ -213,6 +349,8 @@ impl Analyzer {
             hr: vec![0.0; HIST],
             w: 0,
             fresh: 0,
+            pushed: 0,
+            onset,
             db: vec![0.0; BANDS],
             band_mean: vec![0.0; BANDS],
             band_fast: vec![-120.0; BANDS],
@@ -233,6 +371,12 @@ impl Analyzer {
         self.hr[self.w] = r;
         self.w = (self.w + 1) % HIST;
         self.fresh += 1;
+        self.pushed += 1;
+    }
+
+    /// Frames pushed so far.
+    pub fn pushed(&self) -> u64 {
+        self.pushed
     }
 
     /// Analyze the window ending `delay` frames before the newest sample.
@@ -241,6 +385,8 @@ impl Analyzer {
         self.fresh = 0;
         let delay = delay.min(HIST - FFT_N);
         let end = (self.w + HIST - delay) % HIST; // exclusive
+        self.onset.advance(&self.hl, &self.hr, self.pushed, self.pushed.saturating_sub(delay as u64));
+        let (on_all, on_low) = self.onset.take();
         self.lo_fft.run(&self.hl, &self.hr, end);
         // Align the short window's center with the long one's.
         let hi_end = (end + HIST - (FFT_N - FFT_HI_N) / 2) % HIST;
@@ -327,7 +473,15 @@ impl Analyzer {
             }
             rv[c] = if rms[c] < SILENCE_DB { 0.0 } else { meter(rms[c] + lift) };
         }
-        VizFrame { bands, peak_l: meter(db_amp(pl)).max(rv[0]), peak_r: meter(db_amp(pr)).max(rv[1]), rms_l: rv[0], rms_r: rv[1] }
+        VizFrame {
+            bands,
+            peak_l: meter(db_amp(pl)).max(rv[0]),
+            peak_r: meter(db_amp(pr)).max(rv[1]),
+            rms_l: rv[0],
+            rms_r: rv[1],
+            onset: on_all,
+            onset_low: on_low,
+        }
     }
 }
 
@@ -345,6 +499,8 @@ pub(crate) fn spawn(
             let tick = Duration::from_micros(16_667);
             let mut next = Instant::now();
             let mut idle_ticks = 0u32;
+            // Frames drained from the current ring (the renderer counts what it fed the same way).
+            let mut drained = 0u64;
             loop {
                 let cmd = if enabled && ring.is_some() {
                     let now = Instant::now();
@@ -364,6 +520,7 @@ pub(crate) fn spawn(
                         VizCmd::Shutdown => return,
                         VizCmd::Attach { ring: r, rate } => {
                             ring = Some(r);
+                            drained = 0;
                             if an.as_ref().map(|a| a.rate()) != Some(rate) {
                                 an = Some(Analyzer::new(rate));
                             }
@@ -393,6 +550,7 @@ pub(crate) fn spawn(
                             let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
                             while let (Some(&l), Some(&rr)) = (it.next(), it.next()) {
                                 a.push(fin(l), fin(rr));
+                                drained += 1;
                             }
                             c.commit_all();
                         }
@@ -402,8 +560,7 @@ pub(crate) fn spawn(
                     }
                     // Keep emitting briefly after the signal stops so the UI decays to zero, then go quiet.
                     if idle_ticks < 30 {
-                        let lat = shared.latency_frames.load(Ordering::Relaxed) as usize;
-                        sink(a.frame(lat));
+                        sink(a.frame(heard_delay(&shared, drained, a.rate())));
                     }
                 }));
                 if let Err(p) = frame {
@@ -414,6 +571,16 @@ pub(crate) fn spawn(
             }
         })
         .expect("spawn viz thread")
+}
+
+/// How many of the newest drained frames lie past the end of the window to analyze: the frame
+/// heard right now (renderer clock, extrapolated) + `LOOKAHEAD_S`, never past what was drained.
+fn heard_delay(shared: &Shared, drained: u64, rate: u32) -> usize {
+    let word = shared.viz_clock.load(Ordering::Acquire);
+    match VizClock::heard_at(word, VizClock::ticks(), rate) {
+        Some(h) => drained.saturating_sub(h + (LOOKAHEAD_S * rate as f32) as u64) as usize,
+        None => 0,
+    }
 }
 
 #[cfg(test)]
@@ -521,5 +688,74 @@ mod tests {
         let f = feed(&mut q, 6.0, sine(1000.0, 0.025));
         let l = f.last().unwrap();
         assert!(l.rms_l > 0.25 && l.rms_l < 0.45, "quiet rms {}", l.rms_l);
+    }
+
+    /// A drum-like hit every 0.5 s over a busy bed (a loud sustained chord + noise): the onset strength
+    /// stands out on every hit, and the frame that carries it is shown (heard time = window end −
+    /// LOOKAHEAD_S, as in the app) within one frame of the hit.
+    #[test]
+    fn onset_marks_hits_on_time() {
+        for rate in [44100u32, 48000, 96000, 192000] {
+            let mut a = Analyzer::new(rate);
+            let fs = rate as f32;
+            let period = (0.5 * fs) as usize;
+            let mut seed = 1u32;
+            let step = rate as usize / 60;
+            let (mut on, mut times) = (Vec::new(), Vec::new());
+            for i in 0..(8.0 * fs) as usize {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 9) as f32 / (1u32 << 23) as f32 - 0.5;
+                let t = i as f32 / fs;
+                let chord = 0.2 * ((2.0 * std::f32::consts::PI * 220.0 * t).sin() + (2.0 * std::f32::consts::PI * 330.0 * t).sin());
+                let since = (i % period) as f32 / fs;
+                let hit = if since < 0.12 { (-since / 0.03).exp() * (0.6 * (2.0 * std::f32::consts::PI * 60.0 * since).sin() + 0.8 * noise) } else { 0.0 };
+                let v = chord + 0.03 * noise + hit;
+                a.push(v, v);
+                if (i + 1) % step == 0 {
+                    let f = a.frame(0);
+                    on.push(f.onset);
+                    times.push((i + 1) as f32 / fs - LOOKAHEAD_S);
+                }
+            }
+            let mut lags = Vec::new();
+            let (mut at_hits, mut between) = (Vec::new(), Vec::new());
+            for k in 2..15 {
+                let hit_t = k as f32 * 0.5;
+                let near: Vec<usize> = (0..on.len()).filter(|&j| (times[j] - hit_t).abs() < 0.1).collect();
+                let best = *near.iter().max_by(|&&x, &&y| on[x].partial_cmp(&on[y]).unwrap()).unwrap();
+                lags.push(times[best] - hit_t);
+                at_hits.push(on[best]);
+                between.extend((0..on.len()).filter(|&j| (times[j] - hit_t - 0.25).abs() < 0.1).map(|j| on[j]));
+            }
+            lags.sort_by(|x, y| x.partial_cmp(y).unwrap());
+            let med = lags[lags.len() / 2];
+            assert!(med.abs() <= 0.017, "{rate} Hz: median lag {:.1} ms {lags:?}", med * 1000.0);
+            let weakest_hit = at_hits.iter().cloned().fold(f32::MAX, f32::min);
+            let loudest_bed = between.iter().cloned().fold(0.0, f32::max);
+            assert!(weakest_hit > 3.0 * loudest_bed, "{rate} Hz: hits {at_hits:?} vs bed max {loudest_bed}");
+        }
+    }
+
+    #[test]
+    fn onset_is_quiet_on_silence_and_a_steady_tone() {
+        let mut a = Analyzer::new(RATE);
+        let f = feed(&mut a, 1.0, |_| (0.0, 0.0));
+        assert!(f.iter().all(|x| x.onset == 0.0 && x.onset_low == 0.0));
+        let f = feed(&mut a, 3.0, sine(440.0, 0.5));
+        let tail = &f[f.len() - 60..];
+        assert!(tail.iter().all(|x| x.onset < 0.3), "{:?}", tail.iter().map(|x| x.onset).collect::<Vec<_>>());
+    }
+
+    /// The window follows the renderer's clock: `heard_delay` = frames drained past (heard + lookahead).
+    #[test]
+    fn analysis_follows_the_heard_point() {
+        let sh = Shared::new();
+        assert_eq!(heard_delay(&sh, 10_000, RATE), 0, "no clock yet: the newest frames");
+        sh.viz_clock.store(VizClock::pack(5_000, VizClock::ticks()), Ordering::Release);
+        let la = (LOOKAHEAD_S * RATE as f32) as usize;
+        let d = heard_delay(&sh, 10_000, RATE);
+        assert!(d <= 10_000 - 5_000 - la && d + 200 >= 10_000 - 5_000 - la, "{d}");
+        // never past what was drained
+        assert_eq!(heard_delay(&sh, 4_000, RATE), 0);
     }
 }

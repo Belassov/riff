@@ -82,8 +82,9 @@ pub(crate) struct Shared {
     /// True while audio frames (not silence) are being played.
     audible: AtomicBool,
     pub viz_enabled: AtomicBool,
-    /// Device queue length in frames (latency) — used by viz to align with what is heard.
-    pub latency_frames: AtomicU32,
+    /// What the listener hears, in viz-stream terms (`VizClock`): written by the renderer after
+    /// every period, read by the viz thread to analyze the audible samples, not the newest ones.
+    pub viz_clock: AtomicU64,
     /// Underrun events: the ring ran dry in the middle of a stream (not at its end, not while
     /// paused / flushing). One event per dry spell.
     pub underruns: AtomicU64,
@@ -99,6 +100,7 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub fn new() -> Shared {
+        let _ = VizClock::ticks(); // start the clock here, not on the audio thread
         Shared {
             heard_ver: AtomicU32::new(0),
             heard_epoch: AtomicU32::new(0),
@@ -107,7 +109,7 @@ impl Shared {
             heard_at: AtomicI64::new(0),
             audible: AtomicBool::new(false),
             viz_enabled: AtomicBool::new(false),
-            latency_frames: AtomicU32::new(0),
+            viz_clock: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
             underrun_frames: AtomicU64::new(0),
             cb: CallbackStats::new(),
@@ -166,6 +168,45 @@ impl Shared {
             self.heard_at.load(Ordering::Acquire),
             self.audible.load(Ordering::Acquire),
         )
+    }
+}
+
+/// `Shared::viz_clock`: one atomic word = (viz-stream frame being heard, when). The renderer
+/// stores it after each period; the viz thread extrapolates with the wall clock between periods.
+/// High 40 bits: frame index in the stream of frames fed to the viz ring (counted by the
+/// renderer that owns that ring); low 24 bits: `viz_ticks()` (10 µs units, wraps every 167 s).
+pub(crate) struct VizClock;
+
+const VIZ_TICK_BITS: u32 = 24;
+const VIZ_TICK_MASK: u64 = (1 << VIZ_TICK_BITS) - 1;
+
+fn viz_epoch() -> std::time::Instant {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *T0.get_or_init(std::time::Instant::now)
+}
+
+impl VizClock {
+    /// Now, in 10 µs ticks (wrapping).
+    pub fn ticks() -> u64 {
+        (viz_epoch().elapsed().as_micros() as u64 / 10) & VIZ_TICK_MASK
+    }
+
+    pub fn pack(heard: u64, ticks: u64) -> u64 {
+        (heard << VIZ_TICK_BITS) | (ticks & VIZ_TICK_MASK)
+    }
+
+    /// The frame heard at `now_ticks`: the published one advanced by the time since. None = never
+    /// published or older than a second (no stream running).
+    pub fn heard_at(word: u64, now_ticks: u64, rate: u32) -> Option<u64> {
+        if word == 0 {
+            return None;
+        }
+        let (heard, at) = (word >> VIZ_TICK_BITS, word & VIZ_TICK_MASK);
+        let el = now_ticks.wrapping_sub(at) & VIZ_TICK_MASK;
+        if el > 100_000 {
+            return None;
+        }
+        Some(heard + el * rate as u64 / 100_000)
     }
 }
 
@@ -394,6 +435,20 @@ mod tests {
         assert_eq!(r.max_gap_ms, 31.0);
         s.begin(44100, 882, 882, 0);
         assert_eq!(s.snapshot().callbacks, 0);
+    }
+
+    #[test]
+    fn viz_clock_extrapolates_the_heard_frame() {
+        let w = VizClock::pack(123_456, 1_000);
+        assert_eq!(VizClock::heard_at(w, 1_000, 48_000), Some(123_456));
+        // 10 ms later (1000 ticks of 10 µs) at 48 kHz: 480 frames further
+        assert_eq!(VizClock::heard_at(w, 2_000, 48_000), Some(123_936));
+        // across the tick wrap
+        let w = VizClock::pack(1_000, VIZ_TICK_MASK - 499);
+        assert_eq!(VizClock::heard_at(w, 500, 100_000), Some(2_000));
+        // stale (> 1 s) or never published: unknown
+        assert_eq!(VizClock::heard_at(VizClock::pack(5, 0), 150_000, 48_000), None);
+        assert_eq!(VizClock::heard_at(0, 0, 48_000), None);
     }
 
     #[test]

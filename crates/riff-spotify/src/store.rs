@@ -12,7 +12,7 @@
 //!   norm.json           normalisation gains learned from file headers (→ ReplayGain fields)
 //!   lists/*.json        cached lists: playlists, playlist contents, saved tracks/albums
 //!   files/              librespot's encrypted audio cache (size-limited)
-//! data/covers/spotify/  downloaded cover images
+//! data/covers/spotify/  downloaded cover images (≤ 200 MB, unused for 120 days → removed: `prune_cover_cache`)
 //! ```
 
 use std::collections::HashMap;
@@ -30,6 +30,84 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     std::fs::write(&tmp, bytes).with_context(|| format!("write {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("rename {}", path.display()))?;
     Ok(())
+}
+
+/// A file this crate put into `data/covers/spotify/`: `<20 hex>.jpg` (see `Spotify::cover_path`)
+/// or the `.tmp` of one being written.
+fn cover_cache_name(name: &str) -> Option<bool> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let ours = stem.len() == 20 && stem.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    match ext {
+        "jpg" if ours => Some(false),
+        "tmp" if ours => Some(true),
+        _ => None,
+    }
+}
+
+/// Keep the Spotify cover cache within bounds. Every playlist, album and search result that
+/// was ever scrolled past leaves images here (40–200 kB each), and nothing else removes them.
+///
+/// Covers not used for `max_age` go; if the folder is still above `max_bytes`, the least
+/// recently used go until it is down to `keep_bytes` (`cover_bytes` refreshes a file's
+/// modification time when it serves it, at most once a day). Temp files older than ten minutes
+/// go too. Only regular files named like this crate names them are touched — never a
+/// sub-folder, a link or a foreign file. A removed cover that is needed again is simply
+/// downloaded again. Returns (files removed, bytes freed).
+pub fn prune_cover_cache(dir: &Path, max_bytes: u64, keep_bytes: u64, max_age: std::time::Duration, now: std::time::SystemTime) -> (usize, u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return (0, 0) };
+    let age = |t: std::time::SystemTime| now.duration_since(t).unwrap_or_default();
+    // (age, size, path) of every cover; stale temp files are removed on the way
+    let mut covers: Vec<(std::time::Duration, u64, PathBuf)> = Vec::new();
+    let (mut n, mut freed) = (0usize, 0u64);
+    let mut remove = |p: &Path, size: u64| {
+        if std::fs::remove_file(p).is_ok() {
+            n += 1;
+            freed += size;
+        }
+    };
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(temp) = name.to_str().and_then(cover_cache_name) else { continue };
+        // (`DirEntry::metadata` does not follow links)
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file() {
+            continue;
+        }
+        let a = m.modified().map(age).unwrap_or_default();
+        if temp {
+            if a > std::time::Duration::from_secs(600) {
+                remove(&e.path(), m.len());
+            }
+        } else if a > max_age {
+            remove(&e.path(), m.len());
+        } else {
+            covers.push((a, m.len(), e.path()));
+        }
+    }
+    let mut total: u64 = covers.iter().map(|c| c.1).sum();
+    if total > max_bytes {
+        covers.sort_by_key(|c| std::cmp::Reverse(c.0)); // least recently used first
+        for (_, size, p) in &covers {
+            if total <= keep_bytes {
+                break;
+            }
+            remove(p, *size);
+            total -= size; // (a file that could not be removed is not counted again either)
+        }
+    }
+    (n, freed)
+}
+
+/// A cached cover was used: move its modification time to now, so the least-recently-used
+/// order of `prune_cover_cache` means something. At most one write per file and day.
+pub fn touch_cover(path: &Path) {
+    let now = std::time::SystemTime::now();
+    let fresh = std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|t| now.duration_since(t).unwrap_or_default() < std::time::Duration::from_secs(86_400));
+    if !fresh {
+        if let Ok(f) = std::fs::File::options().write(true).open(path) {
+            let _ = f.set_modified(now);
+        }
+    }
 }
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
@@ -239,6 +317,60 @@ impl TrackStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cover cache is bounded by age and size; least recently used covers go first, and
+    /// nothing that is not one of our cover files is ever touched.
+    #[test]
+    fn cover_cache_is_pruned_by_age_and_size() {
+        use std::time::{Duration, SystemTime};
+        let d = std::env::temp_dir().join(format!("riff-spotify-covers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("0123456789abcdef0123.jpg.d")).unwrap();
+        let now = SystemTime::now();
+        let day = Duration::from_secs(86_400);
+        let put = |name: &str, size: usize, age_days: u64| {
+            let p = d.join(name);
+            std::fs::write(&p, vec![7u8; size]).unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(now - day * age_days as u32).unwrap();
+            p
+        };
+        let cover = |k: u32| format!("{k:020x}.jpg");
+        // five covers of 1000 bytes, used 1 … 5 days ago; one not used for 200 days
+        for k in 1..=5 {
+            put(&cover(k), 1000, k as u64);
+        }
+        put(&cover(200), 1000, 200);
+        let stale_tmp = put(&format!("{:020x}.tmp", 77), 500, 1);
+        let fresh_tmp = put(&format!("{:020x}.tmp", 78), 500, 0);
+        // foreign files: never touched, however old or big
+        let foreign = [put("cover.jpg", 9000, 400), put("0123456789ABCDEF0123.jpg", 9000, 400), put("0123456789abcdef012.jpg", 9000, 400), put("0123456789abcdef0123.png", 9000, 400)];
+        std::fs::write(d.join("0123456789abcdef0123.jpg.d").join(cover(9)), b"nested").unwrap();
+
+        // generous limits: only the 200-day-old cover and the stale temp file go
+        assert_eq!(prune_cover_cache(&d, 1 << 30, 1 << 30, day * 120, now), (2, 1500));
+        assert!(!d.join(cover(200)).exists() && !stale_tmp.exists() && fresh_tmp.exists());
+        assert!((1..=5).all(|k| d.join(cover(k)).exists()));
+        // over the size limit (5000 > 4500): least recently used first, down to 3000
+        assert_eq!(prune_cover_cache(&d, 4500, 3000, day * 120, now), (2, 2000));
+        assert!(!d.join(cover(5)).exists() && !d.join(cover(4)).exists(), "the two least recently used covers go");
+        assert!((1..=3).all(|k| d.join(cover(k)).exists()));
+        // within the limits: nothing happens
+        assert_eq!(prune_cover_cache(&d, 4500, 3000, day * 120, now), (0, 0));
+        assert!(foreign.iter().all(|p| p.exists()), "foreign files are never touched");
+        assert!(d.join("0123456789abcdef0123.jpg.d").join(cover(9)).exists(), "sub-folders are not entered");
+        assert_eq!(prune_cover_cache(&d.join("nope"), 0, 0, day, now), (0, 0), "no folder: nothing to do");
+
+        // serving a cover makes it the most recently used one (at most one write a day)
+        let old = d.join(cover(3));
+        touch_cover(&old);
+        let age = now.duration_since(std::fs::metadata(&old).unwrap().modified().unwrap()).unwrap_or_default();
+        assert!(age < Duration::from_secs(60), "touched: {age:?}");
+        let recent = put(&cover(6), 10, 0);
+        let before = std::fs::metadata(&recent).unwrap().modified().unwrap();
+        touch_cover(&recent);
+        assert_eq!(std::fs::metadata(&recent).unwrap().modified().unwrap(), before, "a cover used today is not written again");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn idmap_is_stable() {

@@ -23,3 +23,5 @@
 @media (max-width:640px){
   .sys-key-row .set-key{width:118px}
 }
+
+.sys-lang{flex:none;width:260px}

@@ -17,7 +17,7 @@ export const DEFAULT_SYSTEM: SystemSettings = {
 const TAKEN = new Set(['Ctrl+Alt+Delete', 'Alt+Tab', 'Alt+F4']);
 
 type Emit = <K extends keyof BackendEvents>(k: K, p: BackendEvents[K]) => void;
-type SystemApi = Pick<Backend, 'getSystemSettings' | 'setSystemSettings' | 'getSystemStatus' | 'uiReady' | 'quitApp'>;
+type SystemApi = Pick<Backend, 'getSystemSettings' | 'setSystemSettings' | 'getSystemStatus' | 'uiReady' | 'quitApp' | 'getSystemLocale' | 'setUiLanguage'>;
 
 export function createMockSystem(emit: Emit): SystemApi {
   let s: SystemSettings = structuredClone(DEFAULT_SYSTEM);
@@ -64,5 +64,11 @@ export function createMockSystem(emit: Emit): SystemApi {
     getSystemStatus: async () => status(),
     uiReady: async () => {},
     quitApp: async () => { console.info('[mock] quitApp'); },
+    // `?lang=de` pretends the OS is German (detection test in a plain browser); otherwise the browser's languages.
+    getSystemLocale: async () => {
+      const forced = new URLSearchParams(location.search).get('lang');
+      return forced ? [forced] : [...navigator.languages];
+    },
+    setUiLanguage: async () => {},
   };
 }

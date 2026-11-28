@@ -1,7 +1,9 @@
 /** What ReplayGain does to a track right now (mirrors riff-engine `dsp::replaygain_gain`). */
 import type { AudioSettings, Track } from '@/api/types';
+import { fmtNum, t } from '@/i18n';
 
-export const fmtDb = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)} дБ`;
+/** Signed dB with one decimal, in the UI language's unit («+1.5 dB» / «−3.0 дБ»). */
+export const fmtDb = (v: number) => t('common.unit.db', { v: `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtNum(Math.abs(v), { minimumFractionDigits: 1, maximumFractionDigits: 1 })}` });
 
 export function rgApplied(audio: AudioSettings, t: Track, shuffle: boolean): { db: number; source: 'album' | 'track' | 'none'; clipped: boolean } | null {
   if (audio.replayGain === 'off') return null;

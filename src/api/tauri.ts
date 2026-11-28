@@ -9,6 +9,9 @@ import type { Backend, BackendEvents } from './types';
 
 const call = <T = void>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
 
+/** `get_library` fetches in flight (started by `library:invalidated`); `library:scan` waits for them before saying `done`. */
+const libraryPulls = new Set<Promise<void>>();
+
 export function createTauriBackend(): Backend {
   return {
     kind: 'tauri',
@@ -54,6 +57,7 @@ export function createTauriBackend(): Backend {
     pause: () => call('pause'),
     stop: () => call('stop'),
     next: () => call('next'),
+    playUpNext: (index, trackId) => call('play_up_next', { index, trackId }),
     prev: () => call('prev'),
     seek: (seconds) => call('seek', { seconds }),
     setVolume: (volume) => call('set_volume', { volume }),
@@ -101,6 +105,8 @@ export function createTauriBackend(): Backend {
     getSystemStatus: () => call('get_system_status'),
     uiReady: () => call('ui_ready'),
     quitApp: () => call('quit_app'),
+    getSystemLocale: () => call('get_system_locale'),
+    setUiLanguage: (lang, strings) => call('set_ui_language', { lang, strings }),
 
     on: (event, cb) => {
       let un: (() => void) | null = null; let dead = false;
@@ -115,7 +121,23 @@ export function createTauriBackend(): Backend {
             do { again = false; const s = await call<BackendEvents['library:changed']>('get_library'); if (!dead) (cb as (p: BackendEvents['library:changed']) => void)(s); } while (again && !dead);
           } catch (err) { console.warn('get_library failed', err); } finally { busy = false; }
         };
-        listen('library:invalidated', () => void pull()).then((u) => { if (dead) u(); else un = u; });
+        listen('library:invalidated', () => { const p = pull(); libraryPulls.add(p); void p.finally(() => libraryPulls.delete(p)); }).then((u) => { if (dead) u(); else un = u; });
+        return () => { dead = true; un?.(); };
+      }
+      if (event === 'library:scan') {
+        // The backend says "invalidated" and then "scan done" back to back, but the snapshot arrives later
+        // (an IPC round trip). Deliver the scan events in order and hold `done` until the snapshot it
+        // announced has been applied — «scan finished» must mean «the library on screen is the new one»
+        // (a 4 ms scan of a tiny first folder used to end before its tracks were there: no «Библиотека готова»).
+        let chain: Promise<void> = Promise.resolve();
+        const deliver = cb as (p: BackendEvents['library:scan']) => void;
+        listen<BackendEvents['library:scan']>('library:scan', (e) => {
+          chain = chain.then(async () => {
+            // (bounded: a snapshot that never arrives must not leave the scan indicator spinning)
+            if (e.payload.phase === 'done' && libraryPulls.size) await Promise.race([Promise.allSettled([...libraryPulls]), new Promise((r) => setTimeout(r, 10_000))]);
+            if (!dead) deliver(e.payload);
+          }).catch((err) => console.warn('library:scan listener failed', err));
+        }).then((u) => { if (dead) u(); else un = u; });
         return () => { dead = true; un?.(); };
       }
       listen<BackendEvents[typeof event]>(event, (e) => cb(e.payload)).then((u) => { if (dead) u(); else un = u; });

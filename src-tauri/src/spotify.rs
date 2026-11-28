@@ -34,7 +34,7 @@ pub fn shutdown() {
 }
 
 fn sp() -> R<Arc<Spotify>> {
-    riff_spotify::get().cloned().ok_or_else(|| "Spotify недоступен".to_string())
+    riff_spotify::get().cloned().ok_or_else(|| riff_core::i18n::tr("spotify.unavailable", "Spotify is unavailable"))
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce(Arc<Spotify>) -> anyhow::Result<T> + Send + 'static) -> R<T> {

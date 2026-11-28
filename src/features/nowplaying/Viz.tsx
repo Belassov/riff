@@ -1,7 +1,7 @@
 /**
  * Spectrum (36 bars; `bars` > 36 = interpolated between the engine's 36 bands — fullscreen view) and stereo VU meters drawn on canvas from `vizRef` (backend frames, 60 Hz).
  * UI-side ballistics (vizMath.ts): near-instant attack, quick gravity release, peak caps hold .5 s then fall.
- * VU: the bar is the 50 ms RMS, the cap is the engine's sample peak. Geometry is snapped to device pixels
+ * VU: the bar is the 50 ms RMS, the cap is the bar's held maximum (hold .5 s, then falls). Geometry is snapped to device pixels
  * (crisp at 125/150 %). Paused/stopped → bars fall to 0, then the rAF tick stops. Zero React renders after mount.
  */
 import { memo, useEffect, useRef } from 'react';
@@ -14,6 +14,8 @@ export type VizKind = 'spectrum' | 'vu' | 'vuh';
 const SPECTRUM_BARS = 36;
 /** Frames older than this are treated as silence (stream stopped / stalled). */
 const STALE_MS = 250;
+/** VU cap source: false = the bar's own held maximum (default), true = the engine's sample peak. */
+const VU_SAMPLE_PEAK_CAP = false;
 
 export const Viz = memo(function Viz({ kind, className, bars }: { kind: VizKind; className?: string; /** Spectrum only: number of bars (default 36). */ bars?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -95,7 +97,9 @@ export const Viz = memo(function Viz({ kind, className, bars }: { kind: VizKind;
       live = s.status === 'playing' && performance.now() - vizRef.at < STALE_MS;
       const dt = last ? (now - last) / 1000 : 1 / 60;
       last = now;
-      alive = stepLevels(L, target, now / 1000, dt, kind === 'spectrum' ? undefined : peak);
+      // VU cap = held maximum of the bar itself (user: the cap must sit where the bar reached; the sample peak
+      // floated 6–15 dB above the RMS bar and looked broken). `peak` stays for a possible "true peak" mode.
+      alive = stepLevels(L, target, now / 1000, dt, VU_SAMPLE_PEAK_CAP && kind !== 'spectrum' ? peak : undefined);
       draw();
       if (s.status !== 'playing' && !alive && removeTick) { removeTick(); removeTick = null; last = 0; }
     };

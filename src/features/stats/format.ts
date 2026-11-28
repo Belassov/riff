@@ -1,18 +1,21 @@
 /** Pure helpers of the stats page (unit-tested in format.test.ts). */
+import { fmtNum, t, type Key } from '@/i18n';
 
 /** Listened time: «38 с», «42 мин», «3 ч 07 мин», from 100 hours on just «312 ч». */
 export function formatListen(sec: number): string {
   const s = Math.max(0, Number.isFinite(sec) ? sec : 0);
-  if (s >= 1 && s < 59.5) return `${Math.round(s)} с`;
+  if (s >= 1 && s < 59.5) return t('common.unit.sec', { v: String(Math.round(s)) });
   const m = Math.round(s / 60);
-  if (m < 60) return `${m} мин`;
+  if (m < 60) return t('common.unit.min', { v: String(m) });
   const h = Math.floor(m / 60);
-  if (h >= 100) return `${Math.round(m / 60).toLocaleString('ru-RU')} ч`;
-  return `${h} ч ${String(m % 60).padStart(2, '0')} мин`;
+  if (h >= 100) return t('common.unit.hours', { v: fmtNum(Math.round(m / 60)) });
+  return t('common.dur.hmin', { h: String(h), m: String(m % 60).padStart(2, '0') });
 }
 
-export const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] as const;
-const WEEKDAYS_LONG = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'] as const;
+const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+/** Short weekday names, Monday first. */
+export const weekdays = (): string[] => WEEKDAY_KEYS.map((d) => t(`stats.weekday.${d}` as Key));
+const weekdaysLong = (): string[] => WEEKDAY_KEYS.map((d) => t(`stats.weekdayLong.${d}` as Key));
 
 /** Busiest weekday × hour cell of the 7 × 24 heat array (null when nothing was listened). */
 export function heatPeak(heat: readonly number[]): { day: number; hour: number; seconds: number } | null {
@@ -23,7 +26,7 @@ export function heatPeak(heat: readonly number[]): { day: number; hour: number; 
 
 export const hourSpan = (h: number) => `${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00`;
 /** «пятница, 21:00–22:00» */
-export const peakText = (p: { day: number; hour: number }) => `${WEEKDAYS_LONG[p.day]}, ${hourSpan(p.hour)}`;
+export const peakText = (p: { day: number; hour: number }) => t('stats.peak', { day: weekdaysLong()[p.day], span: hourSpan(p.hour) });
 
 /** Cell opacity 0..1: square-root scale so quiet hours stay visible next to the peak; 0 = nothing. */
 export function heatLevel(v: number, max: number): number {

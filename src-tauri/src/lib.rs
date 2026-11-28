@@ -16,6 +16,7 @@ mod commands;
 mod discord;
 mod headphones;
 mod history;
+mod i18n; // UI language: get_system_locale / set_ui_language (dictionaries live in the UI)
 mod lifecycle; // startup error screen (DB cannot be opened) + orderly exit
 mod listening;
 mod logging;
@@ -97,7 +98,7 @@ fn handle_external_files(app: &tauri::AppHandle, paths: Vec<String>, play: bool)
                 if play {
                     st.player.play_context(riff_core::PlayContext {
                         source_id: "files".into(),
-                        source_name: "Открытые файлы".into(),
+                        source_name: riff_core::i18n::tr("sources.openedFiles", "Opened files"),
                         track_ids: ids.clone(),
                         index: 0,
                     });
@@ -149,6 +150,9 @@ fn start_backend(handle: &tauri::AppHandle) -> anyhow::Result<()> {
     // Startup: UI reads the cached snapshot immediately; refresh in background, then watch folders.
     if !test {
         state.first_run_imports();
+    }
+    if let Some(io) = testmode::slow_scan_io() {
+        state.lib.set_scan_io(io); // test mode: RIFF_TEST_SLOW_DIR_MS
     }
     state.spawn_rescan(false);
     if !test {
@@ -297,6 +301,7 @@ pub fn run() {
             commands::pause,
             commands::stop,
             commands::next,
+            commands::play_up_next,
             commands::prev,
             commands::seek,
             commands::set_volume,
@@ -340,6 +345,8 @@ pub fn run() {
             system::get_system_status,
             system::ui_ready,
             system::quit_app,
+            i18n::get_system_locale,
+            i18n::set_ui_language,
             testmode::test_quit,
         ])
         .build(testmode::context(tauri::generate_context!())) // test mode: the window must not take focus
@@ -349,7 +356,14 @@ pub fn run() {
             // listening history, Spotify. `ExitRequested`: app.exit() (tray «Выход», Ctrl+Q) and the
             // last window closing — the windows still exist here. `Exit` alone is what a Windows
             // logoff / shutdown delivers (tao: WM_ENDSESSION → LoopDestroyed → process exit).
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => lifecycle::shutdown(app),
+            // When it has finished the single-instance lock is gone and the process has
+            // `lifecycle::EXIT_GRACE` left to end by itself (window / WebView2 teardown, threads
+            // stuck in slow calls) before the exit watchdog ends it.
+            tauri::RunEvent::ExitRequested { .. } => lifecycle::shutdown(app),
+            tauri::RunEvent::Exit => {
+                lifecycle::shutdown(app);
+                testmode::exit_stall(); // test mode: RIFF_TEST_EXIT_STALL_MS
+            }
             _ => {}
         });
 }

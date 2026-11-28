@@ -5,7 +5,8 @@
  */
 import { api } from '@/api';
 import type { DuplicateGroup, Playlist, PlaylistId, TrackId } from '@/api/types';
-import { plural, tracksWord } from '@/lib/format';
+import { t } from '@/i18n';
+import { tracksWord } from '@/lib/format';
 import { usePlaylists } from '@/store/playlists';
 import { askConfirm, openOverlay, toast } from '@/store/ui';
 
@@ -50,16 +51,16 @@ export function playlistUsage(playlists: readonly Playlist[]): Map<TrackId, numb
 /** Apply `planSwap` for `groups` (one undo step per playlist). Returns the number of changed playlists. */
 export async function swapWorseInPlaylists(groups: readonly DuplicateGroup[], confirm: boolean): Promise<number> {
   const plan = planSwap(groups, usePlaylists.getState().list);
-  if (!plan.length) { toast('В плейлистах нет худших копий'); return 0; }
+  if (!plan.length) { toast(t('dupes.swapNone')); return 0; }
   const copies = plan.reduce((a, p) => a + p.replaced, 0);
-  const where = `${plan.length} ${plural(plan.length, ['плейлисте', 'плейлистах', 'плейлистах'])}`;
+  const where = t('dupes.inPlaylists', { n: plan.length });
   if (confirm && !(await askConfirm(
-    'Убрать худшие копии из плейлистов?',
-    `В ${where} ${copies} ${plural(copies, ['копия', 'копии', 'копий'])} будет заменена лучшим вариантом того же трека (если он там уже есть — просто убрана).\nФайлы на диске не изменяются. Отменить: Ctrl+Z.`,
-    'Заменить', false,
+    t('dupes.confirm.title'),
+    t('dupes.confirm.text', { where: t('dupes.inPlaylistsCap', { n: plan.length }), copies: t('dupes.copyCount', { n: copies }) }),
+    t('dupes.confirm.ok'), false,
   ))) return 0;
-  for (const p of plan) await usePlaylists.getState().edit(p.id, p.after, `Замена дубликатов в «${p.name}»`);
-  toast(`Худшие копии убраны: ${tracksWord(copies)} в ${where} · Ctrl+Z — отменить`);
+  for (const p of plan) await usePlaylists.getState().edit(p.id, p.after, t('dupes.swapLabel', { name: p.name }));
+  toast(t('dupes.swapDone', { tracks: tracksWord(copies), where }));
   return plan.length;
 }
 
@@ -67,13 +68,13 @@ export async function swapWorseInPlaylists(groups: readonly DuplicateGroup[], co
 export async function removeMissing(ids: TrackId[], confirm: boolean): Promise<number> {
   if (!ids.length) return 0;
   if (confirm && !(await askConfirm(
-    `Убрать ${tracksWord(ids.length)} из библиотеки?`,
-    'Записи о потерянных файлах исчезнут из библиотеки и плейлистов вместе со счётчиками прослушиваний и ♥. На диске ничего не удаляется — этих файлов там уже нет.',
-    'Убрать',
+    t('dupes.removeConfirm.title', { tracks: tracksWord(ids.length) }),
+    t('dupes.removeConfirm.text'),
+    t('common.action.remove'),
   ))) return 0;
   try {
     const n = await api.removeMissingTracks(ids);
-    toast(n ? `Убрано из библиотеки: ${tracksWord(n)}` : 'Файлы снова на месте — убирать нечего');
+    toast(n ? t('dupes.removed', { tracks: tracksWord(n) }) : t('dupes.removedNone'));
     return n;
-  } catch (e) { toast(`Не удалось убрать: ${String(e)}`); return 0; }
+  } catch (e) { toast(t('dupes.removeFailed', { error: String(e) })); return 0; }
 }

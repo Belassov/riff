@@ -188,9 +188,9 @@ pub fn parse_apo(text: &str) -> anyhow::Result<ParametricEq> {
     }
     if eq.filters.is_empty() {
         anyhow::bail!(if skipped > 0 {
-            "в файле нет поддерживаемых фильтров (нужны PK / LSC / HSC)"
+            riff_core::i18n::tr("headphones.noSupportedFilters", "the file has no supported filters (PK / LSC / HSC needed)")
         } else {
-            "не найдено ни одной строки «Filter: ON PK Fc … Hz Gain … dB Q …»"
+            riff_core::i18n::tr("headphones.noFilterLines", "no line «Filter: ON PK Fc … Hz Gain … dB Q …» found")
         });
     }
     if eq.filters.len() > HP_MAX {

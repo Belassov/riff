@@ -31,6 +31,13 @@ interface LibraryStore {
   version: number;
   /** Bumped when only play statistics (playCount / lastPlayed) changed. */
   statsVersion: number;
+  /**
+   * Bumped when only computed ReplayGain values changed (the background analysis sends `library:patch` once per
+   * album, up to 3 a second, for as long as a pass runs). Nothing about lists, sorting, search or smart rules
+   * depends on them, so `version` stays put — otherwise every album re-sorted the open playlist, rebuilt the
+   * palette index and re-fetched statistics / duplicates. Only aggregates over the gains listen to this.
+   */
+  gainVersion: number;
   apply(snapshot: LibrarySnapshot): void;
   load(): Promise<void>;
 }
@@ -39,6 +46,10 @@ const collator = new Intl.Collator('ru', { sensitivity: 'base', numeric: true })
 
 /** Track fields that change on playback (not tags / files). */
 const STATS: ReadonlySet<string> = new Set(['playCount', 'lastPlayed']);
+/** Track fields the background analysis fills in (computed ReplayGain). */
+const GAINS: ReadonlySet<string> = new Set(['rgTrackGain', 'rgAlbumGain', 'rgTrackPeak', 'rgAlbumPeak']);
+/** Neither changes what a list contains or how it is ordered. */
+const QUIET: ReadonlySet<string> = new Set([...STATS, ...GAINS]);
 
 /** Field-wise equality for flat JSON records (Track / Album fields are primitives or id arrays). */
 function sameRecord(a: object, b: object, skip?: ReadonlySet<string>): boolean {
@@ -62,7 +73,7 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
   loaded: false,
   tracks: new Map(), allIds: [], albums: new Map(), albumList: [], artists: [], roots: [],
   scan: { phase: 'idle', done: 0, total: 0, currentPath: null },
-  version: 0, statsVersion: 0,
+  version: 0, statsVersion: 0, gainVersion: 0,
   apply(s) {
     const prev = get();
     // ---- tracks: reuse unchanged objects ----
@@ -108,18 +119,23 @@ export const useLibrary = create<LibraryStore>((set, get) => ({
 api.on('library:changed', (s) => useLibrary.getState().apply(s));
 // Play count / last played / ♥ of a few tracks (backend: library:patch). Unknown ids are ignored —
 // structural changes always come as library:changed.
-api.on('library:patch', ({ tracks: changed }) => {
+api.on('library:patch', ({ tracks }) => applyLibraryPatch(tracks));
+/** Replace the given tracks by id and bump the narrowest version that covers what changed. Exported for tests. */
+export function applyLibraryPatch(changed: Track[]) {
   const prev = useLibrary.getState();
   if (!prev.loaded) return;
-  let tracks: Map<TrackId, Track> | null = null; let structural = false;
+  let tracks: Map<TrackId, Track> | null = null; let structural = false, stats = false, gains = false;
   for (const t of changed) {
     const old = prev.tracks.get(t.id);
     if (!old || sameRecord(old, t)) continue;
-    if (!sameRecord(old, t, STATS)) structural = true;
+    if (!sameRecord(old, t, QUIET)) structural = true;
+    else { if (!sameRecord(old, t, GAINS)) stats = true; if (!sameRecord(old, t, STATS)) gains = true; }
     (tracks ??= new Map(prev.tracks)).set(t.id, t);
   }
-  if (tracks) useLibrary.setState(structural ? { tracks, version: prev.version + 1 } : { tracks, statsVersion: prev.statsVersion + 1 });
-});
+  if (!tracks) return;
+  useLibrary.setState(structural ? { tracks, version: prev.version + 1 }
+    : { tracks, statsVersion: prev.statsVersion + (stats ? 1 : 0), gainVersion: prev.gainVersion + (gains ? 1 : 0) });
+}
 api.on('library:scan', (scan) => useLibrary.setState({ scan }));
 
 export const getTrack = (id: TrackId) => useLibrary.getState().tracks.get(id);

@@ -60,7 +60,7 @@ pub fn is_disc_folder(name: &str) -> bool {
 pub fn disc_number(name: &str) -> Option<u32> {
     let n = name.to_lowercase();
     let chars: Vec<char> = n.chars().collect();
-    for needle in ["cd", "disc", "disk", "диск"] {
+    for needle in ["cd", "disc", "disk", "диск"] { // i18n-ok: matches folder / title words (data), not UI text
         let nd: Vec<char> = needle.chars().collect();
         let mut i = 0;
         while i + nd.len() <= chars.len() {

@@ -162,7 +162,24 @@ pub struct PlayerState {
     /// A slow source is still being opened: `status` is already `Playing` and `track_id` is the
     /// new track, but nothing is audible yet and `position` stands still.
     pub loading: bool,
+    /// What plays after the current track, in order: the user queue first (its first
+    /// `UP_NEXT_QUEUE_MAX` entries), then the next `UP_NEXT_LEN` tracks of the context in play
+    /// order (the shuffle order when shuffling, wrapping with repeat all). A promise: the engine
+    /// plays exactly these on `next` / at the natural track ends while nothing is changed — the
+    /// shuffle order is fixed per context; any edit (queue, shuffle, flavour, repeat, context
+    /// extension) republishes the state with the new promise. Repeat-one and stop-after-current
+    /// are ignored (the UI notes those; manual next ignores them too). Shorter near the end of
+    /// the context (auto-continue may extend it); empty when no track is selected. May hold an id
+    /// twice (queued twice, a short context on repeat all). `play_up_next(index, id)` plays an
+    /// entry. Derived on every state publish; never read back (`restore` recomputes it).
+    pub up_next: Vec<TrackId>,
 }
+
+/// How many context tracks `PlayerState::up_next` announces (after the queue).
+pub const UP_NEXT_LEN: usize = 5;
+/// At most this many queue entries lead `PlayerState::up_next` (a longer queue: the context part
+/// is left out — it is that far away).
+pub const UP_NEXT_QUEUE_MAX: usize = 100;
 
 /// Kind of a player error (`PlayerState::last_error_kind`): drives the toast wording in the UI.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -208,6 +225,7 @@ impl Default for PlayerState {
             last_error_track_id: None,
             last_error_path: None,
             loading: false,
+            up_next: vec![],
         }
     }
 }
@@ -221,6 +239,13 @@ pub struct VizFrame {
     pub peak_r: f32,
     pub rms_l: f32,
     pub rms_r: f32,
+    /// Onset strength (positive log-spectral flux, all bands; ≈0 steady, 0.3–3 on hits; not
+    /// auto-gained): the strongest ≈5.8 ms hop since the previous frame. The beat pulse's input.
+    #[serde(default)]
+    pub onset: f32,
+    /// Same over the kick region (40–150 Hz).
+    #[serde(default)]
+    pub onset_low: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -363,17 +388,30 @@ pub enum AnalyzePhase {
 #[serde(rename_all = "camelCase", default)]
 pub struct AnalyzeProgress {
     pub running: bool,
-    /// Tracks analysed / tracks that need analysis (in-library files without ReplayGain tags).
+    /// **The overall progress of the pass**: tracks fully analysed / all in-library tracks. A
+    /// track is fully analysed when nothing is left to do for it — it has a current spectrum
+    /// *and* its loudness is measured or not needed (the file has ReplayGain tags). One decode
+    /// produces both and an album's results are stored together, so this grows album by album,
+    /// whichever of the two its tracks were missing; it is
+    /// `total` exactly when no album is pending. (Until 0.2.0 these two were the loudness-only
+    /// counters, which stood still while albums that only lacked spectra were processed — those
+    /// numbers are now `loudness_done` / `loudness_total`.)
     pub done: u64,
     pub total: u64,
     /// Album being analysed (null when idle).
     pub current_album: Option<String>,
+    /// `tracks` = decoding albums (`done` grows), `curves` = computing the album Auto-EQ curves
+    /// (a moment; `done` does not move), `idle` = not running.
     pub phase: AnalyzePhase,
-    /// In-library tracks with a current spectrum / all in-library tracks.
+    /// In-library tracks with a current spectrum / all in-library tracks (`spectra_total == total`).
     pub spectra_done: u64,
     pub spectra_total: u64,
     /// Albums that have an Auto-EQ curve (after the last curve pass).
     pub curves: u64,
+    /// Loudness alone: tracks measured / tracks that need measuring (in-library files without
+    /// ReplayGain tags — usually far fewer than `total`).
+    pub loudness_done: u64,
+    pub loudness_total: u64,
 }
 
 /// Auto-EQ mode: off, preset by playlist (`Playlist::eq_preset`, UI side), or per-album tonal
@@ -814,7 +852,10 @@ mod tests {
     #[test]
     fn camel_case_contract() {
         let s = serde_json::to_string(&PlayerState::default()).unwrap();
-        assert!(s.contains("\"trackId\"") && s.contains("\"positionAt\"") && s.contains("\"stopAfterCurrent\""));
+        assert!(s.contains("\"trackId\"") && s.contains("\"positionAt\"") && s.contains("\"stopAfterCurrent\"") && s.contains("\"upNext\":[]"));
+        let ps = PlayerState { up_next: vec![3, -7, 9], ..Default::default() };
+        let back: PlayerState = serde_json::from_str(&serde_json::to_string(&ps).unwrap()).unwrap();
+        assert_eq!(back.up_next, vec![3, -7, 9]);
         let r = serde_json::to_string(&RepeatMode::One).unwrap();
         assert_eq!(r, "\"one\"");
     }
@@ -849,6 +890,7 @@ mod tests {
         assert_eq!((ctx.source_id.as_str(), ctx.source_name.as_str(), ctx.index), ("p1", "", 1));
         assert_eq!(ps.output.unwrap().device_name, "DAC");
         assert_eq!((ps.repeat, ps.shuffle, ps.muted, ps.stop_after_current), (RepeatMode::Off, false, false, false));
+        assert!(ps.up_next.is_empty(), "audio.json from before 0.2.x has no upNext");
 
         let hp: HeadphoneSettings = serde_json::from_str(r#"{"enabled":true,"profile":{"id":"x","eq":{"filters":[{"freqHz":1000,"gainDb":2}]}}}"#).unwrap();
         assert!(hp.enabled);

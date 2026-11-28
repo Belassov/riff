@@ -26,6 +26,7 @@ const ICONS = {
   filter: { d: 'M4 6h16M7 12h10M10 18h4' },
   close: { d: 'M6 6l12 12M18 6L6 18' },
   chevronDown: { d: 'M6 9l6 6 6-6' },
+  globe: { d: 'M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5M12 3.5c-2.3 2.4-3.4 5.2-3.4 8.5s1.1 6.1 3.4 8.5', body: <circle cx="12" cy="12" r="8.5" /> },
   chevronLeft: { d: 'M15 5l-7 7 7 7', sw: 2.2 },
   chevronRight: { d: 'M9 5l7 7-7 7', sw: 2.2 },
   volHigh: { body: <><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" fill="currentColor" /><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" /></> },

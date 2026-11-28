@@ -82,13 +82,16 @@ import './commands';
 import { applyMotion, applyTheme, subscribeDpr } from './lib/theme';
 import { useLibrary } from './store/library';
 import { loadPlayer, usePlayer } from './store/player';
-import { usePlaylists } from './store/playlists';
+import { relocalizePlaylists, usePlaylists } from './store/playlists';
 import { flushSettings, loadSettings, useSettings } from './store/settings';
 import { toast, useUi } from './store/ui';
 import { addToPlaylist, playTracks } from './actions';
-import { tracksDone } from './lib/format';
+import { t } from './i18n';
+import { coverKeepStats } from './lib/coverKeep';
 import { initZoom } from './lib/zoom';
 import { migrateTimeMode } from './features/transport/timeMode';
+import { initLanguageEarly, switchLanguage } from './i18n/boot';
+import * as i18n from './i18n';
 
 async function boot() {
   await loadSettings();
@@ -103,6 +106,7 @@ async function boot() {
     if (n.hotkeys !== p.hotkeys) setHotkeyOverrides(n.hotkeys);
     if (n.animations !== p.animations) applyMotion(n.animations);
     if (n.customCovers !== p.customCovers) void api.setCustomCovers(n.customCovers);
+    if (n.language !== p.language) void switchLanguage(n.language).then(relocalizePlaylists); // instant, no restart (src/i18n/boot.ts)
   });
   void api.setCustomCovers(s.customCovers); // backend keeps its own copy (cover keys); sync on boot
   subscribeDpr(() => { const c = useSettings.getState(); applyTheme(c.style, c.mode, c.density); });
@@ -120,17 +124,17 @@ async function boot() {
     if (play || !trackIds.length) return;
     const pl = usePlaylists.getState().byId(useUi.getState().activePlaylistId);
     if (pl?.kind === 'normal' && useSettings.getState().view === 'playlist') void addToPlaylist(pl.id, trackIds);
-    else toast(tracksDone(trackIds.length, 'добавлен', 'добавлено'), { label: 'Играть', run: () => void playTracks(trackIds, 0, 'files', 'Добавленные файлы') });
+    else toast(t('app.toast.filesAdded', { n: trackIds.length }), { label: t('common.action.play'), run: () => void playTracks(trackIds, 0, 'files', t('app.toast.filesSource')) });
   });
   // A scan could not read some folders / files (drive dropped, access denied): nothing was removed for them.
-  api.on('library:scanIssues', () => toast('Часть папок не прочиталась — данные сохранены, повторю при следующем сканировании'));
+  api.on('library:scanIssues', () => toast(t('app.toast.scanIssues')));
   // Dev-only console handle (browser mock): window.riff.useLibrary.getState(), riff.actions.openPlaylist('all') …
   // Lets agents script and measure the UI without guessing Vite module URLs.
   // E2E test instances (RIFF_TEST_MODE=1 → the backend sets window.__RIFF_TEST_MODE__, see src-tauri/src/testmode.rs)
   // get the same handle as `window.riff` and `window.__riffTest` (+ the command registry and boot timing).
   const testMode = (window as { __RIFF_TEST_MODE__?: boolean }).__RIFF_TEST_MODE__ === true;
   if (import.meta.env.DEV || testMode) {
-    const handle = { api, useLibrary, usePlaylists, useSettings, useUi, usePlayer, useHeadphones: (await import('./store/headphones')).useHeadphones, useEq: (await import('./store/eq')).useEq, actions: await import('./actions'), commands: await import('./commands/registry'), bootMs: 0 };
+    const handle = { api, useLibrary, usePlaylists, useSettings, useUi, usePlayer, useHeadphones: (await import('./store/headphones')).useHeadphones, useEq: (await import('./store/eq')).useEq, actions: await import('./actions'), commands: await import('./commands/registry'), i18n, coverKeepStats, bootMs: 0 };
     Object.assign(window, { riff: handle, __riffTest: handle });
   }
   createRoot(document.getElementById('root')!).render(<App />);
@@ -149,7 +153,7 @@ function showFatal(err: unknown) {
   const root = document.getElementById('root');
   if (root && !root.hasChildNodes()) {
     root.style.cssText = 'padding:32px;font:14px/1.5 system-ui,sans-serif;color:#e8e8e8;white-space:pre-wrap';
-    root.textContent = `Riff не запустился.\n${err instanceof Error ? err.message : String(err)}`;
+    root.textContent = `${t('app.fatal')}\n${err instanceof Error ? err.message : String(err)}`;
   }
   if (api.kind === 'tauri') void import('@tauri-apps/api/window').then((m) => m.getCurrentWindow().show()).catch(() => {});
 }
@@ -160,6 +164,7 @@ function showFatal(err: unknown) {
  * database) and the normal boot follows — no reload.
  */
 async function start() {
+  await initLanguageEarly(); // the language first: the startup-error screen is localized too
   const err = await api.getStartupError().catch(() => null);
   if (err) await (await import('./features/startup/StartupError')).showStartupError(err);
   await boot();

@@ -16,6 +16,15 @@
 //! file) → listening history (a database write, bounded) → engine shutdown (fade-out, device
 //! released) → library clean shutdown → Spotify → log. Every step is bounded so a logoff (≈ 5 s
 //! budget) never loses the session, which is on disk after the first few milliseconds.
+//!
+//! **After the shutdown** nothing of ours is left to do, but the process is not gone yet: Tauri
+//! still destroys the windows, WebView2 and the tray icon, and worker threads may sit in a slow
+//! call (a scan thread in a directory read on a busy disk once kept the process around for 7.6 s
+//! after a 0.16 s shutdown). Meanwhile a relaunch would find the single-instance lock, hand its
+//! arguments to the dying process and exit — the user double-clicks Riff and nothing happens. So
+//! when the shutdown has finished the lock is released at once ([`release_instance_lock`]) and
+//! the process gets [`EXIT_GRACE`] to end by itself before [`arm_exit_watchdog`] ends it
+//! (`std::process::exit`: everything is on disk by then; no thread is joined, ever).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +32,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+use riff_core::i18n::{tr, tr_args};
 use riff_core::{StartupError, StartupErrorKind};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -56,22 +66,36 @@ pub fn db_reason(typed: Option<&str>, detail: &str) -> &'static str {
         "corrupt"
     } else if has(&["locked", "busy"]) {
         "locked"
-    } else if has(&["readonly", "read-only", "denied", "permission", "отказано"]) {
+    } else if has(&["readonly", "read-only", "denied", "permission", "отказано"]) { // i18n-ok: matches a Russian Windows error text
         "io"
     } else {
         "other"
     }
 }
 
-/// A user-facing sentence for a database reason (`db_reason`).
-pub fn describe_db_reason(reason: &str) -> &'static str {
+/// A user-facing sentence for a database reason (`db_reason`), in the UI language.
+pub fn describe_db_reason(reason: &str) -> String {
     match reason {
-        "newerSchema" => "Библиотека создана более новой версией Riff — эта версия не может её открыть. Обновите Riff.",
-        "corrupt" => "Файл библиотеки повреждён.",
-        "locked" => "Файл библиотеки занят другой программой — возможно, уже запущен ещё один Riff.",
-        "io" => "Нет доступа к файлу библиотеки.",
-        _ => "Не удалось открыть библиотеку.",
+        "newerSchema" => tr("startup.dbNewerSchema", "The library was created by a newer version of Riff — this version can't open it. Update Riff."),
+        "corrupt" => tr("startup.dbCorrupt", "The library file is damaged."),
+        "locked" => tr("startup.dbLocked", "The library file is in use by another program — maybe another Riff is already running."),
+        "io" => tr("startup.dbNoAccess", "No access to the library file."),
+        _ => tr("startup.dbFailed", "Couldn't open the library."),
     }
+}
+
+fn describe_data_dir() -> String {
+    tr("startup.dataDirReadOnly", "Riff's data folder can't be written to.")
+}
+
+/// The error with its sentence in the current UI language: the error is usually remembered before
+/// the UI has reported its language (startup), so the stored text may be the English default.
+fn localized(mut err: StartupError) -> StartupError {
+    err.message = match err.kind {
+        StartupErrorKind::Database => describe_db_reason(&err.reason),
+        StartupErrorKind::DataDir => describe_data_dir(),
+    };
+    err
 }
 
 fn db_error(typed: Option<&str>, detail: String) -> StartupError {
@@ -80,7 +104,7 @@ fn db_error(typed: Option<&str>, detail: String) -> StartupError {
     StartupError {
         kind: StartupErrorKind::Database,
         reason: reason.into(),
-        message: describe_db_reason(reason).into(),
+        message: describe_db_reason(reason),
         detail,
         // a fresh database / a backup helps when the file itself is the problem — not when another
         // program holds it or the disk refuses to be written
@@ -95,7 +119,7 @@ fn data_dir_error(detail: String) -> StartupError {
     StartupError {
         kind: StartupErrorKind::DataDir,
         reason: "io".into(),
-        message: "Папка данных Riff недоступна для записи.".into(),
+        message: describe_data_dir(),
         detail,
         backup: None,
         can_reset: false,
@@ -117,7 +141,7 @@ pub fn start(app: &AppHandle) -> Option<StartupError> {
         Ok(_) => match crate::recover::contain("backend start", || crate::start_backend(app)) {
             Some(Ok(())) => Ok(()),
             Some(Err(e)) => Err(db_error(e.downcast_ref::<riff_library::LibraryOpenError>().map(|t| t.kind()), format!("{e:#}"))),
-            None => Err(db_error(None, "внутренняя ошибка при открытии библиотеки (подробности в riff.log)".into())),
+            None => Err(db_error(None, tr("startup.internalError", "internal error while opening the library (details in riff.log)"))),
         },
     };
     match result {
@@ -141,7 +165,7 @@ pub fn start(app: &AppHandle) -> Option<StartupError> {
 
 #[tauri::command]
 pub fn get_startup_error() -> Option<StartupError> {
-    ERROR.lock().clone()
+    ERROR.lock().clone().map(localized)
 }
 
 /// Run `start` on the main thread (window/tray/hotkey setup lives there) and wait for it.
@@ -173,7 +197,8 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 /// database would be replayed into it).
 pub fn move_db_aside(db: &Path) -> Result<PathBuf, String> {
     let to = crate::persist::stamped_path(db, "bad");
-    std::fs::rename(db, &to).map_err(|e| format!("Не удалось переименовать {}: {e}", db.display()))?;
+    std::fs::rename(db, &to)
+        .map_err(|e| tr_args("startup.renameFailed", "Couldn't rename {path}: {error}", &[("path", &db.display()), ("error", &e)]))?;
     for ext in ["-wal", "-shm"] {
         let side = with_suffix(db, ext);
         if !side.exists() {
@@ -181,10 +206,50 @@ pub fn move_db_aside(db: &Path) -> Result<PathBuf, String> {
         }
         if std::fs::rename(&side, with_suffix(&to, ext)).is_err() && std::fs::remove_file(&side).is_err() {
             let _ = std::fs::rename(&to, db); // put it back: half a move is worse than none
-            return Err(format!("Файл {} занят другой программой", side.display()));
+            return Err(tr_args("startup.fileBusy", "The file {path} is in use by another program", &[("path", &side.display())]));
         }
     }
+    prune_bad_dbs(db, KEEP_BAD_DBS);
     Ok(to)
+}
+
+/// How many `library.sqlite.bad-<ts>` copies (each with its `-wal` / `-shm`) are kept. A library
+/// is tens of megabytes; a database that keeps failing would otherwise leave one behind per
+/// «Начать с новой базой» / «Восстановить из резервной копии».
+const KEEP_BAD_DBS: usize = 2;
+
+/// `<secs>[-<n>]` of a `…bad-<secs>[-<n>][-wal|-shm]` file name → the order it was created in.
+fn bad_db_stamp(rest: &str) -> Option<(u64, u32)> {
+    let rest = rest.strip_suffix("-wal").or_else(|| rest.strip_suffix("-shm")).unwrap_or(rest);
+    let (secs, n) = match rest.split_once('-') {
+        Some((s, n)) => (s, n.parse().ok()?),
+        None => (rest, 0),
+    };
+    Some((secs.parse().ok()?, n))
+}
+
+/// Delete all but the newest `keep` databases that were moved aside (`move_db_aside`), sidecars
+/// included. Only regular files whose name is exactly of that shape are touched.
+fn prune_bad_dbs(db: &Path, keep: usize) {
+    let (Some(dir), Some(name)) = (db.parent(), db.file_name().and_then(|n| n.to_str())) else { return };
+    let prefix = format!("{name}.bad-");
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut found: Vec<((u64, u32), PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| Some((bad_db_stamp(e.file_name().to_str()?.strip_prefix(&prefix)?)?, e.path())))
+        .collect();
+    let mut stamps: Vec<(u64, u32)> = found.iter().map(|f| f.0).collect();
+    stamps.sort_unstable_by(|a, b| b.cmp(a)); // newest first
+    stamps.dedup();
+    let Some(&oldest_kept) = stamps.get(keep.saturating_sub(1)).filter(|_| keep > 0) else { return };
+    found.retain(|(stamp, _)| *stamp < oldest_kept);
+    for (_, p) in found {
+        match std::fs::remove_file(&p) {
+            Ok(()) => log::info!("startup: removed an old unreadable database copy: {}", p.display()),
+            Err(e) => log::warn!("startup: cannot remove {}: {e}", p.display()),
+        }
+    }
 }
 
 /// «Начать с новой базой»: only while the start has failed on the database. The unreadable file
@@ -194,7 +259,7 @@ pub async fn startup_reset_database(app: AppHandle) -> Result<Option<StartupErro
     let moved = tauri::async_runtime::spawn_blocking(|| {
         let _g = STARTING.lock();
         if STARTED.load(Ordering::SeqCst) || !ERROR.lock().as_ref().is_some_and(|e| e.kind == StartupErrorKind::Database) {
-            return Err("библиотека уже открыта".to_string());
+            return Err(tr("startup.alreadyOpen", "the library is already open"));
         }
         let db = riff_core::paths::library_db();
         if !db.is_file() {
@@ -220,7 +285,7 @@ fn newest_backup(db: &Path) -> Option<PathBuf> {
 /// moved aside as `library.sqlite.bad-<ts>`, the backup is *copied* (it stays where it is) via a
 /// temp file + fsync + rename. Returns the backup that was used.
 pub fn restore_backup(db: &Path) -> Result<PathBuf, String> {
-    let backup = newest_backup(db).ok_or("Резервная копия не найдена")?;
+    let backup = newest_backup(db).ok_or_else(|| tr("startup.noBackup", "No backup found"))?;
     let moved = if db.is_file() { Some(move_db_aside(db)?) } else { None };
     for ext in ["-wal", "-shm"] {
         let _ = std::fs::remove_file(with_suffix(db, ext)); // (only left when there was no database file)
@@ -234,7 +299,7 @@ pub fn restore_backup(db: &Path) -> Result<PathBuf, String> {
         if let Some(bad) = moved {
             let _ = std::fs::rename(bad, db); // back to where we started
         }
-        return Err(format!("Не удалось восстановить из {}: {e}", backup.display()));
+        return Err(tr_args("startup.restoreFailed", "Couldn't restore from {path}: {error}", &[("path", &backup.display()), ("error", &e)]));
     }
     Ok(backup)
 }
@@ -246,7 +311,7 @@ pub async fn startup_restore_backup(app: AppHandle) -> Result<Option<StartupErro
     let used = tauri::async_runtime::spawn_blocking(|| {
         let _g = STARTING.lock();
         if STARTED.load(Ordering::SeqCst) || !ERROR.lock().as_ref().is_some_and(|e| e.kind == StartupErrorKind::Database) {
-            return Err("библиотека уже открыта".to_string());
+            return Err(tr("startup.alreadyOpen", "the library is already open"));
         }
         restore_backup(&riff_core::paths::library_db())
     })
@@ -265,7 +330,7 @@ pub fn open_data_folder() -> Result<(), String> {
         return Ok(());
     }
     if !dir.is_dir() {
-        return Err(format!("папка не найдена: {}", dir.display()));
+        return Err(tr_args("startup.folderMissing", "folder not found: {path}", &[("path", &dir.display())]));
     }
     #[cfg(windows)]
     {
@@ -294,14 +359,18 @@ pub fn mark_ui_ready() {
 /// The window starts hidden and the UI shows it after its first paint. If the UI never gets
 /// there (script error before boot, missing bundle) the app would run with no window at all:
 /// after `after` show it anyway — a visible broken window beats an invisible process.
+///
+/// A `--minimized` start (autostart) is hidden on purpose — but only while there is a tray icon
+/// to bring the window back with. Without one (the backend did not start: the tray is created
+/// after the library has opened) the window is the only way to see what is wrong.
 pub fn show_window_fallback(app: &AppHandle, after: Duration) {
-    if crate::testmode::enabled() || crate::os::autostart::started_minimized() {
-        return; // test instances stay hidden; `--minimized` means hidden on purpose
+    if crate::testmode::enabled() {
+        return; // test instances stay hidden
     }
     let app = app.clone();
     let _ = std::thread::Builder::new().name("riff-show-fallback".into()).spawn(move || {
         std::thread::sleep(after);
-        if UI_READY.load(Ordering::SeqCst) {
+        if UI_READY.load(Ordering::SeqCst) || stays_hidden(crate::os::autostart::started_minimized(), crate::system::has_tray(&app)) {
             return;
         }
         if let Some(w) = app.get_webview_window("main") {
@@ -311,6 +380,12 @@ pub fn show_window_fallback(app: &AppHandle, after: Duration) {
             }
         }
     });
+}
+
+/// A start whose UI never reported its first paint stays hidden only when it was meant to be
+/// (`--minimized`) *and* the tray icon is there to open it from.
+fn stays_hidden(minimized: bool, has_tray: bool) -> bool {
+    minimized && has_tray
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -378,7 +453,42 @@ pub fn shutdown(app: &AppHandle) {
         bounded("spotify", Duration::from_millis(1500), crate::spotify::shutdown);
         log::info!("shutdown: done in {} ms", t.elapsed().as_millis());
         crate::logging::flush();
+        // 6. everything is on disk: a relaunch from now on is a fresh start, and what is left
+        // of this process (window / WebView2 teardown, threads in slow calls) gets a deadline
+        release_instance_lock(app);
+        arm_exit_watchdog(EXIT_GRACE, || {
+            log::warn!("exit: still running {} ms after the orderly shutdown — ending the process", EXIT_GRACE.as_millis());
+            crate::logging::flush();
+            std::process::exit(0);
+        });
     });
+}
+
+/// How long the process may take to end by itself after the orderly shutdown has finished
+/// (normally ≈ 0.1 s: windows, WebView2, tray icon).
+pub const EXIT_GRACE: Duration = Duration::from_millis(1500);
+
+/// Let go of the single-instance lock (named mutex + message window) now instead of when Tauri
+/// gets to its own cleanup: from here on a second start must come up as a new instance, not be
+/// forwarded to this one. Main thread (the window was created there). No-op in a test instance
+/// (no single-instance plugin) and when called twice.
+fn release_instance_lock(app: &AppHandle) {
+    if crate::testmode::enabled() {
+        return;
+    }
+    tauri_plugin_single_instance::destroy(app);
+}
+
+/// Run `exit` on a helper thread once `grace` has passed — unless the process ended before
+/// (the normal case). Returns false if the thread could not be started.
+fn arm_exit_watchdog(grace: Duration, exit: impl FnOnce() + Send + 'static) -> bool {
+    std::thread::Builder::new()
+        .name("riff-exit".into())
+        .spawn(move || {
+            std::thread::sleep(grace);
+            exit();
+        })
+        .is_ok()
 }
 
 #[cfg(test)]
@@ -399,11 +509,35 @@ mod tests {
         assert_eq!(db_reason(None, "attempt to write a readonly database"), "io");
         assert_eq!(db_reason(None, "something else"), "other");
         assert_eq!(db_reason(Some("brand new kind"), "something else"), "other");
-        assert!(describe_db_reason("corrupt").contains("повреждён"));
-        assert!(describe_db_reason("locked").contains("занят"));
-        assert!(describe_db_reason("newerSchema").contains("более новой"));
-        assert!(describe_db_reason("io").contains("доступа"));
-        assert!(describe_db_reason("other").contains("Не удалось"));
+        assert!(describe_db_reason("corrupt").contains("damaged"));
+        assert!(describe_db_reason("locked").contains("in use"));
+        assert!(describe_db_reason("newerSchema").contains("newer version"));
+        assert!(describe_db_reason("io").contains("access"));
+        assert!(describe_db_reason("other").contains("Couldn't"));
+    }
+
+    #[test]
+    fn a_minimized_start_without_a_tray_icon_is_not_left_invisible() {
+        assert!(stays_hidden(true, true), "autostart into the tray: hidden on purpose");
+        assert!(!stays_hidden(true, false), "no tray icon (the backend did not start): show the window");
+        assert!(!stays_hidden(false, true) && !stays_hidden(false, false), "a normal start is always shown");
+    }
+
+    /// The exit watchdog fires once the grace period is over — not before, and off the caller's
+    /// thread (the caller is the main thread, which may be the one that is stuck).
+    #[test]
+    fn exit_watchdog_fires_after_the_grace_period_on_its_own_thread() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let me = std::thread::current().id();
+        let t = Instant::now();
+        assert!(arm_exit_watchdog(Duration::from_millis(120), move || {
+            let _ = tx.send((t.elapsed(), std::thread::current().id()));
+        }));
+        assert!(rx.recv_timeout(Duration::from_millis(60)).is_err(), "fired before the grace period was over");
+        let (after, thread) = rx.recv_timeout(Duration::from_secs(10)).expect("the watchdog never fired");
+        assert!(after >= Duration::from_millis(120), "fired after {after:?}");
+        assert_ne!(thread, me);
+        assert!(EXIT_GRACE <= Duration::from_millis(1500), "a relaunch must not wait longer than this for the old process");
     }
 
     #[test]
@@ -427,6 +561,52 @@ mod tests {
         let to2 = move_db_aside(&db).unwrap();
         assert_ne!(to, to2);
         assert!(move_db_aside(&db).is_err(), "nothing to move");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A database that keeps failing must not fill the data folder: the two newest copies that
+    /// were moved aside stay (with their sidecars), older ones go — and nothing else is touched.
+    #[test]
+    fn only_the_two_newest_bad_databases_are_kept() {
+        let d = std::env::temp_dir().join(format!("riff-lifecycle-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let db = d.join("library.sqlite");
+        let names = |d: &Path| {
+            let mut v: Vec<String> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        };
+        // three older copies (one with sidecars, two from the same second) and unrelated files
+        for n in ["library.sqlite.bad-100", "library.sqlite.bad-100-wal", "library.sqlite.bad-100-shm", "library.sqlite.bad-200", "library.sqlite.bad-200-1", "library.sqlite.bad-200-1-wal"] {
+            std::fs::write(d.join(n), b"old").unwrap();
+        }
+        for n in ["library.sqlite.pre-v5-20261128-183000.bak", "library.sqlite.bad-notastamp", "library.sqlite.badly", "audio.json.corrupt-100", "other.sqlite.bad-1"] {
+            std::fs::write(d.join(n), b"keep").unwrap();
+        }
+        std::fs::create_dir_all(d.join("library.sqlite.bad-50")).unwrap(); // a folder is never removed
+        assert_eq!(bad_db_stamp("200-1-wal"), Some((200, 1)));
+        assert_eq!(bad_db_stamp("200"), Some((200, 0)));
+        assert_eq!(bad_db_stamp("x200"), None);
+        std::fs::write(&db, b"garbage").unwrap();
+        std::fs::write(d.join("library.sqlite-wal"), b"wal").unwrap();
+        let to = move_db_aside(&db).unwrap();
+        let new = to.file_name().unwrap().to_string_lossy().into_owned();
+        let mut want = vec![
+            "audio.json.corrupt-100".to_string(),
+            "library.sqlite.bad-200-1".into(), // second newest, with its sidecar
+            "library.sqlite.bad-200-1-wal".into(),
+            "library.sqlite.bad-50".into(),
+            "library.sqlite.bad-notastamp".into(),
+            "library.sqlite.badly".into(),
+            "library.sqlite.pre-v5-20261128-183000.bak".into(),
+            new.clone(), // the one just moved aside
+            format!("{new}-wal"),
+            "other.sqlite.bad-1".into(),
+        ];
+        want.sort();
+        assert_eq!(names(&d), want);
+        assert_eq!(std::fs::read(&to).unwrap(), b"garbage");
         let _ = std::fs::remove_dir_all(&d);
     }
 

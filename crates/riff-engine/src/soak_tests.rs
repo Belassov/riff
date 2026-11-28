@@ -140,7 +140,7 @@ impl Soak {
             .lock()
             .iter()
             .filter_map(|e| match e {
-                PlayerEvent::Error(e) if e.detail.contains("panicked") || e.message.contains("Внутренняя") => Some(format!("{e}")),
+                PlayerEvent::Error(e) if e.detail.contains("panicked") || e.message.contains("Internal") => Some(format!("{e}")),
                 _ => None,
             })
             .collect()

@@ -4,6 +4,7 @@
  */
 import { memo, useEffect, useRef } from 'react';
 import { api } from '@/api';
+import { t as tr, useT } from '@/i18n';
 import { Icon } from '@/components/Icon';
 import { EQ_FREQS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP, eqFreqLabel, isClipping } from '@/lib/eq';
 import type { AutoEqMode } from '@/api/types';
@@ -34,6 +35,7 @@ export function eqCurvePath(bands: number[], max: number = EQ_MAX): string {
 }
 
 export function EqModal() {
+  const t = useT();
   const eq = useEq((s) => s.eq);
   const auto = useActiveAutoEq();
   // Reload on open: Auto-EQ (actions.playTracks) writes the backend directly.
@@ -45,31 +47,31 @@ export function EqModal() {
   const path = eqCurvePath(eq.bands);
 
   return (
-    <OverlayFrame align="center" width={900} className={`eq ${eq.enabled ? '' : 'eq-off'}`} label="Эквалайзер">
+    <OverlayFrame align="center" width={900} className={`eq ${eq.enabled ? '' : 'eq-off'}`} label={t('eq.title')}>
       <div className="ov-head eq-head">
-        <div className="ov-title display">Эквалайзер</div>
+        <div className="ov-title display">{t('eq.title')}</div>
         <label className="eq-onoff">
-          <Switch on={eq.enabled} onChange={() => S.toggle()} label="Эквалайзер вкл/выкл" />
-          <span>{eq.enabled ? 'Вкл' : 'Выкл'}</span>
+          <Switch on={eq.enabled} onChange={() => S.toggle()} label={t('eq.onOffLabel')} />
+          <span>{eq.enabled ? t('common.state.on') : t('common.state.off')}</span>
         </label>
         <div className="ov-head-actions">
-          <button className="btn btn-sm" title="Все полосы и Preamp в 0 дБ (можно вернуть)" onClick={resetEq}>Сбросить</button>
+          <button className="btn btn-sm" title={t('eq.resetTitle')} onClick={resetEq}>{t('common.action.reset')}</button>
           <CloseButton />
         </div>
       </div>
 
-      <div className="eq-presets" role="radiogroup" aria-label="Пресеты">
+      <div className="eq-presets" role="radiogroup" aria-label={t('eq.presets')}>
         {presets.map((n) => (
           <button key={n} role="radio" aria-checked={eq.preset === n} className={`eq-chip ${eq.preset === n ? 'on' : ''}`} onClick={() => S.applyPreset(n)}>{n}</button>
         ))}
-        {eq.preset === CUSTOM_PRESET && <button role="radio" aria-checked className="eq-chip on" tabIndex={-1}>Свой</button>}
+        {eq.preset === CUSTOM_PRESET && <button role="radio" aria-checked className="eq-chip on" tabIndex={-1}>{t('eq.custom')}</button>}
       </div>
 
       <div className="eq-body">
         <div className="eq-preamp">
           <div className="eq-val mono">{fmtDb(eq.preamp)}</div>
-          <VSlider value={eq.preamp} onChange={setPreamp} label="Preamp" neutral />
-          <div className="eq-freq mono">PREAMP</div>
+          <VSlider value={eq.preamp} onChange={setPreamp} label={t('eq.preamp')} neutral />
+          <div className="eq-freq mono">{t('eq.preamp').toUpperCase()}</div>
         </div>
         <div className="eq-div" />
         <div className="eq-scale mono" aria-hidden><span>+12</span><span>+6</span><span>0</span><span>−6</span><span>−12</span></div>
@@ -87,58 +89,60 @@ export function EqModal() {
               {eq.bands.map((v, i) => <VSlider key={i} index={i} value={v} onChange={setBand} label={eqFreqLabel(i)} />)}
             </div>
           </div>
-          <div className="eq-row">{EQ_FREQS.map((f) => <div key={f} className="eq-freq mono">{f >= 1000 ? f / 1000 : f}{f >= 1000 && <span className="eq-k">k</span>}<span className="eq-unit">{f >= 1000 ? ' кГц' : ' Гц'}</span></div>)}</div>
+          <div className="eq-row">{EQ_FREQS.map((f) => <div key={f} className="eq-freq mono">{f >= 1000 ? f / 1000 : f}{f >= 1000 && <span className="eq-k">k</span>}<span className="eq-unit">{f >= 1000 ? t('eq.unitKhz') : t('eq.unitHz')}</span></div>)}</div>
         </div>
       </div>
 
       <AutoEqRow preset={eq.preset} auto={auto} />
 
       <div className="ov-foot eq-foot mono">
-        <span>Тяните полосу · колесо ±0,5 дБ · двойной клик — 0 дБ</span>
+        <span>{t('eq.hint')}</span>
         {clip
-          ? <span className="eq-clip"><Icon name="warning" size={13} />Пиковое усиление +{peak.toFixed(1)} дБ — уменьшите Preamp, чтобы не было клиппинга</span>
-          : <span>Запас по уровню в норме</span>}
+          ? <span className="eq-clip"><Icon name="warning" size={13} />{t('eq.clip', { peak: peak.toFixed(1) })}</span>
+          : <span>{t('eq.headroomOk')}</span>}
       </div>
     </OverlayFrame>
   );
 }
 
-const MODES: Array<[AutoEqMode, string]> = [['off', 'Выкл'], ['playlist', 'По плейлистам'], ['album', 'По альбомам']];
+const modes = (): Array<[AutoEqMode, string]> => [['off', tr('common.state.off')], ['playlist', tr('eq.auto.modePlaylist')], ['album', tr('eq.auto.modeAlbum')]];
 
 /** Auto-EQ: mode («Выкл / По плейлистам / По альбомам»); playlist binding or album correction strength. */
 function AutoEqRow({ preset, auto }: { preset: string; auto: ReturnType<typeof useActiveAutoEq> }) {
+  const t = useT();
   const mode = useSettings((s) => s.autoEqMode);
   const strength = useSettings((s) => s.autoEqStrength);
   return (
     <div className="eq-auto">
       <div className="eq-auto-mode">
-        <span className="eq-auto-title">Авто-EQ</span>
-        <Segment value={mode} options={MODES} onChange={(v) => useSettings.getState().set({ autoEqMode: v })} label="Авто-EQ" />
+        <span className="eq-auto-title">{t('eq.auto.title')}</span>
+        <Segment value={mode} options={modes()} onChange={(v) => useSettings.getState().set({ autoEqMode: v })} label={t('eq.auto.title')} />
       </div>
       {mode === 'playlist' && <PlaylistBind preset={preset} />}
       {mode === 'album' && (
         <div className="eq-bind eq-album">
-          <span className="muted">Сила коррекции</span>
-          <HSlider value={Math.round(strength * 100)} min={0} max={100} step={5} width={120} label="Сила коррекции"
-            format={(v) => `${v} %`} onChange={(v) => useSettings.getState().set({ autoEqStrength: v / 100 })} />
-          <span className="mono eq-pct">{Math.round(strength * 100)} %</span>
+          <span className="muted">{t('eq.auto.strength')}</span>
+          <HSlider value={Math.round(strength * 100)} min={0} max={100} step={5} width={120} label={t('eq.auto.strength')}
+            format={(v) => t('common.unit.percent', { v: String(v) })} onChange={(v) => useSettings.getState().set({ autoEqStrength: v / 100 })} />
+          <span className="mono eq-pct">{t('common.unit.percent', { v: String(Math.round(strength * 100)) })}</span>
           {auto.albumId != null && (
             <button className="btn btn-sm eq-auto-album" title={explainLine(auto.info)} onClick={() => openAlbumEq(auto.albumId!)}>
-              <i className="eq-auto-swatch" aria-hidden /><span className="ellipsis">Авто: {auto.albumTitle || 'альбом'}</span>
+              <i className="eq-auto-swatch" aria-hidden /><span className="ellipsis">{t('eq.auto.line', { title: auto.albumTitle || t('eq.auto.albumFallback') })}</span>
             </button>
           )}
         </div>
       )}
       <div className="eq-auto-hint muted">
-        {mode === 'off' ? 'Эквалайзер меняете только вы'
-          : mode === 'playlist' ? 'Плейлист включает привязанный к нему пресет'
-          : 'Мягко выравнивает тональный баланс каждого альбома — поверх вашей кривой (пунктир на графике)'}
+        {mode === 'off' ? t('eq.auto.hintOff')
+          : mode === 'playlist' ? t('eq.auto.hintPlaylist')
+          : t('eq.auto.hintAlbum')}
       </div>
     </div>
   );
 }
 
 function PlaylistBind({ preset }: { preset: string }) {
+  const t = useT();
   const activeId = useUi((s) => s.activePlaylistId);
   const pl = usePlaylists((s) => s.list.find((p) => p.id === activeId));
   const custom = preset === CUSTOM_PRESET || !EQ_PRESETS[preset];
@@ -148,14 +152,14 @@ function PlaylistBind({ preset }: { preset: string }) {
     const next = bound ? null : preset;
     await api.setPlaylistEqPreset(pl.id, next);
     await usePlaylists.getState().load();
-    toast(next ? `Пресет ${next} привязан к «${pl.name}»` : `Пресет отвязан от «${pl.name}»`);
+    toast(next ? tr('eq.toast.bound', { preset: next, name: pl.name }) : tr('eq.toast.unbound', { name: pl.name }));
   };
   if (!pl) return null;
   return (
     <div className="eq-bind">
       {pl.eqPreset && !bound && <span className="mono muted ellipsis">«{pl.name}»: {pl.eqPreset}</span>}
-      <button className="btn btn-sm" disabled={custom && !bound} title={custom ? 'К плейлисту привязывается один из пресетов — выберите пресет выше (свою кривую привязать нельзя)' : undefined} onClick={() => void bind()}>
-        <span className="ellipsis" style={{ maxWidth: 280 }}>{bound ? `Отвязать от «${pl.name}»` : `Привязать${custom ? '' : ` «${preset}»`} к «${pl.name}»`}</span>
+      <button className="btn btn-sm" disabled={custom && !bound} title={custom ? t('eq.bindCustomTitle') : undefined} onClick={() => void bind()}>
+        <span className="ellipsis" style={{ maxWidth: 280 }}>{bound ? t('eq.unbind', { name: pl.name }) : custom ? t('eq.bind', { name: pl.name }) : t('eq.bindPreset', { preset, name: pl.name })}</span>
       </button>
     </div>
   );
@@ -163,6 +167,7 @@ function PlaylistBind({ preset }: { preset: string }) {
 
 /** Vertical dB slider: 4px track, fill from 0 dB to the knob, 28×12 knob (preamp: 26×12, `--tx`). */
 const VSlider = memo(function VSlider({ value, onChange: change, index = -1, label, neutral }: { value: number; onChange: (v: number, index: number) => void; index?: number; label: string; neutral?: boolean }) {
+  const t = useT();
   const onChange = (v: number) => change(v, index);
   const ref = useRef<HTMLDivElement>(null);
   const rect = useRef<DOMRect | null>(null);
@@ -180,7 +185,7 @@ const VSlider = memo(function VSlider({ value, onChange: change, index = -1, lab
   return (
     <div
       ref={ref} className={`eq-slider ${neutral ? 'neutral' : ''}`} role="slider" tabIndex={0} aria-label={label} aria-orientation="vertical"
-      aria-valuemin={EQ_MIN} aria-valuemax={EQ_MAX} aria-valuenow={value} aria-valuetext={`${fmtDb(value)} дБ`}
+      aria-valuemin={EQ_MIN} aria-valuemax={EQ_MAX} aria-valuenow={value} aria-valuetext={t('common.unit.db', { v: fmtDb(value) })}
       onPointerDown={(e) => { if (e.button !== 0) return; rect.current = e.currentTarget.getBoundingClientRect(); e.currentTarget.setPointerCapture(e.pointerId); e.currentTarget.focus(); onChange(fromY(e.clientY)); }}
       onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) onChange(fromY(e.clientY)); }}
       onDoubleClick={() => onChange(0)}

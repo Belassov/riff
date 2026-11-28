@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'rea
 import type { PlaylistId, TrackId } from '@/api/types';
 import { playNext, playTracks, removeFromPlaylist, toggleQueue } from '@/actions';
 import { beginTrackDrag } from '@/lib/dnd';
+import type { SortKey, SortState } from '@/lib/search';
 import { useUi } from '@/store/ui';
 import { rangeKeys, remapKeys, Selection } from './selection';
 
@@ -26,6 +27,8 @@ export interface TrackListOptions {
   scrollToIndex: (i: number) => void;
   /** Rows per page for PageUp/PageDown. */
   pageSize: () => number;
+  /** Set while the list can be reordered (normal playlist, unsorted, unfiltered): move the rows with these keys one step. */
+  onMoveSelected?: (keys: number[], dir: 1 | -1) => void;
 }
 
 export interface ListController {
@@ -46,10 +49,21 @@ export interface ListController {
   cursorIndex(): number;
   /** Select the row at visible index `i` and scroll it into view (F3 / find next). */
   reveal(i: number): void;
+  /** Open the tracks menu at the cursor row (Menu key / Shift+F10). False when there is no row to open it for. */
+  menuAtCursor(): boolean;
+  /** Keyboard reorder (Alt+↑ / Alt+↓): possible right now? */
+  canMove(): boolean;
+  moveSelected(dir: 1 | -1): void;
 }
 
 /** «Find next / previous match» of the mounted playlist pane (F3 / Shift+F3); null when no pane is mounted. */
 export const finder: { current: ((dir: 1 | -1) => void) | null } = { current: null };
+
+/**
+ * Column sort of the mounted playlist pane, for the palette commands: `key` cycles that column like a header
+ * click (↑ → ↓ → off), null switches sorting off. Returns the resulting sort; null when no pane is mounted.
+ */
+export const sorter: { current: ((key: SortKey | null) => SortState) | null } = { current: null };
 
 // ---- reveal (search jump / go to playing): one-shot requests from useUi().reveal ----
 let handledRevealAt = 0;
@@ -196,6 +210,9 @@ export function useTrackList(opts: TrackListOptions) {
       setPending: (keys) => { pending.current = keys; },
       cursorIndex: () => posOf(sel.cursorKey),
       reveal: (i) => { const k = cur().order[i]; if (k === undefined) return; sel.set([k]); sel.anchorKey = sel.cursorKey = k; cur().scrollToIndex(i); },
+      menuAtCursor,
+      canMove: () => !!cur().onMoveSelected && sel.size > 0,
+      moveSelected: (dir) => { if (sel.size) cur().onMoveSelected?.(sel.list(), dir); },
     };
 
     const handlers = {

@@ -41,7 +41,7 @@ describe('normalizeCombo (stored overrides stay compatible)', () => {
     expect(normalizeCombo('Ctrl+Shift+Ю')).toBe('Ctrl+Shift+.');
   });
   it('keysFor returns canonical combos for defaults and overrides', () => {
-    const c: Command = { id: 't.norm', title: 't', group: 'Вид', keys: ['F1', 'Shift+?'], run: () => {} };
+    const c: Command = { id: 't.norm', title: 't', group: 'view', keys: ['F1', 'Shift+?'], run: () => {} };
     expect(keysFor(c)).toEqual(['F1', 'Shift+/']);
     setHotkeyOverrides({ 't.norm': ['Ctrl+Б'] });
     expect(keysFor(c)).toEqual(['Ctrl+,']);
@@ -78,7 +78,7 @@ describe('installHotkeys', () => {
 
   it('runs commands by physical key and prevents the default', () => {
     const run = vi.fn();
-    registerCommands([{ id: 't.settings', title: 't', group: 'Вид', keys: ['Ctrl+,'], run }]);
+    registerCommands([{ id: 't.settings', title: 't', group: 'view', keys: ['Ctrl+,'], run }]);
     uninstall = installHotkeys();
     const e = ev({ key: 'б', code: 'Comma', ctrlKey: true });
     document.body.dispatchEvent(e);
@@ -88,7 +88,7 @@ describe('installHotkeys', () => {
 
   it('Space: play/pause from the page, but a keyboard-focused button keeps it', () => {
     const run = vi.fn();
-    registerCommands([{ id: 't.space', title: 't', group: 'Вид', keys: ['Space'], run }]);
+    registerCommands([{ id: 't.space', title: 't', group: 'view', keys: ['Space'], run }]);
     uninstall = installHotkeys();
     document.body.dispatchEvent(ev({ key: ' ', code: 'Space' }));
     expect(run).toHaveBeenCalledTimes(1);

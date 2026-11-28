@@ -15,12 +15,13 @@
  */
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { Icon } from '@/components/Icon';
+import { lower, useT } from '@/i18n';
 
 /** Query tokens while the settings search is active; null otherwise. */
 export const SearchCtx = createContext<string[] | null>(null);
 const SecCtx = createContext('');
 
-const norm = (s: string) => s.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+const norm = (s: string) => lower(s).replace(/ё/g, 'е'); // i18n-ok: ё → е so «елка» finds «ёлка»
 /** Search text → tokens (all of them must occur in a row's label / keywords / section title). */
 export function searchTokens(q: string): string[] | null {
   const t = norm(q).split(/\s+/).filter(Boolean);
@@ -48,7 +49,8 @@ export function Row({ id, label, kw = '', children }: { id: string; label: strin
 const opened = new Set<string>();
 
 /** Collapsed «Дополнительно» block: rarely needed rows. Always open while searching. */
-export function Adv({ id, title = 'Дополнительно', defaultOpen = false, children }: { id: string; title?: string; defaultOpen?: boolean; children: ReactNode }) {
+export function Adv({ id, title, defaultOpen = false, children }: { id: string; title?: string; defaultOpen?: boolean; children: ReactNode }) {
+  const t = useT();
   const q = useContext(SearchCtx);
   const [open, setOpen] = useState(() => defaultOpen || opened.has(id));
   const shown = open || !!q;
@@ -56,7 +58,7 @@ export function Adv({ id, title = 'Дополнительно', defaultOpen = fa
     <div className="set-adv">
       <button type="button" className={`set-adv-head label ${shown ? 'open' : ''}`} aria-expanded={shown}
         onClick={() => { const next = !open; if (next) opened.add(id); else opened.delete(id); setOpen(next); }}>
-        <Icon name="chevronRight" size={12} />{title}
+        <Icon name="chevronRight" size={12} />{title ?? t('settings.adv')}
       </button>
       {shown && <div className="set-adv-body fade-in">{children}</div>}
     </div>

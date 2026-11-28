@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context};
+use riff_core::i18n::{tr, tr_args};
 use librespot_audio::{AudioDecrypt, AudioFile, StreamLoaderController};
 use librespot_core::audio_key::AudioKey;
 use librespot_core::{FileId, SpotifyUri};
@@ -176,7 +177,9 @@ impl Spotify {
     pub(crate) async fn open_stream(self: Arc<Self>, uri: String, bitrate: u32) -> anyhow::Result<Opened> {
         let session = self.session().await?;
         let spuri = SpotifyUri::from_uri(&uri).map_err(|e| anyhow!("bad uri {uri}: {e}"))?;
-        let mut item = AudioItem::get_file(&session, spuri).await.map_err(|e| anyhow!("метаданные трека недоступны: {e}"))?;
+        let mut item = AudioItem::get_file(&session, spuri)
+            .await
+            .map_err(|e| anyhow!(tr_args("spotify.play.noMetadata", "track metadata unavailable: {error}", &[("error", &e)])))?;
         let usable = |i: &AudioItem| i.availability.is_ok() && pick_format(&i.files, bitrate).is_some();
         if !usable(&item) {
             let alts: Vec<SpotifyUri> = item.alternatives.as_ref().map(|a| a.0.clone()).unwrap_or_default();
@@ -190,17 +193,28 @@ impl Spotify {
             }
         }
         if let Err(r) = &item.availability {
-            bail!("трек недоступен в вашем регионе или аккаунте ({r:?})");
+            bail!(tr_args(
+                "spotify.play.notAvailable",
+                "the track is not available in your region or account ({reason})",
+                &[("reason", &format!("{r:?}"))]
+            ));
         }
-        let (format, file_id) = pick_format(&item.files, bitrate).ok_or_else(|| anyhow!("у трека нет поддерживаемого аудиофайла"))?;
+        let (format, file_id) =
+            pick_format(&item.files, bitrate).ok_or_else(|| anyhow!(tr("spotify.play.noAudioFile", "the track has no supported audio file")))?;
         let track_id = match &item.track_id {
             SpotifyUri::Track { id } => *id,
-            _ => bail!("не трек: {uri}"),
+            _ => bail!(tr_args("spotify.play.notATrack", "not a track: {uri}", &[("uri", &uri)])),
         };
         let key = session.audio_key().request(track_id, file_id).await.map_err(|e| {
-            anyhow!("Spotify не выдал ключ расшифровки ({e}). Spotify ограничивает сторонние плееры (librespot) для части аккаунтов")
+            anyhow!(tr_args(
+                "spotify.play.noKey",
+                "Spotify didn't give the decryption key ({error}). Spotify restricts third-party players (librespot) for some accounts",
+                &[("error", &e)]
+            ))
         })?;
-        let file = AudioFile::open(&session, file_id, bytes_per_second(format)).await.map_err(|e| anyhow!("не удалось скачать трек: {e}"))?;
+        let file = AudioFile::open(&session, file_id, bytes_per_second(format))
+            .await
+            .map_err(|e| anyhow!(tr_args("spotify.play.downloadFailed", "couldn't download the track: {error}", &[("error", &e)])))?;
         let ctl = file.get_stream_loader_controller().map_err(|e| anyhow!("{e}"))?;
         Ok(Opened { file, key, format, duration_ms: item.duration_ms, ctl, played_uri: item.uri.clone() })
     }
@@ -239,11 +253,15 @@ pub fn open(sp: &Arc<Spotify>, uri: &str, start: f64, end: Option<f64>) -> anyho
         .spawn(move || {
             let _ = tx.send(open_blocking(&sp2, &uri2, start, end));
         })
-        .context("Spotify: не удалось запустить поток открытия")?;
+        .with_context(|| tr("spotify.play.threadFailed", "Spotify: couldn't start the open thread"))?;
     match rx.recv_timeout(OPEN_TIMEOUT) {
         Ok(r) => r,
-        Err(RecvTimeoutError::Timeout) => bail!("Spotify не ответил за {} с — трек не открыт", OPEN_TIMEOUT.as_secs()),
-        Err(RecvTimeoutError::Disconnected) => bail!("Spotify: открытие трека прервано"),
+        Err(RecvTimeoutError::Timeout) => bail!(tr_args(
+            "spotify.play.openTimeout",
+            "Spotify didn't answer in {secs} s — the track was not opened",
+            &[("secs", &OPEN_TIMEOUT.as_secs())]
+        )),
+        Err(RecvTimeoutError::Disconnected) => bail!(tr("spotify.play.openAborted", "Spotify: opening the track was interrupted")),
     }
 }
 
@@ -255,7 +273,7 @@ fn open_blocking(sp: &Arc<Spotify>, uri: &str, start: f64, end: Option<f64>) -> 
     let o = sp.run(async move {
         match tokio::time::timeout(OPEN_TIMEOUT, me.open_stream(u, bitrate)).await {
             Ok(r) => r,
-            Err(_) => Err(anyhow!("Spotify не ответил за {} с", OPEN_TIMEOUT.as_secs())),
+            Err(_) => Err(anyhow!(tr_args("spotify.play.noAnswer", "Spotify didn't answer in {secs} s", &[("secs", &OPEN_TIMEOUT.as_secs())]))),
         }
     })?;
     let Opened { file, key, format, duration_ms, ctl, played_uri } = o;
@@ -276,7 +294,7 @@ fn open_blocking(sp: &Arc<Spotify>, uri: &str, start: f64, end: Option<f64>) -> 
         dec.seek(SeekFrom::Start(offset)).context("seek")?;
         dec.read_exact(&mut magic).context("read header")?;
         if &magic != b"OggS" {
-            bail!("поток не расшифрован (ключ отклонён Spotify)");
+            bail!(tr("spotify.play.notDecrypted", "the stream was not decrypted (Spotify rejected the key)"));
         }
     }
     // Stalls are waited out only once the track is open (see `RetryRead`).

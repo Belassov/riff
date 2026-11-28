@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Album, LibrarySnapshot, Track } from '@/api/types';
-import { useLibrary } from './library';
+import { applyLibraryPatch, useLibrary } from './library';
 import { resolvePlaylistIds, topBy } from './playlists';
 
 function T(id: number, p: Partial<Track> = {}): Track {
@@ -43,6 +43,33 @@ describe('library apply', () => {
     expect(s3.tracks.get(2)).not.toBe(s1.tracks.get(2));
     expect(s3.albumList).toBe(s1.albumList); // albums untouched → no re-sort
     expect(s3.allIds).toBe(s1.allIds);
+  });
+});
+
+describe('library:patch', () => {
+  it('computed ReplayGain (background analysis, one patch per album) does not bump `version`', () => {
+    const lib = useLibrary.getState();
+    lib.apply(snap([T(11), T(12), T(13, { albumId: 2 })], [album(1, [11, 12]), album(2, [13])]));
+    const s0 = useLibrary.getState();
+    const untouched = s0.tracks.get(13);
+
+    applyLibraryPatch([T(11, { rgTrackGain: -6.5, rgTrackPeak: 0.98, rgAlbumGain: -7 }), T(12, { rgTrackGain: -5, rgAlbumGain: -7 })]);
+    const s1 = useLibrary.getState();
+    expect([s1.version, s1.statsVersion, s1.gainVersion]).toEqual([s0.version, s0.statsVersion, s0.gainVersion + 1]);
+    expect(s1.tracks.get(11)?.rgTrackGain).toBe(-6.5);
+    expect(s1.tracks.get(13)).toBe(untouched); // other rows keep their objects → no re-render
+    expect(s1.allIds).toBe(s0.allIds);
+
+    applyLibraryPatch([T(11, { rgTrackGain: -6.5, rgTrackPeak: 0.98, rgAlbumGain: -7 })]); // nothing new → nothing happens
+    expect(useLibrary.getState()).toBe(s1);
+
+    applyLibraryPatch([T(12, { rgTrackGain: -5, rgAlbumGain: -7, playCount: 3 })]); // a play: statistics only
+    const s2 = useLibrary.getState();
+    expect([s2.version, s2.statsVersion, s2.gainVersion]).toEqual([s1.version, s1.statsVersion + 1, s1.gainVersion]);
+
+    applyLibraryPatch([T(12, { rgTrackGain: -5, rgAlbumGain: -7, playCount: 3, loved: true })]); // ♥ changes lists → version
+    const s3 = useLibrary.getState();
+    expect(s3.version).toBe(s2.version + 1);
   });
 });
 

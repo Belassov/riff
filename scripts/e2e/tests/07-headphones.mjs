@@ -9,7 +9,7 @@ test('headphone correction: toggle and Ctrl+B (A/B) flip bit-perfect', async ({ 
   // A signal path with nothing else in it: EQ off, ReplayGain off, Auto-EQ off, volume 100 %, playing.
   await riff.eval(async () => {
     const { api, useSettings, usePlaylists, useEq, actions } = window.__riffTest;
-    useSettings.getState().set({ autoEqMode: 'off' });
+    useSettings.getState().set({ autoEqMode: 'off', view: 'playlist' }); // the copied live settings may open the library view (no .tt-scroll)
     useEq.getState().set({ enabled: false });
     await api.setAudioSettings({ ...(await api.getAudioSettings()), replayGain: 'off' });
     await api.setVolume(1);
@@ -19,6 +19,9 @@ test('headphone correction: toggle and Ctrl+B (A/B) flip bit-perfect', async ({ 
   });
   await riff.waitFor(() => window.__riffTest.usePlayer.getState().status === 'playing', { timeout: 10_000 });
   await riff.eval(() => window.__riffTest.useHeadphones.getState().load());
+  // crossfeed is another DSP stage: the copied live data may have it on — switch it off explicitly
+  await riff.command('headphones.crossfeed.off');
+  await riff.poll(() => riff.eval(() => window.__riffTest.api.getHeadphoneSettings()), (s) => s.crossfeed === 'off', { what: 'crossfeed off' });
   let st = await hp(riff);
   note('profile', st.profile ?? 'none');
   assert.ok(st.profile, 'a headphone profile is selected (bundled DT 770 PRO by default)');

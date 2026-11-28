@@ -4,6 +4,7 @@
  * Click → open, double-click → play. Looks exactly like the local playlists sidebar.
  */
 import { memo, useEffect, useState } from 'react';
+import { useT } from '@/i18n';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
 import { coverSlot, initials, tracksWord } from '@/lib/format';
@@ -15,34 +16,35 @@ import { isPageKey, openSpotifyList, playSpotifyList } from './actions';
 import './spotify.css';
 
 export function SpotifySidebar() {
+  const t = useT();
   const loggedIn = useSpotify((s) => !!s.status?.loggedIn);
   const playlists = useSpotify((s) => s.playlists);
   const loading = useSpotify((s) => s.playlistsLoading);
   const active = useSettings((s) => s.spotifyList);
   const searchQuery = useSpotify((s) => s.search.query);
   const hasSearch = !!searchQuery;
-  const userName = useSpotify((s) => s.status?.user?.name ?? 'Настройки Spotify');
+  const userName = useSpotify((s) => s.status?.user?.name) ?? t('spotify.sidebar.settings');
   const [q, setQ] = useState(() => useSpotify.getState().search.query);
   useEffect(() => { if (loggedIn && !useSpotify.getState().playlists.length) void loadPlaylists(); }, [loggedIn]);
 
-  const keyOf = (t: EventTarget | null) => (t instanceof Element ? (t.closest('[data-sp]') as HTMLElement | null)?.dataset.sp : undefined);
+  const keyOf = (target: EventTarget | null) => (target instanceof Element ? (target.closest('[data-sp]') as HTMLElement | null)?.dataset.sp : undefined);
   return (
     <div className="sb sp-sb">
       <div className="sb-head">
         <span className="label">Spotify</span>
         {loggedIn && (
-          <button className="sb-add" title="Обновить плейлисты" onClick={() => void loadPlaylists(true)} disabled={loading}>
+          <button className="sb-add" title={t('spotify.sidebar.refresh')} onClick={() => void loadPlaylists(true)} disabled={loading}>
             <Icon name="undo" size={13} />
           </button>
         )}
       </div>
       {!loggedIn ? (
-        <div className="sp-sb-off">Не подключено. Войдите в Spotify в основной области.</div>
+        <div className="sp-sb-off">{t('spotify.sidebar.off')}</div>
       ) : (
         <>
           <label className="field sp-sb-search">
             <Icon name="search" size={14} />
-            <input value={q} placeholder="Поиск в Spotify" spellCheck={false} data-sp-search
+            <input value={q} placeholder={t('spotify.cmd.search')} spellCheck={false} data-sp-search
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && q.trim()) { e.preventDefault(); void runSearch(q); openSpotifyList('search'); }
@@ -52,11 +54,11 @@ export function SpotifySidebar() {
           <div className="sb-list"
             onClick={(e) => { const k = keyOf(e.target); if (k) openSpotifyList(k); }}
             onDoubleClick={(e) => { const k = keyOf(e.target); if (k && !isPageKey(k)) void playSpotifyList(k); }}>
-            <FixedItem k="saved" icon="heartFill" name="Любимые треки" meta="Ваша медиатека" on={active === 'saved'} />
-            <FixedItem k="albums" icon="music" name="Альбомы" meta="Сохранённые альбомы" on={active === 'albums' || active.startsWith('album:')} />
-            {hasSearch && <FixedItem k="search" icon="search" name="Поиск" meta={searchQuery} on={active === 'search' || active.startsWith('artist:')} />}
-            <FixedItem k="account" icon="settings" name="Аккаунт" meta={userName} on={active === 'account'} />
-            <div className="label sp-sb-label">Плейлисты{loading && !playlists.length ? ' · загрузка…' : ''}</div>
+            <FixedItem k="saved" icon="heartFill" name={t('spotify.list.saved')} meta={t('spotify.sidebar.library')} on={active === 'saved'} />
+            <FixedItem k="albums" icon="music" name={t('spotify.sidebar.albums')} meta={t('spotify.sidebar.savedAlbums')} on={active === 'albums' || active.startsWith('album:')} />
+            {hasSearch && <FixedItem k="search" icon="search" name={t('spotify.sidebar.search')} meta={searchQuery} on={active === 'search' || active.startsWith('artist:')} />}
+            <FixedItem k="account" icon="settings" name={t('spotify.sidebar.account')} meta={userName} on={active === 'account'} />
+            <div className="label sp-sb-label">{t('spotify.sidebar.playlists')}{loading && !playlists.length ? t('spotify.sidebar.loadingSuffix') : ''}</div>
             {playlists.map((p) => <PlaylistItem key={p.id} id={p.id} on={active === `playlist:${p.id}`} />)}
           </div>
         </>

@@ -36,8 +36,8 @@ describe('settings map (AGENTS.md «Where settings live»)', () => {
     for (const f of TABS) {
       const rows = [...read(f).matchAll(/<Row id="([^"]+)"([^>]*)>/g)];
       for (const [, id, attrs] of rows) {
-        expect(attrs, `${f}: Row ${id} needs label`).toMatch(/label="[^"]+"/);
-        expect(attrs, `${f}: Row ${id} needs kw`).toMatch(/kw="[^"]+"/);
+        expect(attrs, `${f}: Row ${id} needs label`).toMatch(/label=("[^"]+"|\{t\('[^']+'\)\})/);
+        expect(attrs, `${f}: Row ${id} needs kw`).toMatch(/kw=("[^"]+"|\{t\('[^']+'\)\})/);
       }
     }
   });

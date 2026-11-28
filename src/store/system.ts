@@ -7,16 +7,17 @@
 import { create } from 'zustand';
 import { api } from '@/api';
 import type { GlobalAction, SystemSettings, SystemStatus } from '@/api/types';
+import type { Key } from '@/i18n';
 
 /** Global actions in display order + their default combos (mirror of riff-core `SystemSettings::default`). */
-export const GLOBAL_ACTIONS: Array<{ id: GlobalAction; title: string; def: string }> = [
-  { id: 'playPause', title: 'Воспроизведение / пауза', def: 'Ctrl+Alt+P' },
-  { id: 'next', title: 'Следующий трек', def: 'Ctrl+Alt+ArrowRight' },
-  { id: 'prev', title: 'Предыдущий трек', def: 'Ctrl+Alt+ArrowLeft' },
-  { id: 'volUp', title: 'Громче', def: 'Ctrl+Alt+ArrowUp' },
-  { id: 'volDown', title: 'Тише', def: 'Ctrl+Alt+ArrowDown' },
-  { id: 'toggleWindow', title: 'Показать / скрыть окно', def: 'Ctrl+Alt+R' },
-  { id: 'love', title: 'Любимый трек ♥ (текущий)', def: '' },
+export const GLOBAL_ACTIONS: Array<{ id: GlobalAction; titleKey: Key; def: string }> = [
+  { id: 'playPause', titleKey: 'settings.globalActions.playPause', def: 'Ctrl+Alt+P' },
+  { id: 'next', titleKey: 'settings.globalActions.next', def: 'Ctrl+Alt+ArrowRight' },
+  { id: 'prev', titleKey: 'settings.globalActions.prev', def: 'Ctrl+Alt+ArrowLeft' },
+  { id: 'volUp', titleKey: 'settings.globalActions.volUp', def: 'Ctrl+Alt+ArrowUp' },
+  { id: 'volDown', titleKey: 'settings.globalActions.volDown', def: 'Ctrl+Alt+ArrowDown' },
+  { id: 'toggleWindow', titleKey: 'settings.globalActions.toggleWindow', def: 'Ctrl+Alt+R' },
+  { id: 'love', titleKey: 'settings.globalActions.love', def: '' },
 ];
 
 interface SystemStore {

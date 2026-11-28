@@ -120,6 +120,8 @@ export async function prepareData(data = 'copy-of-live', { customCovers = false 
     if (isInside(dir, src)) throw new Error('test data dir ended up inside the source dir');
     copySqlite(join(src, 'library.sqlite'), join(dir, 'library.sqlite'));
     for (const f of ['ui.json', 'audio.json']) if (existsSync(join(src, f))) copyFileSync(join(src, f), join(dir, f));
+    // The UI language comes from the harness (RIFF_TEST_LANG, Russian by default), never from the copied settings.
+    dropUiLanguage(join(dir, 'ui.json'));
     // downloaded headphone profiles are tiny and audio.json may reference one
     if (existsSync(join(src, 'headphones', 'profiles'))) cpSync(join(src, 'headphones', 'profiles'), join(dir, 'headphones', 'profiles'), { recursive: true });
     if (customCovers && existsSync(join(src, 'custom_covers'))) cpSync(join(src, 'custom_covers'), join(dir, 'custom_covers'), { recursive: true });
@@ -129,6 +131,15 @@ export async function prepareData(data = 'copy-of-live', { customCovers = false 
   const dir = assertSafeDataDir(data);
   mkdirSync(dir, { recursive: true });
   return { dir, owned: false, tracks: null };
+}
+
+/** Remove `language` from a ui.json copy: the instance then follows RIFF_TEST_LANG (see riff.mjs launch). */
+function dropUiLanguage(file) {
+  if (!existsSync(file)) return;
+  try {
+    const ui = JSON.parse(readFileSync(file, 'utf8'));
+    if (ui && typeof ui === 'object' && 'language' in ui) { delete ui.language; writeFileSync(file, JSON.stringify(ui)); }
+  } catch { /* unreadable copy: the app copes with it like with the original */ }
 }
 
 /** Delete a harness-owned dir (only ever something inside .e2e/). */

@@ -250,7 +250,7 @@ impl Worker {
                 } else if self.app_id.is_empty() {
                     self.set_status(DiscordStatus::NoAppId, None, None);
                 } else if !valid_app_id(&self.app_id) {
-                    self.set_status(DiscordStatus::Error, None, Some("Application ID — это число из 17–20 цифр".into()));
+                    self.set_status(DiscordStatus::Error, None, Some(riff_core::i18n::tr("discord.badAppId", "The Application ID is a number of 17–20 digits")));
                 } else if self.conn.is_none() && !self.refused {
                     self.set_status(DiscordStatus::Waiting, None, None);
                 }
@@ -425,7 +425,7 @@ mod pipe {
                 match c.read_frame(REPLY_TIMEOUT) {
                     Ok(Some((OP_FRAME, v))) => return Ok((c, ready_user(&v))),
                     Ok(Some((OP_CLOSE, v))) => {
-                        let msg = v.get("message").and_then(Value::as_str).unwrap_or("соединение отклонено").to_string();
+                        let msg = v.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| riff_core::i18n::tr("discord.refused", "connection refused"));
                         return Err(ConnectError::Refused(msg));
                     }
                     _ => continue, // silent / garbage → try the next pipe

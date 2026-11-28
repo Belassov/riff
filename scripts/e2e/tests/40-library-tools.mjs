@@ -3,7 +3,18 @@
 // duplicate finder, missing files. Runs on a copy of the live library: also proves the v4 migration.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test } from '../lib/test.mjs';
+import { launchOptions, test } from '../lib/test.mjs';
+
+// The default data is a copy of the LIVE library, which by now has real listening history (rows in `plays`).
+// These tests prove the history from an empty start, so the copy's history is cleared before the app starts
+// (play counters on the tracks stay: the tests compare those against baselines).
+launchOptions({
+  prepare: async (dir) => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(join(dir, 'library.sqlite'));
+    try { db.exec('DELETE FROM plays'); } finally { db.close(); }
+  },
+});
 
 const stats = (riff, range = 'all') => riff.eval((r) => window.__riffTest.api.historyStats(r), range);
 const player = (riff) => riff.eval(() => { const s = window.__riffTest.usePlayer.getState(); return { status: s.status, trackId: s.trackId }; });
@@ -111,7 +122,8 @@ test('history off: nothing is recorded; clear empties the stats', async ({ riff,
   await riff.command('history.clear');
   await page.locator('.dlg').getByRole('button', { name: 'Очистить' }).click();
   await riff.poll(() => stats(riff), (v) => v.totalPlays === 0, { timeout: 5000, what: 'history cleared' });
-  await riff.waitFor(() => !!document.querySelector('.st-empty'));
+  // no history rows left: the empty state — «Истории пока нет», or (play counters exist, as here) «История ведётся с …»
+  await riff.waitFor(() => !!document.querySelector('.st-empty, .st-start'));
   const count = await riff.eval((id) => window.__riffTest.useLibrary.getState().tracks.get(id).playCount, shortId);
   assert.ok(count >= 3, `play counts survive clearing the history (${count})`);
 });

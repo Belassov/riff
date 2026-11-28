@@ -132,14 +132,20 @@ struct NextSlot {
     continuation: bool,
     /// An open is in flight: (token, requested at).
     opening: Option<(u64, Instant)>,
+    /// When this item's decoder was first asked for (the open time-out counts from here: a
+    /// request the saturated opener turned away is repeated, see `OPEN_RETRY`).
+    asked: Option<Instant>,
 }
 
 /// A `Play` waiting for its decoder to be opened off-thread.
 struct PendingPlay {
+    /// Token of the open in flight (0 = none: waiting for `retry_at`).
     token: u64,
     item: Item,
     start_sec: f64,
     since: Instant,
+    /// The opener was saturated: ask again at this time.
+    retry_at: Option<Instant>,
 }
 
 struct Out {
@@ -199,6 +205,15 @@ struct St {
 /// opener thread at once; a burst of them hit the opener's in-flight cap, which failed the open of
 /// a perfectly good track.
 const NEXT_OPEN_GAP: Duration = Duration::from_millis(15);
+
+/// The opener had no free slot (`opener::OpenerBusy`: its threads all hang on a stalled disk /
+/// dead share — usually opens nobody waits for any more): the request is repeated this often
+/// until the open time-out. Not the track's fault, so no error is reported for it.
+const OPEN_RETRY: Duration = Duration::from_millis(40);
+
+fn is_busy(r: &OpenResult) -> bool {
+    r.as_ref().err().is_some_and(|e| e.downcast_ref::<opener::OpenerBusy>().is_some())
+}
 
 /// While priming, the ring is polled this often (it frees up within one device period) …
 const PRIME_POLL: Duration = Duration::from_millis(1);
@@ -514,7 +529,9 @@ impl St {
         self.last_next_open = Some(Instant::now());
         let token = self.new_token();
         let n = self.next.as_mut().expect("checked above");
-        n.opening = Some((token, Instant::now()));
+        let now = Instant::now();
+        n.opening = Some((token, now));
+        n.asked.get_or_insert(now);
         let item = n.item.clone();
         self.request_open(token, &item);
     }
@@ -528,14 +545,24 @@ impl St {
         None
     }
 
-    /// Opens that take too long count as failed (the late result is dropped when it arrives).
+    /// Opens that take too long count as failed (the late result is dropped when it arrives);
+    /// a `Play` the saturated opener turned away is requested again.
     fn check_open_timeouts(&mut self) {
         let limit = self.open_timeout;
         if self.pending_play.as_ref().is_some_and(|p| p.since.elapsed() > limit) {
             let p = self.pending_play.take().expect("checked above");
             self.send_err(p.item.seq, open_timed_out(limit), DecErr::Open);
         }
-        if self.next.as_ref().and_then(|n| n.opening).is_some_and(|(_, since)| since.elapsed() > limit) {
+        if self.pending_play.as_ref().is_some_and(|p| p.retry_at.is_some_and(|t| t <= Instant::now())) {
+            let token = self.new_token();
+            let p = self.pending_play.as_mut().expect("checked above");
+            p.retry_at = None;
+            p.token = token;
+            let item = p.item.clone();
+            self.request_open(token, &item);
+        }
+        // (counted from the first request: `opening` is empty between two attempts)
+        if self.next.as_ref().is_some_and(|n| n.dec.is_none() && n.asked.is_some_and(|since| since.elapsed() > limit)) {
             let seq = self.next.take().expect("checked above").item.seq;
             self.next_known = false; // wait for the controller to pick a replacement
             self.send_err(seq, open_timed_out(limit), DecErr::Open);
@@ -599,7 +626,7 @@ impl St {
                             let continuation = is_continuation(&base, &it);
                             // (a decoder still being opened for the replaced item is dropped
                             // when it arrives: its token is gone)
-                            self.next = Some(NextSlot { item: it, dec: None, continuation, opening: None });
+                            self.next = Some(NextSlot { item: it, dec: None, continuation, opening: None, asked: None });
                         }
                     }
                 }
@@ -629,12 +656,19 @@ impl St {
                         self.cur = None;
                         let token = self.new_token();
                         self.request_open(token, &item);
-                        self.pending_play = Some(PendingPlay { token, item, start_sec, since: Instant::now() });
+                        self.pending_play = Some(PendingPlay { token, item, start_sec, since: Instant::now(), retry_at: None });
                     }
                 }
             }
             DecCmd::Opened { token, result } => {
                 if self.pending_play.as_ref().is_some_and(|p| p.token == token) {
+                    if is_busy(&result) {
+                        // not tried at all: again shortly (`check_open_timeouts`), until the time-out
+                        let p = self.pending_play.as_mut().expect("checked above");
+                        p.token = 0;
+                        p.retry_at = Some(Instant::now() + OPEN_RETRY);
+                        return true;
+                    }
                     let p = self.pending_play.take().expect("checked above");
                     match result {
                         Ok(dec) => self.begin_play(p.item, p.start_sec, dec, false),
@@ -643,6 +677,12 @@ impl St {
                 } else if self.next.as_ref().and_then(|n| n.opening).is_some_and(|(t, _)| t == token) {
                     let n = self.next.as_mut().expect("checked above");
                     n.opening = None;
+                    if is_busy(&result) {
+                        // not tried at all: `step` / `handle_eof` ask again (at most every
+                        // `OPEN_RETRY`, see `request_next_open`) until the time-out
+                        self.last_next_open = Some(Instant::now() + OPEN_RETRY - NEXT_OPEN_GAP);
+                        return true;
+                    }
                     match result {
                         Ok(dec) => n.dec = Some(dec),
                         Err(e) => {

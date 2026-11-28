@@ -166,7 +166,7 @@ pub async fn restart_engine(st: tauri::State<'_, Arc<AppState>>) -> Result<Engin
         if !ENGINE_DEAD.load(Ordering::SeqCst) {
             return Ok(engine_status());
         }
-        contain("engine restart", || s.restart_engine()).ok_or_else(|| "не удалось перезапустить аудиодвижок".to_string())?;
+        contain("engine restart", || s.restart_engine()).ok_or_else(|| riff_core::i18n::tr("engine.restartFailed", "couldn't restart the audio engine"))?;
         Ok(engine_status())
     })
     .await

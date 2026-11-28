@@ -1,4 +1,5 @@
 /** EQ operations with UX (undo toast) — shared by the EQ modal, the compact EQ and commands. */
+import { t } from '@/i18n';
 import { useEq } from '@/store/eq';
 import { toast } from '@/store/ui';
 
@@ -8,5 +9,5 @@ export function resetEq() {
   const flat = was.preamp === 0 && was.bands.every((b) => b === 0);
   s.reset();
   if (flat) return;
-  toast('Эквалайзер сброшен', { label: 'Вернуть', run: () => useEq.getState().set({ bands: [...was.bands], preamp: was.preamp, preset: was.preset }) });
+  toast(t('eq.toast.reset'), { label: t('eq.toast.restore'), run: () => useEq.getState().set({ bands: [...was.bands], preamp: was.preamp, preset: was.preset }) });
 }

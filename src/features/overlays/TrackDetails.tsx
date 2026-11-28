@@ -5,22 +5,24 @@ import type { TrackDetails as Details } from '@/api/types';
 import { openAlbum } from '@/actions';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
+import { fmtDate, fmtNum, t as tr, useT } from '@/i18n';
 import { formatBadge, formatTech, formatTime } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { closeOverlay, toast, useUi } from '@/store/ui';
 import { CloseButton, OverlayFrame } from './shared';
 
-const dt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-const fmtDate = (ms: number | null | undefined) => (ms ? dt.format(new Date(ms)) : '—');
-const fmtDb = (v: number | null) => (v === null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)} дБ`);
+const DATE_OPTS: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' };
+const fmtWhen = (ms: number | null | undefined) => (ms ? fmtDate(ms, DATE_OPTS) : '—');
+const fmtDb = (v: number | null) => (v === null ? '—' : tr('common.unit.db', { v: `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}` }));
 const fmtPeak = (v: number | null) => (v === null ? '—' : v.toFixed(6));
-const fmtSize = (b: number) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(2)} ГБ` : `${(b / (1 << 20)).toFixed(1)} МБ`);
+const fmtSize = (b: number) => (b >= 1 << 30 ? tr('overlays.details.gb', { v: (b / (1 << 30)).toFixed(2) }) : tr('common.unit.mb', { v: (b / (1 << 20)).toFixed(1) }));
 
 async function copy(text: string) {
-  try { await navigator.clipboard.writeText(text); toast('Путь скопирован'); } catch { toast('Не удалось скопировать'); }
+  try { await navigator.clipboard.writeText(text); toast(tr('overlays.details.pathCopied')); } catch { toast(tr('overlays.details.copyFailed')); }
 }
 
 export function TrackDetails() {
+  const t0 = useT();
   const id = useUi((s) => s.detailsTrackId);
   const track = useLibrary((s) => (id !== null ? s.tracks.get(id) : undefined));
   const [details, setDetails] = useState<Details | null>(null);
@@ -36,12 +38,12 @@ export function TrackDetails() {
   const tags = details ? Object.entries(details.tags).sort((a, b) => a[0].localeCompare(b[0])) : [];
 
   return (
-    <OverlayFrame align="center" width={760} className="det" label="Свойства трека">
+    <OverlayFrame align="center" width={760} className="det" label={t0('overlays.details.label')}>
       <div className="ov-head">
-        <div className="ov-title display">Свойства</div>
+        <div className="ov-title display">{t0('overlays.details.title')}</div>
         <div className="ov-head-actions">
           <button className={`btn btn-sm ${t.loved ? 'det-loved' : ''}`} aria-pressed={t.loved} onClick={() => void api.setLoved(t.id, !t.loved)}>
-            <Icon name={t.loved ? 'heartFill' : 'heart'} size={14} />{t.loved ? 'Любимое' : 'В любимые'}
+            <Icon name={t.loved ? 'heartFill' : 'heart'} size={14} />{t.loved ? t0('overlays.details.loved') : t0('overlays.details.love')}
           </button>
           <CloseButton />
         </div>
@@ -50,60 +52,60 @@ export function TrackDetails() {
         <div className="det-top">
           <Cover coverKey={t.coverKey} size={168} artist={t.albumArtist || t.artist} album={t.album} year={t.year} />
           <div className="det-main">
-            <div className="label">{t.trackNo ? `Трек ${t.trackNo}` : 'Трек'}{t.discNo && t.discNo > 1 ? ` · диск ${t.discNo}` : ''} · {formatTime(t.duration)}</div>
+            <div className="label">{t.trackNo ? t0('overlays.details.trackN', { n: String(t.trackNo) }) : t0('overlays.details.track')}{t.discNo && t.discNo > 1 ? ` · ${t0('overlays.details.disc', { n: String(t.discNo) })}` : ''} · {formatTime(t.duration)}</div>
             <h2 className="det-title display" data-autofocus tabIndex={-1}>{t.title}</h2>
             <div className="det-sub">{t.artist} — <button className="det-link" onClick={() => { closeOverlay(); openAlbum(t.albumId); }}>{t.album}</button>{t.year ? ` · ${t.year}` : ''}</div>
             <div className="det-badges">
               <span className="badge">{formatBadge(t)}</span>
-              {t.missing && <span className="det-missing mono"><Icon name="warning" size={12} />файл не найден</span>}
+              {t.missing && <span className="det-missing mono"><Icon name="warning" size={12} />{t0('overlays.details.fileMissing')}</span>}
             </div>
-            <div className="mono muted det-tech">{formatTech(t)}{t.bitrate ? ` · ${t.bitrate} кбит/с` : ''}</div>
+            <div className="mono muted det-tech">{formatTech(t)}{t.bitrate ? ` · ${t0('common.unit.kbps', { v: String(t.bitrate) })}` : ''}</div>
           </div>
         </div>
 
         <div className="det-cols">
-          <Block title="Теги">
-            <Row k="Исполнитель" v={t.artist} />
-            <Row k="Исп. альбома" v={t.albumArtist || '—'} />
-            <Row k="Альбом" v={t.album} />
-            <Row k="Год" v={t.year ?? '—'} mono />
-            <Row k="Жанр" v={t.genre || '—'} />
-            <Row k="Трек / диск" v={`${t.trackNo ?? '—'} / ${t.discNo ?? '—'}`} mono />
+          <Block title={t0('overlays.details.tags')}>
+            <Row k={t0('overlays.details.artist')} v={t.artist} />
+            <Row k={t0('overlays.details.albumArtist')} v={t.albumArtist || '—'} />
+            <Row k={t0('overlays.details.album')} v={t.album} />
+            <Row k={t0('overlays.details.year')} v={t.year ?? '—'} mono />
+            <Row k={t0('overlays.details.genre')} v={t.genre || '—'} />
+            <Row k={t0('overlays.details.trackDisc')} v={`${t.trackNo ?? '—'} / ${t.discNo ?? '—'}`} mono />
           </Block>
-          <Block title="Звук">
-            <Row k="Кодек" v={t.codec} mono />
-            <Row k="Частота" v={t.sampleRate ? `${t.sampleRate.toLocaleString('ru-RU')} Гц` : '—'} mono />
-            <Row k="Разрядность" v={t.bitDepth ? `${t.bitDepth} бит` : '—'} mono />
-            <Row k="Каналы" v={t.channels} mono />
-            <Row k="Битрейт" v={t.bitrate ? `${t.bitrate} кбит/с` : '—'} mono />
-            <Row k="Длительность" v={formatTime(t.duration)} mono />
+          <Block title={t0('overlays.details.sound')}>
+            <Row k={t0('overlays.details.codec')} v={t.codec} mono />
+            <Row k={t0('overlays.details.sampleRate')} v={t.sampleRate ? t0('common.unit.hz', { v: fmtNum(t.sampleRate) }) : '—'} mono />
+            <Row k={t0('overlays.details.bitDepth')} v={t.bitDepth ? t0('common.unit.bit', { v: String(t.bitDepth) }) : '—'} mono />
+            <Row k={t0('overlays.details.channels')} v={t.channels} mono />
+            <Row k={t0('overlays.details.bitrate')} v={t.bitrate ? t0('common.unit.kbps', { v: String(t.bitrate) }) : '—'} mono />
+            <Row k={t0('overlays.details.duration')} v={formatTime(t.duration)} mono />
             {t.cueStart !== undefined && <Row k="CUE" v={`${formatTime(t.cueStart)} – ${formatTime(t.cueEnd ?? t.cueStart + t.duration)}`} mono />}
           </Block>
           <Block title="ReplayGain">
-            <Row k="Трек" v={fmtDb(t.rgTrackGain)} mono />
-            <Row k="Пик трека" v={fmtPeak(t.rgTrackPeak)} mono />
-            <Row k="Альбом" v={fmtDb(t.rgAlbumGain)} mono />
-            <Row k="Пик альбома" v={fmtPeak(t.rgAlbumPeak)} mono />
+            <Row k={t0('overlays.details.rgTrack')} v={fmtDb(t.rgTrackGain)} mono />
+            <Row k={t0('overlays.details.rgTrackPeak')} v={fmtPeak(t.rgTrackPeak)} mono />
+            <Row k={t0('overlays.details.album')} v={fmtDb(t.rgAlbumGain)} mono />
+            <Row k={t0('overlays.details.rgAlbumPeak')} v={fmtPeak(t.rgAlbumPeak)} mono />
           </Block>
-          <Block title="Статистика">
-            <Row k="Прослушиваний" v={t.playCount} mono />
-            <Row k="Последнее" v={fmtDate(t.lastPlayed)} />
-            <Row k="Добавлен" v={fmtDate(t.addedAt)} />
-            {details && <Row k="Изменён" v={fmtDate(details.modifiedAt)} />}
-            {details && <Row k="Размер" v={fmtSize(details.fileSize)} mono />}
+          <Block title={t0('overlays.details.stats')}>
+            <Row k={t0('overlays.details.plays')} v={t.playCount} mono />
+            <Row k={t0('overlays.details.lastPlayed')} v={fmtWhen(t.lastPlayed)} />
+            <Row k={t0('overlays.details.added')} v={fmtWhen(t.addedAt)} />
+            {details && <Row k={t0('overlays.details.modified')} v={fmtWhen(details.modifiedAt)} />}
+            {details && <Row k={t0('overlays.details.size')} v={fmtSize(details.fileSize)} mono />}
           </Block>
         </div>
 
-        <Block title="Файл">
+        <Block title={t0('overlays.details.file')}>
           <div className="det-path mono">{t.path}</div>
           <div className="set-btns">
-            <button className="btn btn-sm" onClick={() => void api.revealInExplorer(t.path)}><Icon name="folder" size={14} />Показать в Проводнике</button>
-            <button className="btn btn-sm" onClick={() => void copy(t.path)}>Копировать путь</button>
+            <button className="btn btn-sm" onClick={() => void api.revealInExplorer(t.path)}><Icon name="folder" size={14} />{t0('overlays.details.reveal')}</button>
+            <button className="btn btn-sm" onClick={() => void copy(t.path)}>{t0('overlays.details.copyPath')}</button>
           </div>
         </Block>
 
-        <Block title={`Все теги${details ? ` · ${tags.length}` : ''}`}>
-          {!details ? <div className="muted">Загрузка…</div> : !tags.length ? <div className="muted">Тегов нет</div> : (
+        <Block title={`${t0('overlays.details.allTags')}${details ? ` · ${tags.length}` : ''}`}>
+          {!details ? <div className="muted">{t0('common.state.loading')}</div> : !tags.length ? <div className="muted">{t0('overlays.details.noTags')}</div> : (
             <table className="det-tags">
               <tbody>
                 {tags.map(([k, vs]) => <tr key={k}><td className="mono">{k}</td><td>{vs.join(' · ') || '—'}</td></tr>)}

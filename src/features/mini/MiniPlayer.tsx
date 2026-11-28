@@ -19,6 +19,7 @@ import { api, isTauri } from '@/api';
 import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
+import { useT, type Key } from '@/i18n';
 import { formatBadge } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
@@ -26,7 +27,6 @@ import { PlayControls } from '@/features/transport/Controls';
 import { TimeText } from '@/features/transport/TimeText';
 import { Waveform } from '@/features/transport/Waveform';
 import { Viz } from '@/features/nowplaying/Viz';
-import { upNextIndices } from '@/features/nowplaying/upNext';
 import '@/features/transport/transport.css';
 import './mini.css';
 
@@ -41,12 +41,13 @@ const startWindowDrag = () => {
   void winMod.then((m) => m.getCurrentWindow().startDragging()).catch(() => { /* not in Tauri / no permission */ });
 };
 
-const STATUS = { playing: 'Сейчас играет', paused: 'Пауза', stopped: 'Остановлено' } as const;
+const STATUS = { playing: 'player.status.playing', paused: 'player.status.paused', stopped: 'player.status.stopped' } as const satisfies Record<string, Key>;
 
 export function MiniPlayer() {
+  const t = useT();
   const trackId = usePlayer((s) => s.trackId);
   const status = usePlayer((s) => s.status);
-  const t = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
+  const trk = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
 
   // Wheel over the card = volume ±5 % (non-passive listener: the stage must not scroll); brief readout in the kicker.
   const cardRef = useRef<HTMLDivElement>(null);
@@ -76,20 +77,20 @@ export function MiniPlayer() {
   return (
     <div className={`mini-stage ${isTauri ? 'tauri' : ''}`}>
       <div className="mini-wrap">
-        <div ref={cardRef} className="mini-card surface" onMouseDown={onMouseDown} title={isTauri ? undefined : 'Двойной клик — полный вид · колесо — громкость'}>
-          <button className="icon-btn mini-expand" title="Полный вид (Ctrl M) · двойной клик по плееру" aria-label="Полный вид" onClick={expand}>
+        <div ref={cardRef} className="mini-card surface" onMouseDown={onMouseDown} title={isTauri ? undefined : t('player.mini.cardTip')}>
+          <button className="icon-btn mini-expand" title={t('player.mini.expandTip')} aria-label={t('player.mini.expand')} onClick={expand}>
             <Icon name="expand" size={15} />
           </button>
           <div className="mini-head">
             <div className="mini-cover">
-              <Cover coverKey={t?.coverKey ?? null} size={104} artist={t?.artist} album={t?.album ?? 'Riff'} year={t?.year} />
+              <Cover coverKey={trk?.coverKey ?? null} size={104} artist={trk?.artist} album={trk?.album ?? 'Riff'} year={trk?.year} />
             </div>
             <div className="mini-meta">
-              <div className={`label mini-kicker ${status === 'playing' || volShown != null ? 'on' : ''}`} aria-live="polite">{volShown != null ? `Громкость ${volShown} %` : t ? STATUS[status] : 'Riff //'}</div>
-              <div className="mini-title" title={t?.title}>{t?.title ?? 'Ничего не играет'}</div>
-              <div className="mini-artist ellipsis">{t?.artist ?? 'Выберите трек в полном виде'}</div>
-              {t && <div className="mini-album ellipsis">{t.album}{t.year ? ` · ${t.year}` : ''}</div>}
-              {t && <div className="mini-fmt mono">{formatBadge(t)}</div>}
+              <div className={`label mini-kicker ${status === 'playing' || volShown != null ? 'on' : ''}`} aria-live="polite">{volShown != null ? t('player.mini.volume', { v: t('common.unit.percent', { v: String(volShown) }) }) : trk ? t(STATUS[status]) : 'Riff //'}</div>
+              <div className="mini-title" title={trk?.title}>{trk?.title ?? t('player.mini.nothing')}</div>
+              <div className="mini-artist ellipsis">{trk?.artist ?? t('player.mini.pick')}</div>
+              {trk && <div className="mini-album ellipsis">{trk.album}{trk.year ? ` · ${trk.year}` : ''}</div>}
+              {trk && <div className="mini-fmt mono">{formatBadge(trk)}</div>}
             </div>
           </div>
           <div className="mini-viz">
@@ -103,26 +104,23 @@ export function MiniPlayer() {
           <PlayControls variant="mini" />
           <UpNext />
         </div>
-        {!isTauri && <div className="mini-hint mono">Мини-плеер 400×330 поверх окон · перетаскивание за любое место · двойной клик или ⤢ — полный вид</div>}
+        {!isTauri && <div className="mini-hint mono">{t('player.mini.hint')}</div>}
       </div>
     </div>
   );
 }
 
 const UpNext = memo(function UpNext() {
-  const nextId = usePlayer((s) => {
-    if (s.queue.length) return s.queue[0];
-    if (s.shuffle || s.repeat === 'one') return null;
-    const i = upNextIndices(s, 1)[0];
-    return i != null ? s.context!.trackIds[i] : null;
-  });
-  const note = usePlayer((s) => (s.queue.length ? null : s.repeat === 'one' ? 'этот же трек (повтор)' : s.shuffle ? 'случайный трек' : null));
+  const t = useT();
+  // the engine's promise (`upNext`: queue first, then the real play order — shuffle too)
+  const nextId = usePlayer((s) => (s.queue.length || s.repeat !== 'one' ? s.upNext[0] ?? null : null));
+  const note = usePlayer((s) => (s.queue.length ? null : s.repeat === 'one' ? ('player.mini.sameTrack' as const) : null));
   const fromQueue = usePlayer((s) => s.queue.length > 0);
-  const t = useLibrary((s) => (nextId != null ? s.tracks.get(nextId) : undefined));
+  const trk = useLibrary((s) => (nextId != null ? s.tracks.get(nextId) : undefined));
   return (
     <div className="mini-next ellipsis">
-      <span className="label mini-next-label">{fromQueue ? 'Очередь' : 'Далее'}</span>
-      <span className="mini-next-name">{t ? `${t.artist} — ${t.title}` : note ?? '—'}</span>
+      <span className="label mini-next-label">{fromQueue ? t('player.mini.queue') : t('player.mini.next')}</span>
+      <span className="mini-next-name">{trk ? `${trk.artist} — ${trk.title}` : note ? t(note) : '—'}</span>
     </div>
   );
 });

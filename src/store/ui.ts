@@ -1,5 +1,6 @@
 /** Ephemeral UI state (not persisted): overlays, menus, toasts, library navigation, selection. */
 import { create } from 'zustand';
+import { t as tr } from '@/i18n';
 import type { AlbumId, PlaylistId, TrackId } from '@/api/types';
 
 export type Overlay = 'palette' | 'eq' | 'layout' | 'hotkeys' | 'settings' | 'details' | 'albumEq' | 'smart' | 'duplicates' | 'missing' | null;
@@ -96,7 +97,7 @@ function armToast(id: number, ms: number) {
 /** «Topic: value» readouts share a topic (the text before the first «: »). Toasts whose action does something
  *  («Отменить», «Вернуть», «В плейлист») have none — only a plain one or a «Настроить…» link may be replaced. */
 const toastTopic = (t: Pick<Toast, 'text' | 'action'>) => {
-  if (t.action && !t.action.label.startsWith('Настро')) return null;
+  if (t.action && !t.action.label.startsWith(tr('common.action.configure').replace('…', ''))) return null;
   const i = t.text.indexOf(': ');
   return i > 0 && i <= 28 ? t.text.slice(0, i) : null;
 };
@@ -137,9 +138,9 @@ export const closeOverlay = () => useUi.setState({ overlay: null });
 /** «Авто-EQ альбома…» panel. */
 export const openAlbumEq = (albumId: AlbumId) => useUi.setState({ overlay: 'albumEq', albumEqId: albumId, menu: null });
 
-export function askInput(title: string, value = '', okLabel = 'Сохранить'): Promise<string | null> {
+export function askInput(title: string, value = '', okLabel = tr('common.action.save')): Promise<string | null> {
   return new Promise((resolve) => useUi.setState({ modal: { kind: 'input', title, value, okLabel, resolve } }));
 }
-export function askConfirm(title: string, text: string, okLabel = 'Удалить', danger = true): Promise<boolean> {
+export function askConfirm(title: string, text: string, okLabel = tr('common.action.delete'), danger = true): Promise<boolean> {
   return new Promise((resolve) => useUi.setState({ modal: { kind: 'confirm', title, text, okLabel, danger, resolve: (v) => resolve(v !== null) } }));
 }

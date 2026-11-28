@@ -30,7 +30,10 @@ crossfade, viz, waveform peaks. The Tauri glue talks only to `Player` (see `src/
   allocation, no IO, no logging, no blocking; FTZ/DAZ set (no denormal slow path in silence). Pulls
   the ring, applies DSP, converts/dithers to the device format. (The one lock on that path is
   crossbeam's waker mutex inside `events.try_send`, a few times per track.)
-- **Viz thread** (`viz.rs`): 60 Hz FFT/levels of what is being heard. Zero cost when disabled.
+- **Viz thread** (`viz.rs`): 60 Hz FFT/levels + onset strength (the UI beat pulse's input) of what is
+  being heard: the renderer publishes the viz-stream frame audible after each write (`Shared::viz_clock`),
+  the thread extrapolates it and analyzes windows ending 20 ms past it (`LOOKAHEAD_S`, inside the device
+  queue). Zero cost when disabled.
 
 ## Opening sources (never on a time-critical thread)
 
@@ -55,6 +58,16 @@ ring); now → 0 underruns, splice still sample-exact (`slow_next_open_does_not_
   stream (`io::ErrorKind::TimedOut`, connection errors — `decode::source_error_kind`) ends the
   stream there; when the buffered audio has played out the player pauses at that position and
   retries (3 / 6 / 9 s), instead of advancing.
+- **A saturated opener is nobody's fault.** At most 16 opens run at once (`opener::MAX_IN_FLIGHT`;
+  a hung open keeps its thread until the OS gives up). When the disk stops answering for a few
+  seconds while `next` is pressed again and again, those 16 are opens of tracks that were skipped
+  past long ago, and the open the user is waiting for is turned away (`OpenerBusy`). It is then
+  simply asked again every 40 ms — by the controller for the current track (which stays
+  `loading`), by the decoder thread for the next track and for a seek that needs a reopen — until
+  the normal open time-out. No error, no skip, no pause: before round 4 this parked the player
+  *paused* on the 17th track (seen once in the E2E album-shuffle walk) and ended playback at the
+  next track boundary (`walk_tests.rs`: `a_burst_of_next_during_a_disk_stall_does_not_pause`,
+  `a_saturated_opener_does_not_end_playback_at_the_track_boundary`).
 - `ffprobe` / `ffmpeg -i` are killed after 10 s; an `ffmpeg` that stops producing for 20 s is killed
   by a watchdog (its reader then gets a timeout instead of blocking forever).
 - `TrackStarted` fires once per *play*: resuming a restored session mid-track, recovering from a
@@ -238,6 +251,8 @@ bypass it; `bitPerfect = false` while it is on. Cost: ≈ 0.1–0.2 % of one cor
   `PlayerEvent::ContextEnding { token }` once; `Player::extend_context(token, ids, name)` appends
   tracks to the context (deduplicated, in the given order) and playback continues gaplessly — or
   restarts with the first new track if it already ran off the end. Stale tokens are ignored.
+  `next` past the last track asks as well if nobody was asked yet (the last track was skipped
+  while it was still being opened — any skip, with a source that takes a second to open).
 - `Player::refresh_current_source()`: re-runs the resolver for the playing and spliced tracks and
   applies changed ReplayGain / auto-EQ now (ramped ~10 ms) instead of from the next track on.
 
@@ -301,6 +316,14 @@ stop-after-current, gapless / crossfade / mode changes, restore, extend-context,
 missing / garbage / 30 ms tracks, CUE ranges, three device rates) — no deadlock, no caught panic,
 sane state throughout, cleanly stopped at the end and still able to play; more with
 `RIFF_SOAK_SEEDS=10..40 RIFF_SOAK_STEPS=5000 cargo test -p riff-engine soak_many -- --ignored --nocapture`.
+`walk_tests.rs`: `next` pressed again the moment the state shows the new track, on the real-time
+null output with sources that take 0–22 ms to open (so the skip lands while the track is still
+loading) — album / smart / random shuffle over three albums of different rates, exclusive and
+shared, crossfade, gapless off, tracks of 20 s and of 0.3 s (skips on natural boundaries): the
+player is `Playing` at every observation, every track is visited once, audio flows afterwards;
+the same with a disk that stalls (all opens hang) and with the endless radio (auto-continue
+answered from another thread + smart shuffle + queue). More with
+`RIFF_WALK_SEEDS=10..40 RIFF_WALK_ITERS=40 cargo test -p riff-engine walk_many -- --ignored --nocapture`.
 `every_source_format_plays_through_every_stage`: mono / stereo / 5.1 × 8-bit / 16 / 24 / float (with
 NaN, Inf and samples above full scale) × 8 kHz … 384 kHz through all DSP stages, native rate and
 resampled to 48 / 192 kHz: finite output within ±1.0, no errors.

@@ -181,7 +181,7 @@
 /* ---------- settings ---------- */
 .set{height:min(680px,94vh)}
 .set-tabs{flex:none;display:flex;height:42px;padding:0 12px;border-bottom:1px solid var(--line);overflow-x:auto;overflow-y:hidden}
-.set-tabs .tab{flex:none}
+.set-tabs .tab{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} /* long labels (de, fr) shrink with an ellipsis instead of hiding the last tabs */
 .set-body{flex:1;min-height:0;overflow-y:auto;padding:18px 20px 24px;display:flex;flex-direction:column;gap:24px}
 .set-sec{display:flex;flex-direction:column;gap:10px}
 .set-hint{font-size:12px;color:var(--mu);text-wrap:pretty;line-height:1.45}
@@ -209,6 +209,9 @@
 .set-bar{height:4px;background:var(--s3);border-radius:2px;overflow:hidden;flex:1;min-width:0}
 .set-bar i{display:block;height:100%;background:var(--tx)}
 .set-scan .set-bar i{background:var(--acc)}
+/* no fraction to show (preparing / curve pass): a full bar that breathes */
+.set-bar.busy i{animation:setBarBusy 1.1s var(--ease-in-out) infinite alternate}
+@keyframes setBarBusy{from{opacity:.3}to{opacity:1}}
 .set-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .set-stat{padding:10px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--s2);min-width:0}
 .set-stat-n{font-size:20px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

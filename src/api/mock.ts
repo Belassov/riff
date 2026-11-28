@@ -9,6 +9,7 @@ import type {
   Album, AlbumAutoEq, AnalyzeProgress, AudioSettings, AutoEqOverride, AutoEqSettings, Backend, BackendEvents, EqState, HeadphoneProfile, HeadphoneSettings, LibrarySnapshot,
   OutputDevice, PlayContext, Playlist, PlayerState, Track, TrackId, VizFrame,
 } from './types';
+import { UP_NEXT_LEN, UP_NEXT_QUEUE_MAX } from './types';
 import { EQ_PRESETS as PRESETS } from '@/lib/eq';
 import { MOCK_DT770, MOCK_INDEX } from './mockHeadphones';
 import { fakeSimilar, radioName } from './mockSimilar';
@@ -159,11 +160,45 @@ export function createMockBackend(): Backend {
   const st: PlayerState = {
     status: 'stopped', trackId: null, position: 0, positionAt: Date.now(), duration: 0, volume: 0.8, muted: false,
     shuffle: false, repeat: 'off', stopAfterCurrent: false, queue: [], context: null, lastError: null,
-    lastErrorKind: null, lastErrorTrackId: null, lastErrorPath: null, loading: false,
+    lastErrorKind: null, lastErrorTrackId: null, lastErrorPath: null, loading: false, upNext: [],
     output: { deviceId: 'default', deviceName: 'Динамики (Realtek Audio)', mode: 'shared', sampleRate: 48000, bitDepth: 32, bitPerfect: false },
   };
+  // Play order like the engine (player.rs): a permutation of context indices built once per
+  // context / shuffle change (current track first; album shuffle = whole albums in album order,
+  // from the current track on), `orderPos` = where the context stands, `fromQueue` = the current
+  // track came from the queue (the context does not move). `upNext` walks it — a promise.
+  let order: number[] = [], orderPos = 0, fromQueue = false;
+  const shuffleArr = <T,>(a: T[]) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const buildOrder = () => {
+    const c = st.context; if (!c) { order = []; orderPos = 0; return; }
+    const n = c.trackIds.length, cur = Math.min(c.index, Math.max(0, n - 1));
+    if (!st.shuffle || !n) { order = Array.from({ length: n }, (_, i) => i); orderPos = cur; return; }
+    if (audio.shuffleMode === 'albums') {
+      const groups = new Map<number, number[]>();
+      c.trackIds.forEach((id, i) => { const a = byId.get(id)?.albumId ?? -1 - i; const g = groups.get(a); if (g) g.push(i); else groups.set(a, [i]); });
+      const key = (i: number) => { const t = byId.get(c.trackIds[i]); return (t?.discNo ?? 0) * 1000 + (t?.trackNo ?? 0); };
+      const albums = shuffleArr([...groups.values()].map((g) => g.sort((a, b) => key(a) - key(b) || a - b)));
+      const k = albums.findIndex((g) => g.includes(cur)); if (k > 0) [albums[0], albums[k]] = [albums[k], albums[0]];
+      order = albums.flat(); orderPos = order.indexOf(cur);
+      return;
+    }
+    order = [cur, ...shuffleArr(Array.from({ length: n }, (_, i) => i).filter((i) => i !== cur))]; orderPos = 0;
+  };
+  /** [trackId, order position | -1 = queue entry] of what follows: the queue, then UP_NEXT_LEN context tracks. */
+  const upNextWalk = (): [TrackId, number][] => {
+    if (st.trackId == null) return [];
+    const out: [TrackId, number][] = st.queue.slice(0, UP_NEXT_QUEUE_MAX).map((id) => [id, -1]), c = st.context;
+    if (st.queue.length > UP_NEXT_QUEUE_MAX) return out;
+    let p = orderPos;
+    for (let k = 0; c && order.length && k < UP_NEXT_LEN; k++) {
+      if (p + 1 < order.length) p++; else if (st.repeat === 'all') p = 0; else break;
+      out.push([c.trackIds[order[p]], p]);
+    }
+    return out;
+  };
+  const upNext = () => upNextWalk().map(([id]) => id);
   const pos = () => (st.status === 'playing' ? st.position + (Date.now() - st.positionAt) / 1000 : st.position);
-  const push = () => { st.positionAt = Date.now(); emit('player:state', structuredClone(st)); };
+  const push = () => { st.positionAt = Date.now(); st.upNext = upNext(); emit('player:state', structuredClone(st)); };
   const load = (id: TrackId | null, play = true) => {
     // Like the real backend: a play counts when ≥ 50 % or ≥ 4 min was heard (not at track start).
     const prev = st.trackId ? byId.get(st.trackId) : undefined;
@@ -180,16 +215,16 @@ export function createMockBackend(): Backend {
   const advance = (manual: boolean) => {
     if (!manual && st.stopAfterCurrent) { st.stopAfterCurrent = false; st.status = 'stopped'; st.position = 0; push(); return; }
     if (!manual && st.repeat === 'one' && st.trackId) { load(st.trackId); return; }
-    if (st.queue.length) { load(st.queue.shift()!); return; }
+    if (st.queue.length) { fromQueue = true; load(st.queue.shift()!); return; }
     const c = st.context; if (!c || !c.trackIds.length) { load(null); return; }
-    let i = st.shuffle ? Math.floor(Math.random() * c.trackIds.length) : c.index + 1;
-    if (i >= c.trackIds.length && st.repeat !== 'all' && audio.autoContinue) {
-      // «Автопродолжение похожими»: the context ran out → append similar tracks and go on (like the real backend).
+    let p = orderPos + 1;
+    if (p >= order.length && st.repeat !== 'all' && audio.autoContinue) {
+      // «Автопродолжение похожими»: the context ran out → append similar tracks and go on (like the real backend: in the given order, also when shuffling).
       const more = fakeSimilar(lib.tracks, st.trackId ? [st.trackId] : c.trackIds.slice(-1), 20, c.trackIds);
-      if (more.length) { c.trackIds.push(...more); c.sourceName = radioName(c.sourceName); }
+      if (more.length) { const n0 = c.trackIds.length; c.trackIds.push(...more); order.push(...more.map((_, k) => n0 + k)); c.sourceName = radioName(c.sourceName); }
     }
-    if (i >= c.trackIds.length) { if (st.repeat === 'all') i = 0; else { st.status = 'stopped'; st.position = 0; push(); return; } }
-    c.index = i; load(c.trackIds[i]);
+    if (p >= order.length) { if (st.repeat === 'all') p = 0; else { st.status = 'stopped'; st.position = 0; push(); return; } }
+    orderPos = p; fromQueue = false; c.index = order[p]; load(c.trackIds[order[p]]);
   };
   setInterval(() => { if (st.status === 'playing' && st.trackId && pos() >= st.duration) advance(false); }, 250);
 
@@ -220,7 +255,8 @@ export function createMockBackend(): Backend {
 
   const ok = async () => { };
   const spectraTotal = full.tracks.length;
-  let analyze: AnalyzeProgress = { running: false, done: 0, total: 0, currentAlbum: null, phase: 'idle', spectraDone: spectraTotal, spectraTotal, curves: full.albums.length };
+  // idle = everything analysed: the overall pair (done / total) covers all tracks, like the real backend
+  let analyze: AnalyzeProgress = { running: false, done: spectraTotal, total: spectraTotal, currentAlbum: null, phase: 'idle', spectraDone: spectraTotal, spectraTotal, curves: full.albums.length, loudnessDone: 120, loudnessTotal: 120 };
   let autoEq: AutoEqSettings = { mode: 'off', strength: 0.6 };
   const eqOverrides = new Map<number, AutoEqOverride>();
   const scan = async () => {
@@ -247,9 +283,12 @@ export function createMockBackend(): Backend {
     setLoved: async (id, loved) => { const t = byId.get(id)!; t.loved = loved; emit('library:patch', { tracks: [structuredClone(t)] }); },
     setCustomCovers: ok,
     analyzeLoudness: async () => {
-      const total = 120;
-      for (let d = 0; d <= total; d += 12) {
-        analyze = { ...analyze, running: d < total, done: d, total, phase: d < total ? 'tracks' : 'idle', spectraDone: Math.round(spectraTotal * (0.9 + 0.1 * d / total)), currentAlbum: d < total ? 'Linkin Park — Hybrid Theory' : null };
+      // 120 tracks pending (one counter for the whole pass), then the short curve pass
+      const pending = 120, total = spectraTotal, base = Math.max(0, total - pending);
+      for (let d = 0; d <= pending; d += 12) {
+        const on = d < pending;
+        analyze = { ...analyze, running: on, done: base + Math.round((total - base) * (d / pending)), total, phase: on ? 'tracks' : 'idle', spectraDone: base + Math.round((total - base) * (d / pending)), loudnessDone: d, loudnessTotal: pending, currentAlbum: on ? 'Linkin Park — Hybrid Theory' : null };
+        if (!on) { emit('library:analyze', { ...analyze, running: true, phase: 'curves' }); await new Promise((r) => setTimeout(r, 300)); }
         emit('library:analyze', analyze); await new Promise((r) => setTimeout(r, 150));
       }
     },
@@ -278,20 +317,30 @@ export function createMockBackend(): Backend {
     ...tools,
 
     getPlayerState: async () => ({ ...structuredClone(st), position: pos(), positionAt: Date.now() }),
-    playContext: async (ctx: PlayContext) => { st.context = structuredClone(ctx); load(ctx.trackIds[ctx.index] ?? null); },
+    playContext: async (ctx: PlayContext) => { st.context = structuredClone(ctx); fromQueue = false; buildOrder(); load(ctx.trackIds[ctx.index] ?? null); },
     togglePlay: async () => { if (st.status === 'playing') { st.position = pos(); st.status = 'paused'; push(); } else if (st.trackId) { st.status = 'playing'; push(); } else advance(true); },
     play: async () => { if (st.trackId) { st.status = 'playing'; push(); } },
     pause: async () => { st.position = pos(); st.status = 'paused'; push(); },
     stop: async () => { st.status = 'stopped'; st.position = 0; push(); },
     next: async () => advance(true),
+    playUpNext: async (index, trackId) => {
+      const e = upNextWalk()[index]; if (!e || e[0] !== trackId) return; // the list moved on
+      const [id, p] = e, c = st.context;
+      if (p < 0) { const i = st.queue.indexOf(id); if (i >= 0) st.queue.splice(i, 1); fromQueue = true; load(id); return; }
+      if (!c) return;
+      orderPos = p; fromQueue = false; c.index = order[p]; load(id);
+    },
     prev: async () => {
-      if (pos() > 3 || !st.context) { st.position = 0; push(); return; }
-      const c = st.context; c.index = Math.max(0, c.index - 1); load(c.trackIds[c.index]);
+      // like the engine: a queued track goes back to where the context stands
+      const c = st.context;
+      const p = fromQueue ? orderPos : orderPos > 0 ? orderPos - 1 : st.repeat === 'all' ? order.length - 1 : -1;
+      if (pos() > 3 || !c || p < 0 || p >= order.length) { st.position = 0; push(); return; }
+      orderPos = p; fromQueue = false; c.index = order[p]; load(c.trackIds[order[p]]);
     },
     seek: async (s) => { st.position = Math.max(0, Math.min(st.duration, s)); push(); },
     setVolume: async (v) => { st.position = pos(); st.volume = Math.max(0, Math.min(1, v)); push(); },
     setMuted: async (m) => { st.position = pos(); st.muted = m; push(); },
-    setShuffle: async (on) => { st.position = pos(); st.shuffle = on; push(); },
+    setShuffle: async (on) => { st.position = pos(); if (st.shuffle !== on) { st.shuffle = on; buildOrder(); } push(); },
     setRepeat: async (m) => { st.position = pos(); st.repeat = m; push(); },
     setStopAfterCurrent: async (on) => { st.position = pos(); st.stopAfterCurrent = on; push(); },
     setQueue: async (ids) => { st.position = pos(); st.queue = [...ids]; push(); },
@@ -302,7 +351,9 @@ export function createMockBackend(): Backend {
     setEq: async (e) => { eq = structuredClone(e); },
     getAudioSettings: async () => structuredClone(audio),
     setAudioSettings: async (s) => {
+      const reorder = st.shuffle && s.shuffleMode !== audio.shuffleMode;
       audio = structuredClone(s);
+      if (reorder) buildOrder(); // new shuffle flavour: re-order what is left (the current track stays)
       const d = devices.find((x) => x.id === (s.deviceId ?? 'default')) ?? devices[0];
       st.output = { deviceId: d.id, deviceName: d.name, mode: s.mode, sampleRate: s.mode === 'exclusive' && st.trackId ? byId.get(st.trackId)!.sampleRate : 48000, bitDepth: s.mode === 'exclusive' ? 24 : 32, bitPerfect: s.mode === 'exclusive' && !eq.enabled && s.replayGain === 'off' };
       st.position = pos(); push();

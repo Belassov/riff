@@ -8,13 +8,14 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/api';
 import { Icon } from '@/components/Icon';
-import { plural } from '@/lib/format';
+import { useT } from '@/i18n';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import './dropOverlay.css';
 
 export function DropOverlay() {
+  const t = useT();
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => api.on('files:drag', (d) => setCount(d.active ? d.count : null)), []);
   // Safety net: a drag cancelled outside the window may never report «leave».
@@ -33,10 +34,10 @@ export function DropOverlay() {
     <div className="drop-ov" role="status" aria-live="polite">
       <div className="drop-ov-card">
         <Icon name="plus" size={28} />
-        <div className="drop-ov-title display">{target ? <>Отпустите, чтобы добавить в «{target}»</> : 'Отпустите, чтобы добавить в библиотеку'}</div>
+        <div className="drop-ov-title display">{target ? t('overlays.drop.toPlaylist', { name: target }) : t('overlays.drop.toLibrary')}</div>
         <div className="drop-ov-sub mono">
-          {count > 0 ? `${count} ${plural(count, ['объект', 'объекта', 'объектов'])} · ` : ''}
-          {target ? 'файлы и папки попадут в библиотеку и в этот плейлист' : 'файлы и папки с музыкой, плейлисты .m3u'}
+          {count > 0 ? `${t('overlays.drop.items', { n: count })} · ` : ''}
+          {target ? t('overlays.drop.subPlaylist') : t('overlays.drop.subLibrary')}
         </div>
       </div>
     </div>

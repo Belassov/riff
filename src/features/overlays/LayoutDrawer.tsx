@@ -6,6 +6,7 @@
  * these controls — update it when one is added here.
  */
 import { useShallow } from 'zustand/react/shallow';
+import { t as tr, useT, type Key } from '@/i18n';
 import { STYLES } from '@/lib/theme';
 import { defaults, useSettings, type UiSettings } from '@/store/settings';
 import { Adv } from '@/features/settings/rows';
@@ -13,40 +14,41 @@ import { CloseButton, OverlayFrame, Segment, ToggleRow } from './shared';
 import { toast } from '@/store/ui';
 import { ZoomRow } from './ZoomRow';
 
-const PANELS: Array<[keyof UiSettings['panels'], string]> = [
-  ['sidebar', 'Список плейлистов'], ['right', 'Панель «Сейчас играет»'], ['cover', 'Обложка'], ['viz', 'Спектр и VU-метры'],
+const PANELS: Array<[keyof UiSettings['panels'], Key]> = [
+  ['sidebar', 'overlays.layout.panelSidebar'], ['right', 'overlays.layout.panelRight'], ['cover', 'overlays.layout.panelCover'], ['viz', 'overlays.layout.panelViz'],
 ];
-const COLUMNS: Array<[keyof UiSettings['columns'], string]> = [['no', '№'], ['album', 'Альбом'], ['year', 'Год']];
+const COLUMNS: Array<[keyof UiSettings['columns'], Key]> = [['no', 'overlays.layout.colNo'], ['album', 'overlays.layout.colAlbum'], ['year', 'overlays.layout.colYear']];
 /** Everything this drawer controls (+ panel and column widths) — what «По умолчанию» resets and its toast restores. */
 const LOOK = ['style', 'mode', 'density', 'panels', 'columns', 'customCovers', 'sidebarWidth', 'rightWidth', 'animations', 'wavePulse',
-  'accentFromCover', 'npCoverBg', 'npClock', 'colWidths', 'uiZoom', 'timeRemaining'] as const satisfies ReadonlyArray<keyof UiSettings>;
+  'accentFromCover', 'npCoverBg', 'npBgLive', 'npBgReact', 'npClock', 'colWidths', 'uiZoom', 'timeRemaining'] as const satisfies ReadonlyArray<keyof UiSettings>;
 
 /** «По умолчанию» resets only the look — not hotkeys, position memory or Авто-EQ. */
 const resetLayout = () => {
   // One click wipes a hand-tuned look — keep what was there so the toast can bring it back.
   const cur = useSettings.getState();
   const before = Object.fromEntries(LOOK.map((k) => [k, cur[k]])) as Partial<UiSettings>;
-  toast('Оформление сброшено', { label: 'Вернуть', run: () => useSettings.getState().set(before) });
+  toast(tr('overlays.layout.resetDone'), { label: tr('overlays.layout.restore'), run: () => useSettings.getState().set(before) });
   const fresh = Object.fromEntries(LOOK.map((k) => [k, defaults[k]])) as Partial<UiSettings>;
   useSettings.getState().set({ ...fresh, panels: { ...defaults.panels }, columns: { ...defaults.columns }, colWidths: {} });
 };
 
 export function LayoutDrawer() {
+  const t = useT();
   const s = useSettings(useShallow((x) => ({
     style: x.style, mode: x.mode, density: x.density, panels: x.panels, columns: x.columns, customCovers: x.customCovers, animations: x.animations,
-    wavePulse: x.wavePulse, accentFromCover: x.accentFromCover, npCoverBg: x.npCoverBg, npClock: x.npClock, colWidths: x.colWidths, timeRemaining: x.timeRemaining,
+    wavePulse: x.wavePulse, accentFromCover: x.accentFromCover, npCoverBg: x.npCoverBg, npBgLive: x.npBgLive, npBgReact: x.npBgReact, npClock: x.npClock, colWidths: x.colWidths, timeRemaining: x.timeRemaining,
   })));
   const set = useSettings.getState().set;
   return (
-    <OverlayFrame align="right" width={360} className="drawer" label="Оформление">
+    <OverlayFrame align="right" width={360} className="drawer" label={t('overlays.layout.title')}>
       <div className="ov-head drawer-head">
-        <div className="ov-title display" style={{ fontSize: 20 }}>Оформление</div>
+        <div className="ov-title display" style={{ fontSize: 20 }}>{t('overlays.layout.title')}</div>
         <CloseButton />
       </div>
       <div className="drawer-body">
         <section className="drawer-sec" style={{ gap: 10 }}>
-          <div className="label">Стиль и тема</div>
-          <div className="drawer-styles" role="radiogroup" aria-label="Стиль">
+          <div className="label">{t('overlays.layout.styleTheme')}</div>
+          <div className="drawer-styles" role="radiogroup" aria-label={t('overlays.layout.style')}>
             {STYLES.map((st) => (
               <button key={st.id} role="radio" aria-checked={s.style === st.id} title={st.description} className={`drawer-style ${s.style === st.id ? 'on' : ''}`} onClick={() => set({ style: st.id })} data-autofocus={s.style === st.id ? true : undefined}>
                 <span className="drawer-swatch"><i style={{ flex: 2, background: st.swatch[0] }} /><i style={{ background: st.swatch[1] }} /><i style={{ background: st.swatch[2] }} /></span>
@@ -55,48 +57,54 @@ export function LayoutDrawer() {
             ))}
           </div>
           <div className="drawer-style-desc">{STYLES.find((st) => st.id === s.style)?.description}</div>
-          <Segment label="Тема" value={s.mode} options={[['dark', 'Тёмная'], ['light', 'Светлая']]} onChange={(mode) => set({ mode })} />
+          <Segment label={t('overlays.layout.theme')} value={s.mode} options={[['dark', t('overlays.layout.dark')], ['light', t('overlays.layout.light')]]} onChange={(mode) => set({ mode })} />
         </section>
 
         <section className="drawer-sec" style={{ gap: 10 }}>
-          <div className="label">Список треков</div>
-          <Segment label="Плотность" value={s.density} options={[['compact', 'Компактно'], ['medium', 'Средне']]} onChange={(density) => set({ density })} />
-          <div className="drawer-checks" role="group" aria-label="Колонки плейлиста">
-            <span className="drawer-checks-l">Колонки</span>
+          <div className="label">{t('overlays.layout.trackList')}</div>
+          <Segment label={t('overlays.layout.density')} value={s.density} options={[['compact', t('overlays.layout.compact')], ['medium', t('overlays.layout.medium')]]} onChange={(density) => set({ density })} />
+          <div className="drawer-checks" role="group" aria-label={t('overlays.layout.playlistColumns')}>
+            <span className="drawer-checks-l">{t('overlays.layout.columns')}</span>
             {COLUMNS.map(([k, l]) => (
-              <button key={k} type="button" aria-pressed={s.columns[k]} className={s.columns[k] ? 'on' : ''} onClick={() => set({ columns: { ...s.columns, [k]: !s.columns[k] } })}>{l}</button>
+              <button key={k} type="button" aria-pressed={s.columns[k]} className={s.columns[k] ? 'on' : ''} onClick={() => set({ columns: { ...s.columns, [k]: !s.columns[k] } })}>{t(l)}</button>
             ))}
           </div>
-          {Object.keys(s.colWidths).length > 0 && <button className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => set({ colWidths: {} })}>Сбросить ширину колонок</button>}
+          {Object.keys(s.colWidths).length > 0 && <button className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => set({ colWidths: {} })}>{t('overlays.layout.resetColWidths')}</button>}
         </section>
 
         <section className="drawer-sec">
-          <div className="label drawer-label">Панели</div>
-          {PANELS.map(([k, l]) => <ToggleRow key={k} label={l} on={s.panels[k]} onChange={(v) => set({ panels: { ...s.panels, [k]: v } })} />)}
+          <div className="label drawer-label">{t('overlays.layout.panels')}</div>
+          {PANELS.map(([k, l]) => <ToggleRow key={k} label={t(l)} on={s.panels[k]} onChange={(v) => set({ panels: { ...s.panels, [k]: v } })} />)}
         </section>
 
         <ZoomRow />
 
         <section className="drawer-sec">
           <Adv id="drawer.adv">
-            <ToggleRow label="Анимации" hint="Плавные переходы интерфейса" on={s.animations} onChange={(animations) => set({ animations })} />
+            <ToggleRow label={t('overlays.layout.animations')} hint={t('overlays.layout.animationsHint')} on={s.animations} onChange={(animations) => set({ animations })} />
             <div className="set-choice">
-              <div className="set-choice-l">Пульсация дорожки</div>
-              <Segment label="Пульсация дорожки" value={s.wavePulse} options={[['off', 'Выкл'], ['soft', 'Мягко'], ['strong', 'Ярко']]} onChange={(wavePulse) => set({ wavePulse })} />
-              <div className="set-hint">Дорожка перемотки светится в такт музыке</div>
+              <div className="set-choice-l">{t('overlays.layout.wavePulse')}</div>
+              <Segment label={t('overlays.layout.wavePulse')} value={s.wavePulse} options={[['off', t('common.state.off')], ['soft', t('overlays.layout.soft')], ['strong', t('overlays.layout.strong')]]} onChange={(wavePulse) => set({ wavePulse })} />
+              <div className="set-hint">{t('overlays.layout.wavePulseHint')}</div>
             </div>
-            <ToggleRow label="Акцент из обложки" hint="Цвет акцента — из обложки играющего трека" on={s.accentFromCover} onChange={(accentFromCover) => set({ accentFromCover })} />
-            <ToggleRow label="Стилизованные обложки" hint="Свои обложки из data\custom_covers\ вместо встроенных" on={s.customCovers} onChange={(v) => set({ customCovers: v })} />
-            <ToggleRow label="Оставшееся время" hint="«−1:23» вместо длительности трека" on={s.timeRemaining} onChange={(timeRemaining) => set({ timeRemaining })} />
-            <div className="label drawer-label" style={{ marginTop: 10 }}>Сейчас играет на весь экран (F11)</div>
-            <ToggleRow label="Фон из обложки" hint="Размытая обложка вместо фона темы" on={s.npCoverBg} onChange={(npCoverBg) => set({ npCoverBg })} />
-            <ToggleRow label="Часы" on={s.npClock} onChange={(npClock) => set({ npClock })} />
+            <ToggleRow label={t('overlays.layout.accentCover')} hint={t('overlays.layout.accentCoverHint')} on={s.accentFromCover} onChange={(accentFromCover) => set({ accentFromCover })} />
+            <ToggleRow label={t('overlays.layout.customCovers')} hint={t('overlays.layout.customCoversHint')} on={s.customCovers} onChange={(v) => set({ customCovers: v })} />
+            <ToggleRow label={t('overlays.layout.remaining')} hint={t('overlays.layout.remainingHint')} on={s.timeRemaining} onChange={(timeRemaining) => set({ timeRemaining })} />
+            <div className="label drawer-label" style={{ marginTop: 10 }}>{t('overlays.layout.fullscreen')}</div>
+            <ToggleRow label={t('overlays.layout.coverBg')} hint={t('overlays.layout.coverBgHint')} on={s.npCoverBg} onChange={(npCoverBg) => set({ npCoverBg })} />
+            <ToggleRow label={t('overlays.layout.liveBg')} hint={t('overlays.layout.liveBgHint')} on={s.npBgLive} disabled={!s.npCoverBg} onChange={(npBgLive) => set({ npBgLive })} />
+            <div className="set-choice">
+              <div className="set-choice-l">{t('overlays.layout.react')}</div>
+              <Segment label={t('overlays.layout.reactLabel')} value={s.npBgReact} disabled={!s.npCoverBg || !s.npBgLive} options={[['off', t('common.state.off')], ['soft', t('overlays.layout.soft')], ['strong', t('overlays.layout.strong')]]} onChange={(npBgReact) => set({ npBgReact })} />
+              <div className="set-hint">{t('overlays.layout.reactHint')}</div>
+            </div>
+            <ToggleRow label={t('overlays.layout.clock')} on={s.npClock} onChange={(npClock) => set({ npClock })} />
           </Adv>
         </section>
       </div>
       <div className="drawer-foot">
-        <button className="btn btn-sm" onClick={resetLayout}>По умолчанию</button>
-        <span className="mono muted" style={{ fontSize: 10.5 }}>Изменения применяются сразу</span>
+        <button className="btn btn-sm" onClick={resetLayout}>{t('overlays.layout.defaults')}</button>
+        <span className="mono muted" style={{ fontSize: 10.5 }}>{t('overlays.layout.appliedAtOnce')}</span>
       </div>
     </OverlayFrame>
   );

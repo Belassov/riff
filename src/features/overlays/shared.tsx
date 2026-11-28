@@ -4,6 +4,7 @@
  */
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react';
 import { Icon } from '@/components/Icon';
+import { useT } from '@/i18n';
 import { motionOn } from '@/lib/motion';
 import { closeOverlay } from '@/store/ui';
 
@@ -37,7 +38,8 @@ export function usePresence<T>(value: T | null): { shown: T | null; leaving: boo
 /** True inside an overlay that is playing its exit animation (set by the presence wrapper). */
 export const LeavingContext = createContext(false);
 
-const FOCUSABLE = 'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),a[href]';
+// (`tabindex="-1"` is excluded for every kind: a roving tab strip — the settings tabs — is ONE Tab stop, arrows do the rest)
+const FOCUSABLE = ['button:not([disabled])', 'input:not([disabled])', 'select:not([disabled])', 'textarea:not([disabled])', '[tabindex]', 'a[href]', 'summary'].map((s) => `${s}:not([tabindex="-1"])`).join(',');
 
 /**
  * Focus trap + focus return for a modal surface. Focuses `[data-autofocus]` (or the surface) on mount,
@@ -119,8 +121,9 @@ export function OverlayFrame({ align, width, className, label, children, onClose
 }
 
 export function CloseButton({ onClick = closeOverlay, size = 32 }: { onClick?: () => void; size?: number }) {
+  const t = useT();
   return (
-    <button className="icon-btn" style={{ width: size, height: size }} title="Закрыть (Esc)" aria-label="Закрыть" onClick={onClick}>
+    <button className="icon-btn" style={{ width: size, height: size }} title={t('overlays.closeTitle')} aria-label={t('common.action.close')} onClick={onClick}>
       <Icon name="close" size={16} />
     </button>
   );

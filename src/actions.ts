@@ -11,8 +11,10 @@ import { useSettings } from '@/store/settings';
 import { useEq } from '@/store/eq';
 import { askConfirm, askInput, toast, useUi } from '@/store/ui';
 import { EQ_PRESETS } from '@/lib/eq';
-import { tracksDone, tracksWord } from '@/lib/format';
+import { tracksWord } from '@/lib/format';
+import { t } from '@/i18n';
 import { computeOrder } from '@/lib/search';
+import { cancelScanFeedback, expectScanFeedback, scanFeedbackPending } from '@/features/header/scanFeedback';
 
 /** Play `ids` starting at `index`; `sourceId` = playlist id / 'album:<id>' / 'search'. Applies Auto-EQ. */
 export async function playTracks(ids: TrackId[], index: number, sourceId: string, sourceName: string) {
@@ -25,7 +27,7 @@ export async function playTracks(ids: TrackId[], index: number, sourceId: string
       const next = { ...eq, preset: pl.eqPreset, bands: [...EQ_PRESETS[pl.eqPreset]] };
       await api.setEq(next);
       useEq.setState({ eq: next, loaded: true }); // keep the shared EQ store (panel + modal) in sync
-      toast(`Авто-EQ: пресет ${pl.eqPreset}`);
+      toast(t('app.toast.autoEqPreset', { preset: pl.eqPreset }));
     }
   }
 }
@@ -45,7 +47,7 @@ export async function playPlaylist(id: PlaylistId, shuffle?: boolean) {
   if (shuffle !== undefined && shuffle !== usePlayer.getState().shuffle) {
     await api.setShuffle(shuffle);
     // The mode stays on for whatever is played next — say so, with a way back.
-    if (shuffle) toast('Перемешивание включено', { label: 'Выключить', run: () => void api.setShuffle(false) });
+    if (shuffle) toast(t('app.toast.shuffleOn'), { label: t('app.toast.turnOff'), run: () => void api.setShuffle(false) });
   }
   await playTracks(ids, startIndex(ids.length, shuffle), p.id, p.name);
 }
@@ -60,8 +62,8 @@ export async function toggleQueue(id: TrackId) {
   if (q.includes(id)) await api.setQueue(q.filter((x) => x !== id));
   else { await api.enqueue([id]); }
 }
-export async function playNext(ids: TrackId[]) { await api.playNext(ids); toast(ids.length === 1 ? 'Сыграет следующим' : tracksDone(ids.length, 'сыграет следующим', 'сыграют следующими')); }
-export async function enqueue(ids: TrackId[]) { await api.enqueue(ids); toast(ids.length === 1 ? 'Добавлено в очередь' : `${tracksDone(ids.length, 'добавлен', 'добавлено')} в очередь`); }
+export async function playNext(ids: TrackId[]) { await api.playNext(ids); toast(ids.length === 1 ? t('app.toast.playsNext') : t('app.toast.playsNextMany', { n: ids.length })); }
+export async function enqueue(ids: TrackId[]) { await api.enqueue(ids); toast(ids.length === 1 ? t('app.toast.queued') : t('app.toast.queuedMany', { n: ids.length })); }
 
 export function openPlaylist(id: PlaylistId) {
   useUi.setState({ activePlaylistId: id });
@@ -71,41 +73,41 @@ export function openPlaylist(id: PlaylistId) {
 export async function addToPlaylist(id: PlaylistId, ids: TrackId[]) {
   const p = usePlaylists.getState().byId(id); if (!p || p.kind !== 'normal') return;
   const have = new Set(p.trackIds); const add = ids.filter((x) => !have.has(x));
-  if (!add.length) { toast(`Уже в «${p.name}»`); return; }
-  await usePlaylists.getState().edit(id, [...p.trackIds, ...add], `Добавление в «${p.name}»`);
-  const t = add.length === 1 ? getTrack(add[0]) : null;
-  toast(t ? `«${t.title}» добавлен в «${p.name}»` : `${tracksDone(add.length, 'добавлен', 'добавлено')} в «${p.name}»`, { label: 'Открыть', run: () => openPlaylist(id) });
+  if (!add.length) { toast(t('app.toast.alreadyIn', { name: p.name })); return; }
+  await usePlaylists.getState().edit(id, [...p.trackIds, ...add], t('app.history.addTo', { name: p.name }));
+  const one = add.length === 1 ? getTrack(add[0]) : null;
+  toast(one ? t('app.toast.addedOne', { title: one.title, name: p.name }) : t('app.toast.addedMany', { n: add.length, name: p.name }), { label: t('common.action.open'), run: () => openPlaylist(id) });
 }
 
 /** Remove by row indices (handles duplicates correctly). */
 export async function removeFromPlaylist(id: PlaylistId, indices: number[]) {
   const p = usePlaylists.getState().byId(id); if (!p || p.kind !== 'normal') return;
   const drop = new Set(indices);
-  await usePlaylists.getState().edit(id, p.trackIds.filter((_, i) => !drop.has(i)), `Удаление из «${p.name}»`);
-  toast(`${tracksDone(indices.length, 'убран', 'убрано')} из «${p.name}»`, { label: 'Отменить', run: () => void import('@/store/playlists').then((m) => m.undoPlaylistEdit()) });
+  await usePlaylists.getState().edit(id, p.trackIds.filter((_, i) => !drop.has(i)), t('app.history.removeFrom', { name: p.name }));
+  toast(t('app.toast.removedMany', { n: indices.length, name: p.name }), { label: t('common.action.undo'), run: () => void import('@/store/playlists').then((m) => m.undoPlaylistEdit()) });
 }
 
 export async function createPlaylist(ids: TrackId[] = []) {
-  const name = await askInput('Новый плейлист', ids.length === 1 ? getTrack(ids[0])?.album ?? '' : '', 'Создать');
+  const name = await askInput(t('app.playlist.newTitle'), ids.length === 1 ? getTrack(ids[0])?.album ?? '' : '', t('app.playlist.create'));
   if (!name?.trim()) return;
   const p = await api.createPlaylist(name.trim(), ids);
   await usePlaylists.getState().load();
   openPlaylist(p.id);
-  toast(ids.length ? `Плейлист «${p.name}» создан: ${tracksWord(ids.length)}` : `Плейлист «${p.name}» создан`);
+  toast(ids.length ? t('app.toast.playlistCreatedWith', { name: p.name, count: tracksWord(ids.length) }) : t('app.toast.playlistCreated', { name: p.name }));
 }
 
 export async function renamePlaylist(id: PlaylistId) {
   const p = usePlaylists.getState().byId(id); if (!p) return;
-  const name = await askInput('Переименовать плейлист', p.name);
+  const name = await askInput(t('app.playlist.renameTitle'), p.name);
   if (name?.trim() && name.trim() !== p.name) { await api.renamePlaylist(id, name.trim()); await usePlaylists.getState().load(); }
 }
 
 export async function deletePlaylist(id: PlaylistId) {
   const p = usePlaylists.getState().byId(id); if (!p) return;
-  if (!(await askConfirm(`Удалить «${p.name}»?`, 'Плейлист будет удалён. Файлы на диске не трогаются.'))) return;
+  if (!(await askConfirm(t('app.playlist.deleteTitle', { name: p.name }), t('app.playlist.deleteText')))) return;
   await api.deletePlaylist(id); await usePlaylists.getState().load();
   if (useUi.getState().activePlaylistId === id) openPlaylist('all');
-  toast(`Плейлист «${p.name}» удалён`);
+  toast(t('app.toast.playlistDeleted', { name: p.name }));
 }
 
 /** Scroll the playlist view to a track and flash it (search jump / go-to-playing). */
@@ -140,10 +142,13 @@ export function openAlbum(albumId: number) {
 export async function addLibraryFolder() {
   const folder = await api.pickFolder(); if (!folder) return;
   const roots = useLibrary.getState().roots;
-  if (roots.some((r) => r.toLowerCase() === folder.toLowerCase())) { toast('Эта папка уже в библиотеке'); return; }
+  if (roots.some((r) => r.toLowerCase() === folder.toLowerCase())) { toast(t('app.toast.folderAlready')); return; }
   const next = [...roots, folder];
   // the backend refuses Riff's own data / cover folders (and says why)
-  try { await api.setLibraryRoots(next); } catch (e) { toast(String(e instanceof Error ? e.message : e)); return; }
+  // (before the request: the scan of a small folder can finish before this function continues)
+  expectScanFeedback('folder');
+  try { await api.setLibraryRoots(next); } catch (e) { cancelScanFeedback(); toast(String(e instanceof Error ? e.message : e)); return; }
   useLibrary.setState({ roots: next });
-  toast('Папка добавлена — сканирую');
+  // Still scanning → say so; a scan that is already over has announced its result instead.
+  if (scanFeedbackPending()) toast(t('app.toast.folderAdded'));
 }

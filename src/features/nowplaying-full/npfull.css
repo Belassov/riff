@@ -15,8 +15,13 @@
 .npf-bg .out{animation:npfOut var(--dur-4) var(--ease-out) both}
 .npf-bg::after{content:"";position:absolute;inset:0;background:var(--bg);opacity:.77}
 :root[data-mode="light"] .npf-bg::after{opacity:.84}
+/* live gradient (LiveBackdrop.tsx): the shader does its own wash + vignette */
+.npf-bg.live::after{display:none}
+.npf-live{position:absolute;inset:0;width:100%;height:100%;display:block;animation:npfLiveIn 600ms var(--ease-out) both}
+@keyframes npfLiveIn{from{opacity:0}to{opacity:1}}
 /* on the backdrop, secondary text leans towards --tx (the wash is not a flat surface) */
-.npf:has(.npf-bg img){--npf-mu:color-mix(in srgb,var(--mu) 45%,var(--tx))}
+.npf:has(.npf-bg img),.npf:has(.npf-bg.live){--npf-mu:color-mix(in srgb,var(--mu) 45%,var(--tx))}
+.npf:has(.npf-bg.live) .npf-title,.npf:has(.npf-bg.live) .npf-artist{text-shadow:0 1px 18px color-mix(in srgb,var(--bg) 55%,transparent)}
 @keyframes npfOut{from{opacity:1}to{opacity:0}}
 
 /* ---- top bar ---- */
@@ -60,6 +65,10 @@
 .npf-time{flex:none;min-width:44px;font-size:13px;color:var(--npf-mu)}
 .npf-pos{color:var(--tx);text-align:right}
 .npf-row{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;min-height:62px}
+.npf-ctl{display:flex;align-items:center;gap:clamp(14px,2vw,28px)}
+.npf-ctl .tr-vol-slider{width:120px}
+.npf-ctl .tr-mute{color:var(--npf-mu)}
+.npf-ctl .tr-mute:hover{color:var(--tx)}
 .npf-row .tr-controls{gap:6px}
 .npf-row .tr-play{width:52px;height:52px}
 .npf-row .tr-btn{color:var(--npf-mu)}

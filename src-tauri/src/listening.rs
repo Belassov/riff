@@ -23,8 +23,14 @@ use crate::state::AppState;
 const CONTINUE_TRACKS: usize = 20;
 /// How many of the last played tracks seed it.
 const CONTINUE_SEEDS: usize = 5;
-/// Suffix of a context that was continued with similar tracks.
-pub const RADIO_MARK: &str = "→ радио";
+/// Suffix of a context that was continued with similar tracks, in the UI language.
+pub fn radio_mark() -> String {
+    riff_core::i18n::tr("listening.radioMark", "→ radio")
+}
+
+/// Marks a saved context name may already carry: the Russian one versions before the i18n wrote
+/// (session.json keeps the name) and the English default — besides the current `radio_mark()`.
+const KNOWN_RADIO_MARKS: [&str; 2] = ["→ радио", "→ radio"]; // i18n-ok: detection of names saved by older versions
 
 /// Last played library tracks, oldest first (process-wide: there is one player).
 static RECENT: Mutex<VecDeque<TrackId>> = Mutex::new(VecDeque::new());
@@ -54,10 +60,12 @@ fn recent_seeds(current: Option<TrackId>) -> Vec<TrackId> {
 
 /// «Плейлист → радио» (idempotent).
 pub fn radio_name(name: &str) -> String {
-    if name.trim_end().ends_with(RADIO_MARK) {
+    let mark = radio_mark();
+    let t = name.trim_end();
+    if t.ends_with(mark.as_str()) || KNOWN_RADIO_MARKS.iter().any(|m| t.ends_with(m)) {
         name.to_string()
     } else {
-        format!("{} {RADIO_MARK}", name.trim_end())
+        format!("{t} {mark}")
     }
 }
 
@@ -115,9 +123,12 @@ mod tests {
 
     #[test]
     fn radio_name_marks_once() {
-        assert_eq!(radio_name("Nu-Metal"), "Nu-Metal → радио");
+        // no UI language in tests: the English mark
+        assert_eq!(radio_name("Nu-Metal"), "Nu-Metal → radio");
+        assert_eq!(radio_name("Nu-Metal → radio"), "Nu-Metal → radio");
+        assert_eq!(radio_name("Радио: Papercut "), "Радио: Papercut → radio");
+        // a name saved by an older (Russian-only) version is not marked twice
         assert_eq!(radio_name("Nu-Metal → радио"), "Nu-Metal → радио");
-        assert_eq!(radio_name("Радио: Papercut "), "Радио: Papercut → радио");
     }
 
     #[test]

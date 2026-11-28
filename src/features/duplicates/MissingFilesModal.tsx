@@ -11,7 +11,7 @@ import { api } from '@/api';
 import type { Track, TrackId } from '@/api/types';
 import { Icon } from '@/components/Icon';
 import { CloseButton, OverlayFrame } from '@/features/overlays/shared';
-import { plural, tracksDone } from '@/lib/format';
+import { useT } from '@/i18n';
 import { useLibrary } from '@/store/library';
 import { usePlaylists } from '@/store/playlists';
 import { toast } from '@/store/ui';
@@ -28,6 +28,7 @@ export function missingTracks(): Track[] {
 }
 
 export function MissingFilesModal() {
+  const t = useT();
   const version = useLibrary((s) => s.version);
   const scanning = useLibrary((s) => s.scan.phase !== 'idle' && s.scan.phase !== 'done');
   const playlists = usePlaylists((s) => s.list);
@@ -35,23 +36,23 @@ export function MissingFilesModal() {
   const usage = useMemo(() => playlistUsage(playlists), [playlists]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const v = useVirtualizer({ count: list.length, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_H, overscan: 8 });
-  const rescan = () => { void api.rescan(false); toast('Ищу файлы заново…'); };
+  const rescan = () => { void api.rescan(false); toast(t('dupes.missing.rescanning')); };
 
   return (
-    <OverlayFrame align="center" width={760} className="dup" label="Потерянные файлы">
+    <OverlayFrame align="center" width={760} className="dup" label={t('dupes.missing.title')}>
       <div className="ov-head">
-        <div className="ov-title display">Потерянные файлы</div>
+        <div className="ov-title display">{t('dupes.missing.title')}</div>
         <div className="ov-head-actions">
-          <button className="btn btn-sm" disabled={scanning} title="Обновить библиотеку: вернувшиеся и перемещённые файлы найдутся сами" onClick={rescan}>{scanning ? 'Сканирую…' : 'Найти заново'}</button>
-          <button className="btn btn-sm" disabled={!list.length} title="Убрать записи обо всех потерянных файлах из библиотеки и плейлистов" onClick={() => void removeMissing(list.map((t) => t.id), true)}>Убрать все из библиотеки</button>
+          <button className="btn btn-sm" disabled={scanning} title={t('dupes.missing.rescanHint')} onClick={rescan}>{scanning ? t('dupes.missing.scanning') : t('dupes.missing.rescan')}</button>
+          <button className="btn btn-sm" disabled={!list.length} title={t('dupes.missing.removeAllHint')} onClick={() => void removeMissing(list.map((x) => x.id), true)}>{t('dupes.missing.removeAll')}</button>
           <CloseButton />
         </div>
       </div>
       <div className="dup-body" ref={scrollRef}>
         {!list.length ? (
           <div className="dup-empty">
-            <div className="dup-empty-t display">Все файлы на месте</div>
-            <div>Потерянных треков нет. Если файл исчезнет с диска, а трек останется в плейлисте или в статистике — он появится здесь.</div>
+            <div className="dup-empty-t display">{t('dupes.missing.allGood')}</div>
+            <div>{t('dupes.missing.emptyHint')}</div>
           </div>
         ) : (
           <div style={{ height: v.getTotalSize(), position: 'relative' }}>
@@ -60,29 +61,31 @@ export function MissingFilesModal() {
         )}
       </div>
       <div className="ov-foot">
-        <span>{list.length ? `${tracksDone(list.length, 'не найден', 'не найдено')} на диске` : ' '}</span>
-        <span>«Убрать» стирает только запись в библиотеке — файлы не трогаются</span>
+        <span>{list.length ? t('dupes.missing.footer', { n: list.length }) : ' '}</span>
+        <span>{t('dupes.missing.footNote')}</span>
       </div>
     </OverlayFrame>
   );
 }
 
-const Row = memo(function Row({ t, top, used }: { t: Track; top: number; used: number }) {
+const Row = memo(function Row({ t: track, top, used }: { t: Track; top: number; used: number }) {
+  const t = useT();
+  const tr = track;
   const facts = [
-    used ? `в ${used} ${plural(used, ['плейлисте', 'плейлистах', 'плейлистах'])}` : null,
-    t.playCount ? `${t.playCount} ${plural(t.playCount, ['прослушивание', 'прослушивания', 'прослушиваний'])}` : null,
-    t.loved ? '♥' : null,
+    used ? t('dupes.inPlaylists', { n: used }) : null,
+    tr.playCount ? t('dupes.plays', { n: tr.playCount }) : null,
+    tr.loved ? '♥' : null,
   ].filter(Boolean).join(' · ');
   const remove = (id: TrackId) => void removeMissing([id], false);
   return (
     <div className="miss-row" style={{ transform: `translateY(${top}px)`, height: ROW_H }}>
       <span className="dup-main">
-        <span className="ellipsis miss-title">{t.artist ? `${t.artist} — ` : ''}{t.title}</span>
-        <span className="ellipsis mono dup-path" title={t.path}>{t.path}</span>
+        <span className="ellipsis miss-title">{tr.artist ? `${tr.artist} — ` : ''}{tr.title}</span>
+        <span className="ellipsis mono dup-path" title={tr.path}>{tr.path}</span>
       </span>
-      <span className="mono dup-meta"><span>{facts || 'только в библиотеке'}</span></span>
-      <button className="icon-btn dup-reveal" title="Открыть папку, где был файл" aria-label="Открыть папку" onClick={() => void api.revealInExplorer(t.path)}><Icon name="folder" size={15} /></button>
-      <button className="btn btn-sm" title="Убрать запись из библиотеки и плейлистов" onClick={() => remove(t.id)}>Убрать</button>
+      <span className="mono dup-meta"><span>{facts || t('dupes.missing.libraryOnly')}</span></span>
+      <button className="icon-btn dup-reveal" title={t('dupes.missing.openFolderHint')} aria-label={t('dupes.missing.openFolder')} onClick={() => void api.revealInExplorer(tr.path)}><Icon name="folder" size={15} /></button>
+      <button className="btn btn-sm" title={t('dupes.missing.removeHint')} onClick={() => remove(tr.id)}>{t('common.action.remove')}</button>
     </div>
   );
 });

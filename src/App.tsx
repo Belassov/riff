@@ -19,6 +19,7 @@ import { WhatsNew } from '@/features/whatsnew/WhatsNew';
 import { startCoverAccent } from '@/lib/coverAccent';
 import { initSpotify } from '@/store/spotify';
 import { useLayout } from '@/hooks/useLayout';
+import { useT } from '@/i18n';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import './app.css';
@@ -95,6 +96,7 @@ const MAIN_MIN = 460;
 
 /** 1px panel border that doubles as a drag handle to resize the side panels. Double-click resets. */
 const Splitter = memo(function Splitter({ side }: { side: 'left' | 'right' }) {
+  const t = useT();
   const drag = useRef<{ x: number; w: number; cap: number } | null>(null);
   const key = side === 'left' ? 'sidebarWidth' : 'rightWidth';
   const [min, max, def] = side === 'left' ? [190, 400, 236] : [280, 460, 320];
@@ -106,7 +108,7 @@ const Splitter = memo(function Splitter({ side }: { side: 'left' | 'right' }) {
   useEffect(() => () => window.removeEventListener('pointermove', onMove), [onMove]);
   return (
     <div
-      className="splitter" role="separator" aria-orientation="vertical" aria-label={side === 'left' ? 'Ширина списка плейлистов' : 'Ширина панели «Сейчас играет»'}
+      className="splitter" role="separator" aria-orientation="vertical" aria-label={side === 'left' ? t('app.splitter.left') : t('app.splitter.right')}
       onLostPointerCapture={() => { drag.current = null; window.removeEventListener('pointermove', onMove); }}
       onDoubleClick={() => useSettings.getState().set({ [key]: def })}
       onPointerDown={(e) => {

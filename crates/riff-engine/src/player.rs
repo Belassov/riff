@@ -10,6 +10,9 @@
 //!   tracks don't move the context index. Shuffle order is generated once per context with the
 //!   current track first. Repeat one replays the track on natural end; manual next/prev ignore it.
 //!   Repeat all wraps the context. Stop-after-current stops at the natural end and resets itself.
+//! - `PlayerState::up_next` (`up_next_walk`, refreshed on every publish) names what follows —
+//!   spliced items, the queue, the next play-order tracks — and is kept: `next` and the natural
+//!   ends play exactly it (`upnext_tests.rs`). `play_up_next(i, id)` jumps to an entry.
 //! - `prev`: more than 3 s into the track → restart, else previous context track.
 //! - Gapless: the engine always tells the decoder what comes next (`SetNext`), so the decoder can
 //!   splice it seamlessly. Track change, play counting (`TrackStarted`) and queue/context advance
@@ -60,6 +63,7 @@ use crate::shuffle::{self, ShuffleHint};
 use crate::viz::{self, VizCmd};
 use crossbeam_channel::{bounded, select, unbounded, Receiver, Sender};
 use parking_lot::Mutex;
+use riff_core::i18n::tr;
 use riff_core::{
     now_ms, AudioSettings, CrossfeedLevel, EqState, OutputDevice, OutputInfo, OutputMode, PlayContext, PlaybackStatus, PlayerErrorKind,
     PlayerState, RepeatMode, ShuffleMode, TrackId, VizFrame,
@@ -75,6 +79,9 @@ use std::time::{Duration, Instant};
 
 /// A user-initiated open that has not finished after this long is an error.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+/// The opener had no free slot (`opener::OpenerBusy`: sixteen opens hang on a stalled disk /
+/// dead share): ask again this often, until the open's deadline.
+const OPEN_RETRY: Duration = Duration::from_millis(40);
 /// Paused this long → the output device is released (reopened by `play`).
 const PAUSE_RELEASE: Duration = Duration::from_secs(180);
 /// Volume changes emit `StateChanged` at most this often (the renderer follows every one).
@@ -186,6 +193,7 @@ enum Cmd {
     Pause,
     Stop,
     Next,
+    PlayUpNext { index: usize, track: TrackId },
     Prev,
     Seek(f64),
     Volume(f32),
@@ -339,6 +347,7 @@ impl Player {
                     replaced: VecDeque::new(),
                     pending_start: None,
                     pending_open: None,
+                    retry_open: None,
                     open_token: 0,
                     open_timeout: OPEN_TIMEOUT,
                     timeout_streak: 0,
@@ -458,6 +467,13 @@ impl Player {
     }
     pub fn next(&self) {
         self.send(Cmd::Next)
+    }
+    /// Play entry `index` of `PlayerState::up_next` now (it must still be `track`, else nothing
+    /// happens — the list moved on). A context track: the play order jumps there (the tracks
+    /// before it are passed over as if skipped, `prev` goes back through them; the queue stays).
+    /// A queue entry: it plays and leaves the queue, the rest of the queue stays.
+    pub fn play_up_next(&self, index: usize, track: TrackId) {
+        self.send(Cmd::PlayUpNext { index, track })
     }
     pub fn prev(&self) {
         self.send(Cmd::Prev)
@@ -706,6 +722,8 @@ struct Ctl {
     pending_start: Option<f64>,
     /// Current track is being opened (`PlayerState::loading`).
     pending_open: Option<PendingOpen>,
+    /// The pending open (this token) found the opener saturated: request it again at this time.
+    retry_open: Option<(Instant, u64)>,
     open_token: u64,
     open_timeout: Duration,
     /// User-initiated opens that timed out in a row (two → stop skipping).
@@ -765,6 +783,7 @@ impl Ctl {
                 self.pause_release_at,
                 self.deferred_emit,
                 self.pending_open.as_ref().map(|p| p.deadline),
+                self.retry_open.map(|r| r.0),
             ]
             .into_iter()
             .flatten()
@@ -824,6 +843,12 @@ impl Ctl {
         let now = Instant::now();
         if self.deferred_emit.is_some_and(|t| t <= now) {
             self.emit_state();
+        }
+        if self.retry_open.is_some_and(|(t, _)| t <= now) {
+            let (_, token) = self.retry_open.take().expect("checked above");
+            if self.pending_open.as_ref().is_some_and(|p| p.token == token && p.deadline > now) {
+                self.request_open(token);
+            }
         }
         if self.pending_open.as_ref().is_some_and(|p| p.deadline <= now) {
             // The late result is dropped when it arrives (its token is no longer pending).
@@ -908,38 +933,38 @@ impl Ctl {
         self.st.last_error_path = None;
     }
 
-    /// A source failed to open / play: kind + short Russian message; the cause chain is `detail`.
+    /// A source failed to open / play: kind + short message (UI language); the cause chain is `detail`.
     fn source_error(&self, track: TrackId, path: &Path, cause: &anyhow::Error, phase: Phase) -> PlayerError {
         use PlayerErrorKind as K;
         let remote = is_scheme_path(path);
         let (kind, message) = match phase {
             Phase::Open => match source_error_kind(cause) {
-                Some(SourceErrorKind::NotFound) => (K::FileNotFound, "Не удалось открыть: файл не найден"),
-                Some(SourceErrorKind::NoDecoder) => (K::Unsupported, "Не удалось открыть: для этого формата нужен ffmpeg"),
-                Some(SourceErrorKind::Unsupported) => (K::Unsupported, "Не удалось открыть: формат не поддерживается"),
-                Some(SourceErrorKind::Network) if remote => (K::Network, "Не удалось открыть: нет связи с источником"),
-                Some(SourceErrorKind::Network) => (K::Other, "Не удалось открыть: файл не отвечает"),
-                None if remote => (K::Other, "Не удалось открыть источник"),
-                None => (K::Other, "Не удалось открыть файл"),
+                Some(SourceErrorKind::NotFound) => (K::FileNotFound, tr("player.openNotFound", "Couldn't open: file not found")),
+                Some(SourceErrorKind::NoDecoder) => (K::Unsupported, tr("player.openNeedsFfmpeg", "Couldn't open: this format needs ffmpeg")),
+                Some(SourceErrorKind::Unsupported) => (K::Unsupported, tr("player.openUnsupported", "Couldn't open: unsupported format")),
+                Some(SourceErrorKind::Network) if remote => (K::Network, tr("player.openNoConnection", "Couldn't open: no connection to the source")),
+                Some(SourceErrorKind::Network) => (K::Other, tr("player.openFileNotResponding", "Couldn't open: the file is not responding")),
+                None if remote => (K::Other, tr("player.openSourceFailed", "Couldn't open the source")),
+                None => (K::Other, tr("player.openFileFailed", "Couldn't open the file")),
             },
-            Phase::Timeout if remote => (K::Network, "Не удалось открыть: источник не отвечает"),
-            Phase::Timeout => (K::Other, "Не удалось открыть: файл не отвечает"),
-            Phase::Stream => (K::Decode, "Ошибка декодирования: файл повреждён"),
-            Phase::Stall => (K::Network, "Поток прервался: нет связи с источником"),
+            Phase::Timeout if remote => (K::Network, tr("player.openSourceNotResponding", "Couldn't open: the source is not responding")),
+            Phase::Timeout => (K::Other, tr("player.openFileNotResponding", "Couldn't open: the file is not responding")),
+            Phase::Stream => (K::Decode, tr("player.decodeError", "Decoding error: the file is damaged")),
+            Phase::Stall => (K::Network, tr("player.streamStalled", "The stream broke off: no connection to the source")),
         };
-        PlayerError { kind, track_id: Some(track), path: Some(path.display().to_string()), message: message.into(), detail: format!("{cause:#}") }
+        PlayerError { kind, track_id: Some(track), path: Some(path.display().to_string()), message, detail: format!("{cause:#}") }
     }
 
     fn device_error(&self, e: OutputError, opening: bool) -> PlayerError {
         use PlayerErrorKind as K;
-        let message = e.hint.unwrap_or(match e.kind {
-            K::DeviceBusy => "Устройство вывода занято другим приложением",
-            K::DeviceLost => "Устройство вывода отключено",
-            K::DeviceFormat => "Устройство вывода не поддерживает нужный формат",
-            _ if opening => "Не удалось открыть устройство вывода",
-            _ => "Ошибка устройства вывода",
+        let message = e.hint.unwrap_or_else(|| match e.kind {
+            K::DeviceBusy => tr("player.deviceBusy", "The output device is used by another application"),
+            K::DeviceLost => tr("player.deviceLost", "The output device is disconnected"),
+            K::DeviceFormat => tr("player.deviceFormat", "The output device doesn't support the required format"),
+            _ if opening => tr("player.deviceOpenFailed", "Couldn't open the output device"),
+            _ => tr("player.deviceError", "Output device error"),
         });
-        PlayerError { kind: e.kind, track_id: None, path: None, message: message.into(), detail: e.detail }
+        PlayerError { kind: e.kind, track_id: None, path: None, message, detail: e.detail }
     }
 
     fn heard_position(&self) -> f64 {
@@ -1075,6 +1100,7 @@ impl Ctl {
                 ctx.index = i;
             }
         }
+        self.st.up_next = self.up_next();
         *self.view.state.lock() = self.st.clone();
         self.view.epoch.store(self.epoch, Ordering::Release);
         self.view.seq.store(self.cur.as_ref().map_or(u64::MAX, |c| c.seq), Ordering::Release);
@@ -1201,6 +1227,66 @@ impl Ctl {
         ctx.track_ids.get(*self.order.get(pos)?).copied()
     }
 
+    /// `PlayerState::up_next` with the origin of each entry: the tracks that follow the current
+    /// one, walked exactly like `compute_next` walks them — the items the decoder already spliced
+    /// (they play first, they are in its buffer), then the rest of the queue (at most
+    /// `UP_NEXT_QUEUE_MAX` entries), then `UP_NEXT_LEN` tracks of the play order from the context
+    /// position (wrapping with repeat all). Repeat-one / stop-after-current are left out (manual
+    /// next ignores them; the UI shows a note). The order is fixed per context, so this is a
+    /// promise: `next` and the natural track end play these, in this order.
+    fn up_next_walk(&self) -> Vec<(TrackId, Origin)> {
+        use riff_core::{UP_NEXT_LEN, UP_NEXT_QUEUE_MAX};
+        let Some(cur) = self.cur.as_ref() else { return Vec::new() };
+        let mut out = Vec::with_capacity(UP_NEXT_LEN + self.st.queue.len().min(UP_NEXT_QUEUE_MAX));
+        let mut ctx_pos = match cur.origin {
+            Origin::Context(p) => p,
+            _ => self.order_pos,
+        };
+        let (mut qskip, mut from_ctx) = (0, 0);
+        for e in &self.spliced {
+            match e.origin {
+                Origin::Same => continue,
+                Origin::Queue => qskip += 1,
+                Origin::Context(p) => {
+                    ctx_pos = p;
+                    from_ctx += 1;
+                }
+                Origin::Single => {}
+            }
+            out.push((e.track_id, e.origin));
+        }
+        let n = self.order.len();
+        while from_ctx < UP_NEXT_LEN {
+            if let Some(&t) = self.st.queue.get(qskip) {
+                if qskip >= UP_NEXT_QUEUE_MAX {
+                    break; // a huge queue: what follows it is far away
+                }
+                qskip += 1;
+                out.push((t, Origin::Queue));
+                continue;
+            }
+            if n == 0 {
+                break;
+            }
+            let np = if ctx_pos + 1 < n {
+                ctx_pos + 1
+            } else if self.st.repeat == RepeatMode::All {
+                0
+            } else {
+                break;
+            };
+            let Some(t) = self.ctx_track(np) else { break };
+            out.push((t, Origin::Context(np)));
+            ctx_pos = np;
+            from_ctx += 1;
+        }
+        out
+    }
+
+    fn up_next(&self) -> Vec<TrackId> {
+        self.up_next_walk().into_iter().map(|(t, _)| t).collect()
+    }
+
     /// The next item after a base (origin, track). `natural` = end of track (repeat-one and
     /// stop-after-current apply); manual next ignores them. `queue_skip` = queue items already
     /// spliced but not yet popped.
@@ -1321,7 +1407,7 @@ impl Ctl {
                     kind: PlayerErrorKind::Other,
                     track_id: Some(tid),
                     path: None,
-                    message: "Трек не найден в библиотеке".into(),
+                    message: tr("player.trackMissing", "The track is not in the library"),
                     detail: format!("track {tid} is not in the library (skipped as the next track)"),
                 });
             }
@@ -1492,7 +1578,7 @@ impl Ctl {
                 kind: PlayerErrorKind::Other,
                 track_id: Some(track),
                 path: None,
-                message: "Трек не найден в библиотеке".into(),
+                message: tr("player.trackMissing", "The track is not in the library"),
                 detail: format!("track {track} is not in the library"),
             });
             return self.skip_failed(track, origin, play, attempts);
@@ -1528,22 +1614,39 @@ impl Ctl {
         let _ = self.dec_tx.send(DecCmd::Stop { epoch });
         self.open_token += 1;
         let token = self.open_token;
-        let (path, start, end) = (src.path.clone(), src.cue_start.unwrap_or(0.0), src.cue_end);
         self.cur = Some(Entry { seq: self.next_seq, track_id: track, origin, src, info: None, started: resumed });
         self.pending_start = None;
         self.pending_open = Some(PendingOpen { token, pos, attempts, stay, deadline: Instant::now() + self.open_timeout });
+        self.retry_open = None;
         self.st.status = PlaybackStatus::Playing;
+        self.request_open(token);
+        self.emit_state();
+    }
+
+    /// Ask the opener for the current track's decoder; the answer is `Cmd::Opened { token, .. }`.
+    fn request_open(&self, token: u64) {
+        let Some(c) = self.cur.as_ref() else { return };
+        let (path, start, end) = (c.src.path.clone(), c.src.cue_start.unwrap_or(0.0), c.src.cue_end);
         let tx = self.self_tx.clone();
         opener::open_async(path, start, end, move |result| {
             let _ = tx.send(Cmd::Opened { token, result });
         });
-        self.emit_state();
     }
 
     /// The decoder requested by `start` is here (or failed).
     fn opened(&mut self, token: u64, result: OpenResult) {
         if self.pending_open.as_ref().is_none_or(|p| p.token != token) {
             return; // superseded by a newer command: the decoder (if any) is dropped here
+        }
+        if result.as_ref().err().is_some_and(|e| e.downcast_ref::<opener::OpenerBusy>().is_some()) {
+            // Sixteen opens are hanging (a stalled disk, a dead share — typically the opens of
+            // tracks the user has skipped past since): this one was not even tried. It is still
+            // the track the user wants: keep it loading and ask again shortly, until the open's
+            // deadline (then it counts as a time-out like any source that does not answer).
+            // Pausing here instead turned a burst of `next` during a few seconds of disk stall
+            // into "the player paused by itself".
+            self.retry_open = Some((Instant::now() + OPEN_RETRY, token));
+            return;
         }
         let po = self.pending_open.take().expect("checked above");
         let Some(cur) = self.cur.clone() else { return };
@@ -1552,12 +1655,6 @@ impl Ctl {
             Err(e) => {
                 let err = self.source_error(cur.track_id, &cur.src.path, &e, Phase::Open);
                 self.report(err);
-                if e.downcast_ref::<opener::OpenerBusy>().is_some() {
-                    // Sixteen opens are hanging (a dead share / network): this track was never
-                    // even tried. Skipping on would run through the whole queue the same way —
-                    // stay on it, paused.
-                    return self.park(po.pos, true);
-                }
                 return self.open_failed(&cur, po, false);
             }
         };
@@ -1748,6 +1845,7 @@ impl Ctl {
     fn dec_msg(&mut self, m: DecMsg) {
         match m {
             DecMsg::Spliced { seq, info } => {
+                let announced = self.upcoming.as_ref().is_some_and(|u| u.seq == seq);
                 let entry = match self.upcoming.take() {
                     Some(u) if u.seq == seq => Some(u),
                     other => {
@@ -1767,7 +1865,13 @@ impl Ctl {
                 if let Some(mut u) = entry {
                     u.info = Some(info);
                     self.spliced.push_back(u);
+                    let queued = self.st.queue.len();
                     self.announce_next();
+                    if !announced || self.st.queue.len() != queued {
+                        // What comes next is not what the state promised (`up_next`: a replaced
+                        // announcement got spliced, an unplayable queue entry was dropped): say so.
+                        self.emit_state();
+                    }
                 }
             }
             DecMsg::Error { seq, err, kind: DecErr::Open } => {
@@ -1850,7 +1954,7 @@ impl Ctl {
                     kind: PlayerErrorKind::Other,
                     track_id,
                     path,
-                    message: "Внутренняя ошибка декодера — воспроизведение приостановлено".into(),
+                    message: tr("player.decoderCrashed", "Internal decoder error — playback paused"),
                     detail: format!("decoder thread panicked: {msg}"),
                 });
                 if active {
@@ -1897,6 +2001,7 @@ impl Ctl {
             None => self.heard_position(),
         };
         self.pending_open = None;
+        self.retry_open = None;
         self.stall_seq = None;
         self.reopen_at = None;
         self.resume_at = None;
@@ -1928,7 +2033,7 @@ impl Ctl {
             kind: PlayerErrorKind::Other,
             track_id,
             path,
-            message: "Внутренняя ошибка плеера — воспроизведение приостановлено".into(),
+            message: tr("player.engineCrashed", "Internal player error — playback paused"),
             detail: format!("engine thread panicked: {msg}"),
         });
         self.emit_state();
@@ -1954,17 +2059,17 @@ impl Ctl {
 
     fn command(&mut self, c: Cmd) {
         // A user action that (re)starts playback starts with a clean error slate.
-        if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Next | Cmd::Prev)
+        if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Next | Cmd::PlayUpNext { .. } | Cmd::Prev)
             || matches!(&c, Cmd::Toggle if self.st.status != PlaybackStatus::Playing)
         {
             self.clear_error();
             self.timeout_streak = 0;
         }
-        if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Pause | Cmd::Stop | Cmd::Toggle | Cmd::Next | Cmd::Prev | Cmd::Restore(_)) {
+        if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Pause | Cmd::Stop | Cmd::Toggle | Cmd::Next | Cmd::PlayUpNext { .. } | Cmd::Prev | Cmd::Restore(_)) {
             self.resume_at = None;
             self.fault_at = None; // the user took over: no automatic resume any more
         }
-        if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Pause | Cmd::Stop | Cmd::Toggle | Cmd::Next | Cmd::Prev | Cmd::Seek(_) | Cmd::Restore(_)) {
+        if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Pause | Cmd::Stop | Cmd::Toggle | Cmd::Next | Cmd::PlayUpNext { .. } | Cmd::Prev | Cmd::Seek(_) | Cmd::Restore(_)) {
             self.resume_on_extend = None; // the user took over
         }
         match c {
@@ -2061,8 +2166,19 @@ impl Ctl {
                 match self.compute_next(c.origin, Some(c.track_id), 0, false) {
                     Some((t, o)) => self.start(t, o, 0.0, true, true, 0),
                     None => {
-                        // Skipped past the last track while the app is still fetching more.
-                        let ran_out = self.can_auto_continue() && self.ending_notified.is_some();
+                        // Skipped past the last track. With auto-continue the app either is
+                        // still fetching more (it was asked when the last track loaded) — or was
+                        // never asked: the last track was skipped while it was still being
+                        // opened (`announce_next` waits for the open). Ask now; either way the
+                        // answer picks playback up again (`resume_on_extend`). Without this a
+                        // quick skip past the end of a playlist — any skip, with a source that
+                        // takes a second to open — ended playback instead of going on.
+                        let ran_out = self.can_auto_continue();
+                        if ran_out && self.ending_notified.is_none() {
+                            self.ending_notified = Some(c.seq);
+                            self.publish(); // (the app reads `Player::state()` to answer)
+                            self.emit(PlayerEvent::ContextEnding { token: self.ctx_token });
+                        }
                         self.stop_playback();
                         if ran_out {
                             self.resume_on_extend = Some(Instant::now());
@@ -2070,6 +2186,11 @@ impl Ctl {
                     }
                 }
             }
+            Cmd::PlayUpNext { index, track } => match self.up_next_walk().get(index) {
+                // (a queue entry leaves the queue, a context entry moves the play order there)
+                Some(&(t, o)) if t == track => self.start(t, o, 0.0, true, true, 0),
+                _ => log::debug!("player: play_up_next({index}, {track}) — the list has moved on, ignored"),
+            },
             Cmd::Prev => {
                 let Some(c) = self.cur.clone() else { return };
                 if self.heard_position() > 3.0 {

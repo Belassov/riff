@@ -6,6 +6,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { api } from '@/api';
+import { t } from '@/i18n';
 import type { AlbumAutoEq, AlbumId, AutoEqCurve, AutoEqOverride } from '@/api/types';
 import { getTrack } from './library';
 import { usePlayer } from './player';
@@ -71,16 +72,16 @@ export function effectiveCurve(info: AlbumAutoEq | null, strength: number): Auto
   return scaleCurve(info.auto, strength);
 }
 
-/** The backend words its reasons with «dB»; the UI writes «дБ» everywhere. */
-export const ruDb = (s: string) => s.replace(/(\d)\s*dB\b/g, '$1 дБ');
+/** The backend words its reasons with «dB»; the UI writes the unit of its own language («дБ» / «dB»). */
+export const localDb = (s: string) => s.replace(/(\d)\s*dB\b/g, (_m, d: string) => `${d} ${t('common.unit.db', { v: '' }).trim()}`);
 
 /** One-line explanation for tooltips. */
 export function explainLine(info: AlbumAutoEq | null): string {
   if (!info) return '';
-  if (info.override?.kind === 'off') return 'Авто-EQ отключён для этого альбома';
-  if (info.override?.kind === 'curve') return 'Свой пресет для альбома';
-  if (!info.auto) return info.tracksTotal ? `Альбом ещё анализируется (${info.tracksAnalyzed} из ${info.tracksTotal})` : 'Нет данных анализа';
-  return `${ruDb(info.reasons.join(', '))} · эталон: ${info.reference}`;
+  if (info.override?.kind === 'off') return t('eq.auto.off');
+  if (info.override?.kind === 'curve') return t('eq.auto.own');
+  if (!info.auto) return info.tracksTotal ? t('eq.auto.analyzing', { done: info.tracksAnalyzed, total: info.tracksTotal }) : t('eq.auto.noData');
+  return t('eq.auto.explain', { reasons: localDb(info.reasons.join(', ')), ref: info.reference });
 }
 
 /** Album of the playing track + its Auto-EQ, only while mode is 'album' (else nulls). */
@@ -104,5 +105,5 @@ export async function setAlbumOverride(albumId: AlbumId, value: AutoEqOverride |
 export async function recomputeCurves(full: boolean) {
   await api.recomputeAutoEq(full);
   invalidateAutoEq();
-  toast(full ? 'Спектры будут измерены заново в фоне' : 'Кривые Авто-EQ пересчитаны');
+  toast(full ? t('eq.toast.remeasure') : t('eq.toast.recomputed'));
 }

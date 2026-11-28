@@ -19,17 +19,28 @@ import type { TrackId } from '@/api/types';
 import { undoPlaylistEdit } from '@/store/playlists';
 import { useDropTarget, useMiddleAutoscroll, type DragPayload } from '@/lib/dnd';
 import type { SortKey, SortState } from '@/lib/search';
-import { tracksDone } from '@/lib/format';
+import { t, useT } from '@/i18n';
 import { headHeight } from '@/lib/theme';
 import { glide, staggerIn } from '@/lib/motion';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
 import { toast, useUi } from '@/store/ui';
 import { LibraryEmpty, useLibraryIsEmpty } from '@/features/library/LibraryEmpty';
-import { usePlayer } from '@/store/player';
+import { runCommand } from '@/commands/registry';
+import { useLibrary } from '@/store/library';
+import { restoredTrackId, usePlayer } from '@/store/player';
 import { dupInfo, playingOcc, PlaylistRow } from './rows';
 import { insertAt, moveIndices, sameList } from './selection';
 import { flashRow, markRevealHandled, revealPending, useTrackList } from './trackList';
+
+/** Any track of the local library (Spotify tracks have negative ids and are not «missing files»). */
+function hasLocalTrack(tracks: ReadonlyMap<TrackId, unknown>): boolean {
+  for (const id of tracks.keys()) if (id > 0) return true;
+  return false;
+}
+
+/** The first table of the session may reveal the restored track (see the mount effect). */
+let bootReveal = true;
 
 export interface TableCols { no: boolean; album: boolean; year: boolean }
 
@@ -80,6 +91,7 @@ interface Props {
 }
 
 export const TrackTable = memo(function TrackTable(p: Props) {
+  const t = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
@@ -87,6 +99,8 @@ export const TrackTable = memo(function TrackTable(p: Props) {
   const headH = headHeight();
   const reorderable = p.normal && !p.query && !p.sort.key;
   const libraryEmpty = useLibraryIsEmpty();
+  // Tracks are known but none is playable (their files are gone): the auto playlists are empty for THAT reason.
+  const onlyMissing = useLibrary((s) => !p.normal && s.loaded && s.allIds.length === 0 && s.tracks.size > 0 && hasLocalTrack(s.tracks));
   const widths = useSettings((s) => s.colWidths) as ColWidths;
   // Same track several times in the playlist → rows need their occurrence number (see rows.tsx `playingOcc`).
   const dups = useMemo(() => dupInfo(ids), [ids]);
@@ -102,12 +116,24 @@ export const TrackTable = memo(function TrackTable(p: Props) {
   });
   useEffect(() => { v.measure(); }, [rowH, headH, v]);
 
+  const glideFrom = useRef<number[] | null>(null);
   const { sel, controller, handlers } = useTrackList({
     base: ids, order, sourceId: p.playlistId, sourceName: p.playlistName,
     fromPlaylistId: p.normal ? p.playlistId : undefined,
     containerRef: scrollRef,
     scrollToIndex: (i) => v.scrollToIndex(i, { align: 'auto' }),
     pageSize: () => Math.floor(((scrollRef.current?.clientHeight ?? 400) - headH) / rowH),
+    // Alt+↑ / Alt+↓: the keyboard twin of drag-to-reorder (same rule: a normal playlist in its own order).
+    onMoveSelected: reorderable ? (keys, dir) => {
+      const pl = usePlaylists.getState().byId(p.playlistId); if (!pl || pl.kind !== 'normal' || !keys.length) return;
+      const first = keys[0], last = keys[keys.length - 1];
+      const res = moveIndices(pl.trackIds, keys, dir < 0 ? first - 1 : last + 2);
+      if ((dir < 0 && first === 0) || sameList(res.list, pl.trackIds)) return;
+      controller.setPending(res.indices);
+      glideFrom.current = res.from;
+      void usePlaylists.getState().edit(pl.id, res.list, t('playlist.table.moveIn', { name: pl.name }));
+      v.scrollToIndex(dir < 0 ? res.indices[0] : res.indices[res.indices.length - 1], { align: 'auto' });
+    } : undefined,
   });
 
   useMiddleAutoscroll(scrollRef);
@@ -122,6 +148,22 @@ export const TrackTable = memo(function TrackTable(p: Props) {
       const k = ids[c.i] === c.id ? c.i : ids.indexOf(c.id);
       const i = k < 0 ? -1 : order.indexOf(k);
       if (i >= 0) controller.selectIndex(i);
+    }
+    // Boot: the session came back with a track from this very playlist, but the saved offset (where the list was
+    // left) does not show it → bring its row to the middle, once. Quietly: no flash, no selection or focus change.
+    // Only when this playlist is what is being played — a list the user was merely browsing stays where it was.
+    if (el && bootReveal) {
+      bootReveal = false;
+      const ps = usePlayer.getState();
+      if (ps.trackId != null && ps.trackId === restoredTrackId() && ps.context?.sourceId === p.playlistId) {
+        const occ = dups ? playingOcc(ps, ps.trackId, p.playlistId) : 0;
+        let i = occ > 0 ? order.findIndex((k) => ids[k] === ps.trackId && dups!.occ[k] === occ) : -1;
+        if (i < 0) i = order.findIndex((k) => ids[k] === ps.trackId);
+        const top = headH + i * rowH, view = el.clientHeight;
+        if (i >= 0 && view > headH + rowH && (top < el.scrollTop + headH || top + rowH > el.scrollTop + view)) {
+          el.scrollTop = Math.max(0, Math.round(top - headH - (view - headH - rowH) / 2));
+        }
+      }
     }
     // Playlist switch: the visible rows cascade in once (≤120 ms; never on scroll — rows mounted later don't animate).
     const body = bodyRef.current;
@@ -198,7 +240,6 @@ export const TrackTable = memo(function TrackTable(p: Props) {
   }, [reveal, order, ids, query, onClearFilter, controller, v, dups, p.playlistId]);
 
   // ---- after a reorder drop: visible rows glide from their old slots (FLIP on the `translate` property) ----
-  const glideFrom = useRef<number[] | null>(null);
   useLayoutEffect(() => {
     const from = glideFrom.current; glideFrom.current = null;
     const body = bodyRef.current, el = scrollRef.current; if (!from || !body || !el) return;
@@ -234,18 +275,18 @@ export const TrackTable = memo(function TrackTable(p: Props) {
         if (sameList(res.list, pl.trackIds)) return;
         controller.setPending(res.indices);
         glideFrom.current = res.from;
-        void usePlaylists.getState().edit(pl.id, res.list, `Перемещение в «${pl.name}»`);
+        void usePlaylists.getState().edit(pl.id, res.list, t('playlist.table.moveIn', { name: pl.name }));
         return;
       }
       // External drop: same rule as dropping on the sidebar — tracks already in the playlist are skipped.
       const have = new Set(pl.trackIds); const add = [...new Set(d.trackIds)].filter((x) => !have.has(x));
-      if (!add.length) { toast(`Уже в «${pl.name}»`); return; }
+      if (!add.length) { toast(t('playlist.table.alreadyIn', { name: pl.name })); return; }
       const at = reorderable ? dropIndex(pt.y) : pl.trackIds.length;
       const start = Math.min(at, pl.trackIds.length);
       controller.setPending(add.map((_, j) => start + j));
-      void usePlaylists.getState().edit(pl.id, insertAt(pl.trackIds, at, add), `Добавление в «${pl.name}»`);
+      void usePlaylists.getState().edit(pl.id, insertAt(pl.trackIds, at, add), t('playlist.table.addTo', { name: pl.name }));
       const skipped = d.trackIds.length - add.length;
-      toast(`${tracksDone(add.length, 'добавлен', 'добавлено')} в «${pl.name}»${skipped ? ` · ещё ${skipped} уже в плейлисте` : ''}`, { label: 'Отменить', run: () => void undoPlaylistEdit() });
+      toast(skipped ? t('playlist.table.addedSkipped', { n: add.length, name: pl.name, skipped }) : t('playlist.table.added', { n: add.length, name: pl.name }), { label: t('common.action.undo'), run: () => void undoPlaylistEdit() });
     },
   });
 
@@ -255,7 +296,7 @@ export const TrackTable = memo(function TrackTable(p: Props) {
 
   return (
     <div className="tt-scroll" ref={scrollRef} tabIndex={0} data-dnd-scroll data-reorder={reorderable ? '' : undefined}
-      role="grid" aria-label={`Треки: ${p.playlistName}`} aria-rowcount={order.length + 1} aria-multiselectable
+      role="grid" aria-label={t('playlist.table.gridLabel', { name: p.playlistName })} aria-rowcount={order.length + 1} aria-multiselectable
       style={{ ['--cols' as string]: cols }}
       onKeyDown={(e) => {
         // Esc in the table clears an active filter first (the global Esc only blurs).
@@ -265,12 +306,12 @@ export const TrackTable = memo(function TrackTable(p: Props) {
       onPointerDown={handlers.onPointerDown} onMouseDown={handlers.onMouseDown} onClick={handlers.onClick}
       onDoubleClick={handlers.onDoubleClick} onContextMenu={handlers.onContextMenu}>
       <div className="tt-head" role="row" aria-rowindex={1} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openColumnsMenu(e.clientX, e.clientY); }}>
-        {p.cols.no && <HeadCell k="pos" label="№" sort={p.sort} onSort={p.onSort} />}
-        <HeadCell k="artist" label="Исполнитель" sort={p.sort} onSort={p.onSort} resize={<ColResizer col="artist" cols={p.cols} scrollRef={scrollRef} />} />
-        <HeadCell k="title" label="Название" sort={p.sort} onSort={p.onSort} resize={p.cols.album ? <ColResizer col="title" cols={p.cols} scrollRef={scrollRef} /> : undefined} />
-        {p.cols.album && <HeadCell k="album" label="Альбом" sort={p.sort} onSort={p.onSort} />}
-        {p.cols.year && <HeadCell k="year" label="Год" right sort={p.sort} onSort={p.onSort} />}
-        <HeadCell k="dur" label="Время" right sort={p.sort} onSort={p.onSort} />
+        {p.cols.no && <HeadCell k="pos" label={t('playlist.table.colNo')} sort={p.sort} onSort={p.onSort} />}
+        <HeadCell k="artist" label={t('playlist.table.colArtist')} sort={p.sort} onSort={p.onSort} resize={<ColResizer col="artist" cols={p.cols} scrollRef={scrollRef} />} />
+        <HeadCell k="title" label={t('playlist.table.colTitle')} sort={p.sort} onSort={p.onSort} resize={p.cols.album ? <ColResizer col="title" cols={p.cols} scrollRef={scrollRef} /> : undefined} />
+        {p.cols.album && <HeadCell k="album" label={t('playlist.table.colAlbum')} sort={p.sort} onSort={p.onSort} />}
+        {p.cols.year && <HeadCell k="year" label={t('playlist.table.colYear')} right sort={p.sort} onSort={p.onSort} />}
+        <HeadCell k="dur" label={t('playlist.table.colTime')} right sort={p.sort} onSort={p.onSort} />
         <span aria-hidden /><span aria-hidden />
       </div>
       {empty ? (
@@ -278,15 +319,22 @@ export const TrackTable = memo(function TrackTable(p: Props) {
           <div className="tt-empty">
             {ids.length && query ? (
               <>
-                <div className="tt-empty-t">Ничего не найдено</div>
-                <div className="tt-empty-s">В этом плейлисте нет треков по запросу «{query}».</div>
-                <button className="btn btn-sm tt-empty-b" onClick={onClearFilter}>Сбросить фильтр</button>
+                <div className="tt-empty-t">{t('playlist.table.notFound')}</div>
+                <div className="tt-empty-s">{t('playlist.table.notFoundText', { query })}</div>
+                <button className="btn btn-sm tt-empty-b" onClick={onClearFilter}>{t('playlist.table.resetFilter')}</button>
               </>
             ) : (
               <>
-                <div className="tt-empty-t">Плейлист пуст</div>
-                <div className="tt-empty-s">{p.normal ? 'Перетащите файлы в окно или добавьте альбом из библиотеки.' : 'Пока нет треков, подходящих под правило этого умного плейлиста.'}</div>
-                <button className="btn btn-sm tt-empty-b" onClick={p.onOpenLibrary}>Открыть библиотеку</button>
+                <div className="tt-empty-t">{onlyMissing ? t('playlist.table.filesMissing') : t('playlist.table.emptyTitle')}</div>
+                <div className="tt-empty-s">{onlyMissing
+                  ? t('playlist.table.onlyMissingText')
+                  : p.normal ? t('playlist.table.emptyNormalText') : t('playlist.table.emptySmartText')}</div>
+                {onlyMissing ? (
+                  <div className="lib-empty-actions">
+                    <button className="btn btn-sm tt-empty-b" onClick={() => runCommand('library.rescan')}>{t('playlist.table.refreshLibrary')}</button>
+                    <button className="btn btn-sm tt-empty-b" onClick={() => runCommand('library.missing')}>{t('playlist.table.missingFiles')}</button>
+                  </div>
+                ) : <button className="btn btn-sm tt-empty-b" onClick={p.onOpenLibrary}>{t('playlist.table.openLibrary')}</button>}
               </>
             )}
           </div>
@@ -312,16 +360,17 @@ export const TrackTable = memo(function TrackTable(p: Props) {
 function openColumnsMenu(x: number, y: number) {
   const st = useSettings.getState(), c = st.columns;
   const flip = (k: keyof typeof c) => () => { const cur = useSettings.getState(); cur.set({ columns: { ...cur.columns, [k]: !cur.columns[k] } }); };
-  useUi.setState({ menu: { kind: 'custom', x, y, title: 'Колонки', items: [
-    { label: '№', mark: c.no ? '✓' : undefined, run: flip('no') },
-    { label: 'Альбом', mark: c.album ? '✓' : undefined, run: flip('album') },
-    { label: 'Год', mark: c.year ? '✓' : undefined, run: flip('year') },
+  useUi.setState({ menu: { kind: 'custom', x, y, title: t('playlist.table.columnsMenu'), items: [
+    { label: t('playlist.table.colNo'), mark: c.no ? '✓' : undefined, run: flip('no') },
+    { label: t('playlist.table.colAlbum'), mark: c.album ? '✓' : undefined, run: flip('album') },
+    { label: t('playlist.table.colYear'), mark: c.year ? '✓' : undefined, run: flip('year') },
     { t: 'sep' },
-    { label: 'Сбросить ширину колонок', disabled: !Object.keys(st.colWidths).length, run: () => useSettings.getState().set({ colWidths: {} }) },
+    { label: t('playlist.table.resetWidths'), disabled: !Object.keys(st.colWidths).length, run: () => useSettings.getState().set({ colWidths: {} }) },
   ] } });
 }
 
 function HeadCell({ k, label, right, sort, onSort, resize }: { k: SortKey; label: string; right?: boolean; sort: SortState; onSort: (k: SortKey) => void; resize?: ReactNode }) {
+  const t = useT();
   const on = sort.key === k;
   const ariaSort = on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none';
   const text = k === 'artist' || k === 'title' || k === 'album';
@@ -329,7 +378,7 @@ function HeadCell({ k, label, right, sort, onSort, resize }: { k: SortKey; label
     // The grid child carries the columnheader role: the wrapper for text columns, the button itself otherwise.
     <button className={'tt-h' + (on ? ' on' : '') + (right ? ' r' : '')} onClick={() => onSort(k)} tabIndex={-1}
       role={text ? undefined : 'columnheader'} aria-sort={text ? undefined : ariaSort}
-      title={on ? (sort.dir === 1 ? 'По возрастанию — нажмите для убывания' : 'По убыванию — нажмите для сброса') : 'Сортировать'}>
+      title={on ? (sort.dir === 1 ? t('playlist.table.sortAsc') : t('playlist.table.sortDesc')) : t('playlist.table.sortBy')}>
       {label}{on && <span className="tt-arrow" aria-hidden>{sort.dir === 1 ? '↑' : '↓'}</span>}
     </button>
   );
@@ -342,10 +391,11 @@ function HeadCell({ k, label, right, sort, onSort, resize }: { k: SortKey; label
  * other text column keeps COL_MIN); double-click = forget the width. Writes `--cols` directly while dragging.
  */
 function ColResizer({ col, cols, scrollRef }: { col: ResizableCol; cols: TableCols; scrollRef: RefObject<HTMLDivElement | null> }) {
+  const t = useT();
   const drag = useRef<{ x: number; w: number; max: number; cur: number } | null>(null);
   const saved = (): ColWidths => ({ ...(useSettings.getState().colWidths as ColWidths) });
   return (
-    <span className="tt-rs" role="separator" aria-orientation="vertical" title="Потяните, чтобы изменить ширину колонки · двойной клик — сброс"
+    <span className="tt-rs" role="separator" aria-orientation="vertical" title={t('playlist.table.resize')}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => {
         e.stopPropagation();

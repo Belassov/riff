@@ -9,7 +9,7 @@ import type { PlayerState, VizFrame } from '@/api/types';
 const initial: PlayerState = {
   status: 'stopped', trackId: null, position: 0, positionAt: Date.now(), duration: 0, volume: 0.8, muted: false,
   shuffle: false, repeat: 'off', stopAfterCurrent: false, queue: [], context: null, output: null, lastError: null,
-  lastErrorKind: null, lastErrorTrackId: null, lastErrorPath: null, loading: false,
+  lastErrorKind: null, lastErrorTrackId: null, lastErrorPath: null, loading: false, upNext: [],
 };
 
 export const usePlayer = create<PlayerState>(() => initial);
@@ -27,4 +27,7 @@ export const vizRef: { frame: VizFrame | null; at: number } = { frame: null, at:
 
 api.on('player:state', (s) => usePlayer.setState(s, true));
 api.on('player:viz', (f) => { vizRef.frame = f; vizRef.at = performance.now(); });
-export async function loadPlayer() { usePlayer.setState(await api.getPlayerState(), true); }
+let restored: PlayerState['trackId'] = null;
+/** The track the session came back with at boot (null = none); the playlist table shows it once, see TrackTable. */
+export const restoredTrackId = () => restored;
+export async function loadPlayer() { const s = await api.getPlayerState(); restored = s.trackId; usePlayer.setState(s, true); }

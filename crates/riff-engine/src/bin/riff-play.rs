@@ -19,7 +19,8 @@
 //! 1/3-octave points and the automatic headroom; with a file it also plays through the correction.
 //! `dt770` = the bundled DT 770 PRO profile (oratory1990); other bundled keys see `dsp::headphone::BUNDLED`.
 //! `--viz-dump out.csv` decodes offline, feeds the visualizer `Analyzer` exactly like the viz thread does
-//! (60 Hz frames) and writes `t,b0..b35,peakL,peakR,rmsL,rmsR` rows, then prints distribution stats.
+//! (60 Hz frames) and writes `t,b0..b35,peakL,peakR,rmsL,rmsR,onset,onsetLow` rows (`t` = the heard time the
+//! app shows that frame at), then prints distribution stats.
 //! `--null`  decode + DSP into a null sink as fast as possible; prints decode-only and pipeline speed.
 //! `--null-rt` a null sink paced at real time (dry runs of a `--script` without a device).
 //! `--peaks` prints waveform (1024 peaks) compute time.
@@ -564,8 +565,8 @@ struct Monitor {
     /// (time, position, track, duration) of the last sample at which the position advanced.
     last_adv: Option<(f64, f64, Option<TrackId>, f64)>,
     last: Option<(f64, f64, Option<TrackId>, PlaybackStatus)>,
-    /// Steady playback segment: (t0, pos0, min err, max err, samples).
-    seg: Option<(f64, f64, f64, f64, u32)>,
+    /// Steady playback segment: (t0, pos0, min err, max err, samples, last err).
+    seg: Option<(f64, f64, f64, f64, u32, f64)>,
     worst_drift_ms: f64,
     /// No drift bookkeeping before this time (a command just went out).
     quiet_until: f64,
@@ -600,9 +601,13 @@ impl Monitor {
     }
 
     fn end_segment(&mut self, t: f64) {
-        if let Some((t0, _, lo, hi, n)) = self.seg.take() {
+        if let Some((t0, _, lo, hi, n, last)) = self.seg.take() {
             if n >= 100 {
-                say!("  steady {:.2} s: position vs wall clock {:+.1} … {:+.1} ms", t - t0, lo * 1000.0, hi * 1000.0);
+                let len = t - t0;
+                // Long segments: where the error ended up — the device clock against the system
+                // clock (a USB DAC runs on its own crystal), as a rate.
+                let trend = if len >= 20.0 { format!(", at the end {:+.1} ms ({:+.0} ppm)", last * 1000.0, last / len * 1e6) } else { String::new() };
+                say!("  steady {len:.2} s: position vs wall clock {:+.1} … {:+.1} ms{trend}", lo * 1000.0, hi * 1000.0);
                 self.worst_drift_ms = self.worst_drift_ms.max(lo.abs().max(hi.abs()) * 1000.0);
             }
         }
@@ -707,8 +712,8 @@ impl Monitor {
         let same_track = self.last.is_some_and(|(_, _, tr, _)| tr == s.track_id);
         if advanced && same_track && t >= self.quiet_until {
             match self.seg.as_mut() {
-                None => self.seg = Some((t, s.position, 0.0, 0.0, 1)),
-                Some((t0, p0, lo, hi, n)) => {
+                None => self.seg = Some((t, s.position, 0.0, 0.0, 1, 0.0)),
+                Some((t0, p0, lo, hi, n, last)) => {
                     let e = (s.position - *p0) - (t - *t0);
                     if e.abs() > 0.2 {
                         self.end_segment(t); // a jump (seek / boundary), not drift
@@ -716,6 +721,7 @@ impl Monitor {
                         *lo = lo.min(e);
                         *hi = hi.max(e);
                         *n += 1;
+                        *last = e;
                     }
                 }
             }
@@ -1113,7 +1119,7 @@ fn viz_dump(mut d: Box<dyn riff_engine::Decoder>, out: &std::path::Path) -> anyh
     for i in 0..BANDS {
         write!(w, ",b{i}")?;
     }
-    writeln!(w, ",peakL,peakR,rmsL,rmsR")?;
+    writeln!(w, ",peakL,peakR,rmsL,rmsR,onset,onsetLow")?;
     let mut frames: Vec<riff_core::VizFrame> = Vec::new();
     let mut buf = Vec::with_capacity(1 << 16);
     let mut n = 0u64; // frames pushed
@@ -1132,11 +1138,12 @@ fn viz_dump(mut d: Box<dyn riff_engine::Decoder>, out: &std::path::Path) -> anyh
             if n as f64 >= next_emit + step {
                 next_emit += step;
                 let fr = an.frame(0);
-                write!(w, "{:.4}", n as f64 / rate as f64)?;
+                // `t` = the moment the app would show this frame: its windows end LOOKAHEAD_S past the heard point.
+                write!(w, "{:.4}", n as f64 / rate as f64 - riff_engine::viz::LOOKAHEAD_S as f64)?;
                 for b in &fr.bands {
                     write!(w, ",{b:.4}")?;
                 }
-                writeln!(w, ",{:.4},{:.4},{:.4},{:.4}", fr.peak_l, fr.peak_r, fr.rms_l, fr.rms_r)?;
+                writeln!(w, ",{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}", fr.peak_l, fr.peak_r, fr.rms_l, fr.rms_r, fr.onset, fr.onset_low)?;
                 frames.push(fr);
             }
         }

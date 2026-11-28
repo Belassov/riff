@@ -10,6 +10,7 @@ import type { Playlist, PlaylistId, Track, TrackId } from '@/api/types';
 import { useLibrary } from './library';
 import { isHiRes } from '@/lib/format';
 import { evaluateSmart, parseSmartRule } from '@/features/smart/evaluate';
+import { t, type Key } from '@/i18n';
 
 interface Edit { id: PlaylistId; before: TrackId[]; after: TrackId[]; label: string }
 
@@ -25,7 +26,7 @@ interface PlaylistsStore {
 
 export const usePlaylists = create<PlaylistsStore>((set, get) => ({
   list: [], undo: [], redo: [],
-  async load() { set({ list: await api.getPlaylists() }); },
+  async load() { set({ list: localizePlaylists(await api.getPlaylists()) }); },
   byId: (id) => get().list.find((p) => p.id === id),
   async edit(id, after, label) {
     const p = get().byId(id); if (!p || p.kind !== 'normal') return;
@@ -35,7 +36,28 @@ export const usePlaylists = create<PlaylistsStore>((set, get) => ({
   },
 }));
 
-api.on('playlists:changed', (list) => usePlaylists.setState({ list }));
+/**
+ * Sidebar order saves still in flight (newest last), as id-order keys. The backend answers every save with a
+ * `playlists:changed` echo; with two quick reorders (Alt+↑ ↑) the echo of the first used to land after the second
+ * was applied locally and put the list back one step — so echoes of an older, superseded save are ignored.
+ */
+const pendingOrders: string[] = [];
+const orderKey = (ids: PlaylistId[]) => ids.join('\n');
+/** Persist a new sidebar order (the store's `list` is already reordered by the caller). */
+export function savePlaylistOrder(ids: PlaylistId[]): Promise<void> {
+  const key = orderKey(ids); pendingOrders.push(key);
+  return api.setPlaylistOrder(ids).catch((e) => { const i = pendingOrders.indexOf(key); if (i >= 0) pendingOrders.splice(i, 1); throw e; });
+}
+
+api.on('playlists:changed', (list) => {
+  const i = pendingOrders.indexOf(orderKey(list.map((p) => p.id)));
+  if (i >= 0) { // the echo of our own save: apply only when nothing newer is waiting
+    const newest = i === pendingOrders.length - 1;
+    pendingOrders.splice(0, i + 1);
+    if (!newest) return;
+  } else pendingOrders.length = 0; // some other change: the backend's list is the truth
+  usePlaylists.setState({ list: localizePlaylists(list) });
+});
 
 /** Edits of playlists that no longer exist (deleted since) are skipped, not replayed into the void. */
 const alive = (e: Edit) => usePlaylists.getState().list.some((p) => p.id === e.id && p.kind === 'normal');
@@ -91,7 +113,29 @@ export function resolvePlaylistIds(p: Playlist): TrackId[] {
   }
 }
 
-export const AUTO_KIND_LABEL: Record<string, string> = {
-  all: 'Вся библиотека', hires: 'Умный плейлист · Hi-Res', recent: 'Умный плейлист · 300 новых',
-  'most-played': 'Умный плейлист · статистика', loved: 'Умный плейлист · ♥', forgotten: 'Умный плейлист · давно не играл',
+const AUTO_KIND: Record<string, Key> = {
+  all: 'common.autoKind.all', hires: 'common.autoKind.hires', recent: 'common.autoKind.recent',
+  'most-played': 'common.autoKind.mostPlayed', loved: 'common.autoKind.loved', forgotten: 'common.autoKind.forgotten',
 };
+/** Header line of an auto playlist («Умный плейлист · ♥»); null for a rule without one (smart playlists). */
+export const autoKindLabel = (rule: string | null | undefined): string | null => (rule && AUTO_KIND[rule] ? t(AUTO_KIND[rule]) : null);
+
+/**
+ * Built-in auto playlists show their name in the UI language. The backend stores the name it created them with
+ * (Russian in libraries made before 0.3, English since); a name the user changed is kept as it is.
+ */
+const AUTO_NAME: Record<string, { key: Key; stored: string[] }> = {
+  all: { key: 'common.autoName.all', stored: ['Все треки', 'All tracks'] }, // i18n-ok: names stored by older versions
+  hires: { key: 'common.autoName.hires', stored: ['Hi-Res 24/96'] },
+  recent: { key: 'common.autoName.recent', stored: ['Недавно добавленные', 'Recently added'] }, // i18n-ok: names stored by older versions
+  most: { key: 'common.autoName.most', stored: ['Часто играю', 'Most played'] }, // i18n-ok: names stored by older versions
+  loved: { key: 'common.autoName.loved', stored: ['Любимые', 'Loved'] }, // i18n-ok: names stored by older versions
+};
+export function localizePlaylists(list: Playlist[]): Playlist[] {
+  return list.map((p) => {
+    const a = p.kind === 'auto' ? AUTO_NAME[p.id] : undefined;
+    return a && a.stored.includes(p.name) ? { ...p, name: t(a.key) } : p;
+  });
+}
+/** Language switch (main.tsx): fresh names from the backend, localized again. */
+export const relocalizePlaylists = () => usePlaylists.getState().load();

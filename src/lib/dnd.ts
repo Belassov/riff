@@ -36,6 +36,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { PlaylistId, TrackId } from '@/api/types';
 import { getTrack } from '@/store/library';
 import { tracksWord } from './format';
+import { t } from '@/i18n';
 import { motionOn } from './motion';
 
 export type DragPayload =
@@ -85,7 +86,7 @@ function injectStyle() {
 export const isDragging = () => !!session?.started;
 
 function defaultLabel(p: DragPayload): string {
-  if (p.kind === 'playlist') return 'Плейлист';
+  if (p.kind === 'playlist') return t('app.dnd.playlist');
   if (p.trackIds.length === 1) { const t = getTrack(p.trackIds[0]); if (t) return `${t.artist} — ${t.title}`; }
   return tracksWord(p.trackIds.length);
 }

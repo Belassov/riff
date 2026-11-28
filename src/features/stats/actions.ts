@@ -1,5 +1,6 @@
 /** Stats / history operations with UX (toasts, confirms). The page itself is StatsView.tsx. */
 import { api } from '@/api';
+import { t } from '@/i18n';
 import { useSettings } from '@/store/settings';
 import { askConfirm, closeOverlay, toast } from '@/store/ui';
 
@@ -11,13 +12,13 @@ export function openStats() {
 
 export function setHistoryEnabled(on: boolean) {
   useSettings.getState().set({ historyEnabled: on }); // synced to the backend by the subscription below
-  toast(on ? 'История прослушиваний ведётся' : 'История прослушиваний выключена');
+  toast(on ? t('stats.toast.on') : t('stats.toast.off'));
 }
 
 /** «Очистить историю»: removes the history rows only — play counts and «последнее прослушивание» stay. */
 export async function clearHistory() {
-  if (!(await askConfirm('Очистить историю прослушиваний?', 'Статистика начнётся с нуля. Счётчики прослушиваний треков, ♥ и плейлисты не изменятся.', 'Очистить'))) return;
-  try { await api.clearHistory(); toast('История прослушиваний очищена'); } catch (e) { toast(`Не удалось очистить историю: ${String(e)}`); }
+  if (!(await askConfirm(t('stats.clear.title'), t('stats.clear.text'), t('stats.clear.ok')))) return;
+  try { await api.clearHistory(); toast(t('stats.toast.cleared')); } catch (e) { toast(t('stats.toast.clearFailed', { error: String(e) })); }
 }
 
 // The setting lives in the UI settings (ui.json); the backend needs it to decide whether to write rows.

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use parking_lot::Mutex;
+use riff_core::i18n::{tr, tr_args};
 use riff_core::{HeadphoneProfile, HeadphoneSearchResult, HeadphoneSettings};
 use riff_engine::dsp::headphone::{bundled_profile, parse_apo, parse_autoeq_csv, BUNDLED, DEFAULT_PROFILE};
 use riff_engine::Player;
@@ -130,8 +131,8 @@ fn url_path(id: &str) -> String {
 fn normalize(s: &str) -> String {
     s.to_lowercase()
         .replace(['ω', 'Ω'], " ohm")
-        .replace(" ом", " ohm")
-        .replace("ом", " ohm")
+        .replace(" ом", " ohm") // i18n-ok: search input matching (a Russian user types «250 ом»)
+        .replace("ом", " ohm") // i18n-ok: same
         .chars()
         .map(|c| if c.is_alphanumeric() { c } else { ' ' })
         .collect::<String>()
@@ -187,10 +188,14 @@ const _: () = assert!(INDEX_MAX_BYTES >= 4 << 20 && PROFILE_MAX_BYTES >= 256 << 
 /// to make the app buffer an endless response).
 fn push_capped(body: &mut Vec<u8>, chunk: &[u8], max: usize) -> anyhow::Result<()> {
     if body.len() + chunk.len() > max {
-        anyhow::bail!("ответ сервера больше {} КБ", max / 1024);
+        anyhow::bail!(too_big(max));
     }
     body.extend_from_slice(chunk);
     Ok(())
+}
+
+fn too_big(max: usize) -> String {
+    tr_args("headphones.responseTooBig", "the server's response is larger than {kb} KB", &[("kb", &(max / 1024))])
 }
 
 /// GET `url` as text, at most `max` bytes. `None` = 404.
@@ -201,7 +206,7 @@ async fn fetch_text(url: &str, max: usize) -> anyhow::Result<Option<String>> {
     }
     let mut r = r.error_for_status()?;
     if r.content_length().is_some_and(|n| n > max as u64) {
-        anyhow::bail!("ответ сервера больше {} КБ", max / 1024);
+        anyhow::bail!(too_big(max));
     }
     let mut body = Vec::new();
     while let Some(chunk) = r.chunk().await? {
@@ -237,8 +242,12 @@ impl Headphones {
                         c
                     }
                     None => match other {
-                        Err(err) => anyhow::bail!("не удалось загрузить список наушников AutoEQ: {err:#}"),
-                        _ => anyhow::bail!("список наушников AutoEQ недоступен"),
+                        Err(err) => anyhow::bail!(tr_args(
+                            "headphones.indexFailed",
+                            "couldn't load the AutoEQ headphone list: {error}",
+                            &[("error", &format!("{err:#}"))]
+                        )),
+                        _ => anyhow::bail!(tr("headphones.indexUnavailable", "the AutoEQ headphone list is unavailable")),
                     },
                 },
             }
@@ -305,7 +314,7 @@ fn bundled_hits(query: &str) -> Vec<HeadphoneSearchResult> {
         .map(|b| HeadphoneSearchResult {
             id: format!("bundled:{}", b.key),
             name: b.name.into(),
-            source: format!("{} · встроенный", b.source),
+            source: tr_args("headphones.bundledSource", "{source} · built-in", &[("source", &b.source)]),
             rig: None,
             form: "over-ear".into(),
             cached: true,
@@ -317,7 +326,7 @@ fn bundled_hits(query: &str) -> Vec<HeadphoneSearchResult> {
 fn import_file(path: &Path) -> anyhow::Result<HeadphoneProfile> {
     // an EQ config is a few hundred bytes; never slurp whatever file the path points at
     if std::fs::metadata(path)?.len() > 1 << 20 {
-        anyhow::bail!("файл слишком большой для профиля эквалайзера");
+        anyhow::bail!(tr("headphones.fileTooBig", "the file is too large for an equalizer profile"));
     }
     let text = std::fs::read_to_string(path)?;
     let eq = parse_apo(&text)?;
@@ -329,8 +338,9 @@ fn import_file(path: &Path) -> anyhow::Result<HeadphoneProfile> {
     let curve = if small { std::fs::read_to_string(&csv).ok().and_then(|t| parse_autoeq_csv(&t)) } else { None };
     Ok(HeadphoneProfile {
         id: format!("file:{}", path.display()),
-        name: if name.is_empty() { "Импортированный профиль".into() } else { name },
-        source: "файл".into(),
+        // saved with the profile (headphones settings): stays in the language of the import
+        name: if name.is_empty() { tr("headphones.importedName", "Imported profile") } else { name },
+        source: tr("headphones.fileSource", "file"),
         eq,
         curve,
     })
@@ -379,10 +389,10 @@ pub async fn search_headphone_profiles(st: S<'_>, query: String) -> R<Vec<Headph
 #[tauri::command]
 pub async fn download_headphone_profile(st: S<'_>, id: String) -> R<HeadphoneProfile> {
     if let Some(key) = id.strip_prefix("bundled:") {
-        return bundled_profile(key).ok_or_else(|| format!("нет встроенного профиля {key}"));
+        return bundled_profile(key).ok_or_else(|| tr_args("headphones.noBundled", "no built-in profile {key}", &[("key", &key)]));
     }
     if !valid_profile_id(&id) {
-        return Err("неверный идентификатор профиля".into());
+        return Err(tr("headphones.badId", "invalid profile id"));
     }
     let cache = profile_cache_path(&id);
     if let Some(p) = std::fs::read(&cache).ok().and_then(|b| serde_json::from_slice::<HeadphoneProfile>(&b).ok()) {
@@ -393,8 +403,8 @@ pub async fn download_headphone_profile(st: S<'_>, id: String) -> R<HeadphonePro
     let base = format!("{RESULTS_BASE}{}/{}", url_path(&id), url_path(&last));
     let apo = fetch_text(&format!("{base}%20ParametricEQ.txt"), PROFILE_MAX_BYTES)
         .await
-        .map_err(|err| format!("не удалось скачать профиль: {err:#}"))?
-        .ok_or("у этой модели нет параметрического профиля AutoEQ")?;
+        .map_err(|err| tr_args("headphones.downloadFailed", "couldn't download the profile: {error}", &[("error", &format!("{err:#}"))]))?
+        .ok_or_else(|| tr("headphones.noParametric", "this model has no parametric AutoEQ profile"))?;
     let eq = parse_apo(&apo).map_err(e)?;
     let curve = match fetch_text(&format!("{base}.csv"), PROFILE_MAX_BYTES).await {
         Ok(Some(t)) => parse_autoeq_csv(&t),
@@ -429,7 +439,7 @@ pub async fn import_headphone_profile(app: AppHandle, path: Option<String>) -> R
             let (tx, rx) = std::sync::mpsc::channel();
             app.dialog()
                 .file()
-                .set_title("Профиль коррекции (ParametricEQ.txt / Equalizer APO)")
+                .set_title(tr("headphones.importTitle", "Correction profile (ParametricEQ.txt / Equalizer APO)"))
                 .add_filter("Equalizer APO / AutoEQ", &["txt", "cfg"])
                 .pick_file(move |p| {
                     let _ = tx.send(p.and_then(|p| p.into_path().ok()));

@@ -24,7 +24,7 @@ const SPECIAL_RE = /[øłæœßđıþ]/g;
 export function normalize(s: string): string {
   let out = s.toLowerCase();
   if (NON_ASCII.test(out)) {
-    out = out.replace(/ё/g, 'е').replace(/й/g, '').normalize('NFD').replace(MARKS, '').replace(//g, 'й').replace(SPECIAL_RE, (c) => SPECIAL[c]);
+    out = out.replace(/ё/g, 'е').replace(/й/g, '').normalize('NFD').replace(MARKS, '').replace(//g, 'й').replace(SPECIAL_RE, (c) => SPECIAL[c]); // i18n-ok: ё→е / й normalization
     out = out.replace(NON_WORD, ' ');
   } else {
     out = out.replace(NON_WORD_ASCII, ' ');
@@ -33,7 +33,7 @@ export function normalize(s: string): string {
 }
 
 const EN = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
-const RU = 'йцукенгшщзхъфывапролджэячсмитьбюё';
+const RU = 'йцукенгшщзхъфывапролджэячсмитьбюё'; // i18n-ok: keyboard-layout table
 const EN2RU = new Map<string, string>();
 const RU2EN = new Map<string, string>();
 for (let i = 0; i < EN.length; i++) { EN2RU.set(EN[i], RU[i]); RU2EN.set(RU[i], EN[i]); }

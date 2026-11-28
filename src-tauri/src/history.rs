@@ -14,7 +14,12 @@
 //! Hooks: `state.rs` `on_state` → [`on_state`], `on_track_started` → [`on_track_started`];
 //! `lib.rs` exit → [`flush`]. Setting «Вести историю прослушиваний» = library setting
 //! `history_enabled` ("0" = off, default on), set by the UI through `set_history_enabled`.
-//! Spotify tracks (negative ids) are not recorded. After every change the UI gets `history:changed`.
+//! After every change the UI gets `history:changed`.
+//!
+//! Spotify tracks (negative ids) go through the same tracker and the same rule: their play count
+//! and `last_played` (kept by riff-spotify in `data/spotify/tracks.json`) are updated when the
+//! play counts ([`count_spotify_play`]) — not at the first audible sample, as it used to be. They
+//! get no `plays` row: the history table and the stats page are about the library.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -109,7 +114,7 @@ impl Tracker {
     /// Every engine state change. Returns the play that just ended, if any.
     pub fn on_state(&mut self, s: &PlayerState) -> Option<Finished> {
         let now = s.position_at;
-        let id = s.track_id.filter(|id| *id >= 0); // library tracks only
+        let id = s.track_id; // library and Spotify tracks alike
         let stopped = s.status == PlaybackStatus::Stopped;
         match (self.cur.as_mut(), id) {
             (Some(c), Some(id)) if c.track_id == id => {
@@ -142,9 +147,6 @@ impl Tracker {
 
     /// Engine `TrackStarted`: a new play of `id` begins (first audio heard / gapless boundary).
     pub fn on_track_started(&mut self, id: TrackId, now: i64) -> Option<Finished> {
-        if id < 0 {
-            return self.finish(now);
-        }
         if let Some(c) = self.cur.as_mut().filter(|c| c.track_id == id) {
             c.advance(now);
             if c.listened < SAME_PLAY_SECS {
@@ -223,12 +225,26 @@ fn write(lib: &Library, app: &tauri::AppHandle, p: &Finished) {
     }
 }
 
+/// A finished play of a Spotify track (negative id): counted by the same rule as a library
+/// track's, through `record` (riff-spotify's own track store: `Spotify::record_play_at`). No
+/// `plays` row (see the module docs). True = the counter went up.
+pub fn count_spotify_play(p: &Finished, record: impl FnOnce(TrackId, i64) -> bool) -> bool {
+    p.track_id < 0 && p.counts() && record(p.track_id, p.started_at)
+}
+
+fn record_spotify(p: &Finished) {
+    count_spotify_play(p, |id, at| riff_spotify::get().is_some_and(|sp| sp.record_play_at(id, at)));
+}
+
 /// A play ended: record it when it counts. Called on the engine thread → the DB writes (which may
 /// wait for a scan transaction) run on their own thread.
 fn record(st: &AppState, done: Option<Finished>) {
     let Some(p) = done else { return };
     if !p.counts() {
         return;
+    }
+    if p.track_id < 0 {
+        return record_spotify(&p); // in memory (riff-spotify's saver writes it out)
     }
     let (lib, app) = (st.lib.clone(), st.app.clone());
     std::thread::spawn(move || write(&lib, &app, &p));
@@ -247,7 +263,9 @@ pub fn on_track_started(st: &AppState, id: TrackId) {
 /// App exit: the track that is playing right now still counts (written synchronously).
 pub fn flush(st: &AppState) {
     if let Some(p) = TRACKER.lock().flush(riff_core::now_ms()) {
-        if p.counts() {
+        if p.track_id < 0 {
+            record_spotify(&p); // (`spotify::shutdown`, a later exit step, writes it to disk)
+        } else if p.counts() {
             write(&st.lib, &st.app, &p);
         }
     }
@@ -449,19 +467,53 @@ mod tests {
         assert!((done.listened - 4.0).abs() < 1e-6, "{}", done.listened);
     }
 
+    /// Spotify tracks (negative ids) follow the same rule as library tracks: counted when the
+    /// play has passed it, never at the start — and in riff-spotify's store, not in the library.
     #[test]
-    fn restored_paused_session_and_spotify_are_ignored() {
+    fn spotify_plays_count_by_the_same_rule() {
+        let mut t = Tracker::new();
+        let counted = std::cell::RefCell::new(Vec::new());
+        let count = |p: &Finished| {
+            count_spotify_play(p, |id, at| {
+                counted.borrow_mut().push((id, at));
+                true
+            })
+        };
+        // started (state, then the first audible sample) and skipped after 20 s of 200 s
+        assert_eq!(t.on_state(&st(Some(-7), Playing, 0.0, 0.0, 200.0)), None);
+        assert_eq!(t.on_track_started(-7, T0 + 150), None, "a start is not a play");
+        let skipped = t.on_state(&st(Some(-8), Playing, 0.0, 20.0, 200.0)).unwrap();
+        assert_eq!(skipped.track_id, -7);
+        assert!(!count(&skipped), "20 s of 200 s");
+        // the next one is listened to for 150 s, then a library track follows
+        let played = t.on_state(&st(Some(3), Playing, 0.0, 170.0, 100.0)).unwrap();
+        assert_eq!((played.track_id, played.started_at), (-8, T0 + 20_000));
+        assert!((played.listened - 150.0).abs() < 1e-6);
+        assert!(count(&played));
+        assert_eq!(*counted.borrow(), vec![(-8, T0 + 20_000)], "counted once, with the time the play began");
+        // a library play never goes to the Spotify store
+        let local = t.on_state(&st(None, Stopped, 0.0, 270.0, 0.0)).unwrap();
+        assert_eq!(local.track_id, 3);
+        assert!(local.counts() && !count(&local));
+        assert!(!count_spotify_play(&played, |_, _| false), "a track riff-spotify does not know");
+        assert_eq!(counted.borrow().len(), 1);
+    }
+
+    #[test]
+    fn restored_paused_session_is_ignored_and_a_spotify_track_ends_the_local_play() {
         let mut t = Tracker::new();
         // session restore: paused mid-track, never played → nothing
         assert_eq!(t.on_state(&st(Some(1), Paused, 50.0, 0.0, 200.0)), None);
         assert_eq!(t.on_state(&st(Some(2), Paused, 0.0, 500.0, 200.0)), None);
-        // Spotify track (negative id): not tracked, and it ends the local play
+        // a Spotify track (negative id) ends the local play and is tracked like any other
         t.on_state(&st(Some(2), Playing, 0.0, 500.0, 200.0));
         let done = t.on_state(&st(Some(-7), Playing, 0.0, 620.0, 200.0)).unwrap();
         assert_eq!(done.track_id, 2);
         assert!((done.listened - 120.0).abs() < 1e-6);
         assert_eq!(t.on_track_started(-7, T0 + 621_000), None);
-        assert_eq!(t.on_state(&st(None, Stopped, 0.0, 900.0, 0.0)), None);
+        let done = t.on_state(&st(None, Stopped, 0.0, 900.0, 0.0)).unwrap();
+        assert_eq!(done.track_id, -7);
+        assert!((done.listened - (200.0 + SLACK)).abs() < 1e-6, "capped by the track length: {}", done.listened);
         // starting the same local track again after listening to it is a new play
         t.on_state(&st(Some(3), Playing, 0.0, 1000.0, 100.0));
         t.on_state(&st(Some(3), Playing, 0.0, 1060.0, 100.0)); // restart from 0 (state first)

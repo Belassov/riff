@@ -1,5 +1,6 @@
 /** Core app commands (player, view, app). Feature-specific commands live in features/<x>/commands.ts. */
 import { api } from '@/api';
+import { t } from '@/i18n';
 import * as A from '@/actions';
 import { usePlayer } from '@/store/player';
 import { redoPlaylistEdit, undoPlaylistEdit } from '@/store/playlists';
@@ -10,6 +11,7 @@ import { registerCommands } from './registry';
 import { getActiveList } from '@/features/playlist/trackList';
 import { clearQueue } from '@/features/nowplaying/queueActions';
 import { expectScanFeedback } from '@/features/header/scanFeedback';
+import { leaveNpFull } from '@/features/nowplaying-full/store';
 import { dismissWhatsNew, useWhatsNew } from '@/features/whatsnew/store';
 
 const setStyle = (style: StyleName) => useSettings.getState().set({ style });
@@ -18,54 +20,61 @@ registerCommands([
   // ---- playback ----
   {
     // Nothing loaded yet → start the selected (or first) row of the open track list instead of doing nothing.
-    id: 'player.togglePlay', title: 'Воспроизведение / пауза', group: 'Воспроизведение', keys: ['Space', 'MediaPlayPause'],
+    id: 'player.togglePlay', title: () => t('app.cmd.togglePlay'), group: 'playback', keys: ['Space', 'MediaPlayPause'],
     run: () => {
       const L = getActiveList();
       if (usePlayer.getState().trackId == null && L?.hasRows()) { if (L.cursorIndex() < 0) L.selectIndex(0); L.playCursor(); return; }
       return A.togglePlay();
     },
   },
-  { id: 'player.next', title: 'Следующий трек', group: 'Воспроизведение', keys: ['Ctrl+ArrowRight', 'MediaTrackNext'], run: () => api.next() },
-  { id: 'player.prev', title: 'Предыдущий трек', group: 'Воспроизведение', keys: ['Ctrl+ArrowLeft', 'MediaTrackPrevious'], run: () => api.prev() },
-  { id: 'player.stop', title: 'Стоп', group: 'Воспроизведение', keys: ['MediaStop'], run: () => api.stop() },
-  { id: 'player.seekFwd', title: 'Вперёд на 5 с', group: 'Воспроизведение', keys: ['ArrowRight'], hidden: true, run: () => A.seekBy(5) },
-  { id: 'player.seekBack', title: 'Назад на 5 с', group: 'Воспроизведение', keys: ['ArrowLeft'], hidden: true, run: () => A.seekBy(-5) },
-  { id: 'player.seekFwdBig', title: 'Вперёд на 30 с', group: 'Воспроизведение', keys: ['Shift+ArrowRight'], run: () => A.seekBy(30) },
-  { id: 'player.seekBackBig', title: 'Назад на 30 с', group: 'Воспроизведение', keys: ['Shift+ArrowLeft'], run: () => A.seekBy(-30) },
-  { id: 'player.volUp', title: 'Громче', group: 'Звук', keys: ['Ctrl+ArrowUp'], run: () => A.volumeBy(0.05) },
-  { id: 'player.volDown', title: 'Тише', group: 'Звук', keys: ['Ctrl+ArrowDown'], run: () => A.volumeBy(-0.05) },
-  { id: 'player.mute', title: 'Без звука', group: 'Звук', keys: ['M'], run: () => api.setMuted(!usePlayer.getState().muted) },
-  { id: 'player.shuffle', title: 'Перемешивание вкл/выкл', group: 'Воспроизведение', keys: ['S'], run: () => api.setShuffle(!usePlayer.getState().shuffle) },
-  { id: 'player.repeat', title: 'Повтор: выкл → плейлист → трек', group: 'Воспроизведение', keys: ['R'], run: A.cycleRepeat },
+  { id: 'player.next', title: () => t('app.cmd.next'), group: 'playback', keys: ['Ctrl+ArrowRight', 'MediaTrackNext'], run: () => api.next() },
+  { id: 'player.prev', title: () => t('app.cmd.prev'), group: 'playback', keys: ['Ctrl+ArrowLeft', 'MediaTrackPrevious'], run: () => api.prev() },
+  { id: 'player.stop', title: () => t('app.cmd.stop'), group: 'playback', keys: ['MediaStop'], run: () => api.stop() },
+  { id: 'player.seekFwd', title: () => t('app.cmd.seekFwd'), group: 'playback', keys: ['ArrowRight'], hidden: true, run: () => A.seekBy(5) },
+  { id: 'player.seekBack', title: () => t('app.cmd.seekBack'), group: 'playback', keys: ['ArrowLeft'], hidden: true, run: () => A.seekBy(-5) },
+  { id: 'player.seekFwdBig', title: () => t('app.cmd.seekFwdBig'), group: 'playback', keys: ['Shift+ArrowRight'], run: () => A.seekBy(30) },
+  { id: 'player.seekBackBig', title: () => t('app.cmd.seekBackBig'), group: 'playback', keys: ['Shift+ArrowLeft'], run: () => A.seekBy(-30) },
+  { id: 'player.volUp', title: () => t('app.cmd.volUp'), group: 'sound', keys: ['Ctrl+ArrowUp'], run: () => A.volumeBy(0.05) },
+  { id: 'player.volDown', title: () => t('app.cmd.volDown'), group: 'sound', keys: ['Ctrl+ArrowDown'], run: () => A.volumeBy(-0.05) },
+  { id: 'player.mute', title: () => t('app.cmd.mute'), group: 'sound', keys: ['M'], run: () => api.setMuted(!usePlayer.getState().muted) },
+  { id: 'player.shuffle', title: () => t('app.cmd.shuffle'), group: 'playback', keys: ['S'], run: () => api.setShuffle(!usePlayer.getState().shuffle) },
+  { id: 'player.repeat', title: () => t('app.cmd.repeat'), group: 'playback', keys: ['R'], run: A.cycleRepeat },
   {
-    id: 'player.stopAfter', title: 'Стоп после текущего', group: 'Воспроизведение', keys: ['Ctrl+Shift+S'],
-    run: async () => { const on = !usePlayer.getState().stopAfterCurrent; await api.setStopAfterCurrent(on); toast(on ? 'Остановлюсь после этого трека' : 'Стоп после текущего — выкл'); },
+    id: 'player.stopAfter', title: () => t('app.cmd.stopAfter'), group: 'playback', keys: ['Ctrl+Shift+S'],
+    run: async () => { const on = !usePlayer.getState().stopAfterCurrent; await api.setStopAfterCurrent(on); toast(on ? t('app.toast.stopAfterOn') : t('app.toast.stopAfterOff')); },
   },
-  { id: 'player.clearQueue', title: 'Очистить очередь', group: 'Воспроизведение', keywords: 'queue', run: () => clearQueue() },
-  { id: 'nav.goToPlaying', title: 'Перейти к играющему', group: 'Навигация', keys: ['Ctrl+J'], keywords: 'сейчас играет now playing', run: A.goToPlaying },
+  { id: 'player.clearQueue', title: () => t('app.cmd.clearQueue'), group: 'playback', keywords: () => t('app.cmd.clearQueueKw'), run: () => clearQueue() },
+  { id: 'nav.goToPlaying', title: () => t('app.cmd.goToPlaying'), group: 'navigation', keys: ['Ctrl+J'], keywords: () => t('app.cmd.goToPlayingKw'), run: A.goToPlaying },
 
   // ---- navigation / view ----
-  { id: 'view.palette', title: 'Поиск и команды', group: 'Навигация', keys: ['Ctrl+K', 'Ctrl+P'], global: true, hidden: true, run: () => (useUi.getState().overlay === 'palette' ? closeOverlay() : openOverlay('palette')) },
-  { id: 'view.playlists', title: 'Плейлисты', group: 'Навигация', keys: ['Ctrl+1'], run: () => useSettings.getState().set({ view: 'playlist' }) },
-  { id: 'view.library', title: 'Библиотека', group: 'Навигация', keys: ['Ctrl+2'], run: () => {
+  { id: 'view.palette', title: () => t('app.cmd.palette'), group: 'navigation', keys: ['Ctrl+K', 'Ctrl+P'], global: true, hidden: true, run: () => (useUi.getState().overlay === 'palette' ? closeOverlay() : openOverlay('palette')) },
+  { id: 'view.playlists', title: () => t('app.cmd.playlists'), group: 'navigation', keys: ['Ctrl+1'], run: () => useSettings.getState().set({ view: 'playlist' }) },
+  { id: 'view.library', title: () => t('app.cmd.library'), group: 'navigation', keys: ['Ctrl+2'], run: () => {
       // First press only switches the view (the open artist / album is where you left it); pressing it again while
       // already in the library goes to «Все альбомы».
       if (useSettings.getState().view === 'library') useUi.setState({ library: { artist: null, albumId: null } });
       else useSettings.getState().set({ view: 'library' });
     } },
-  { id: 'view.eq', title: 'Эквалайзер и Авто-EQ', group: 'Звук', keys: ['Ctrl+E'], keywords: 'eq equalizer пресеты auto', run: () => openOverlay('eq') },
-  { id: 'view.layout', title: 'Оформление: стиль, тема, панели, колонки', group: 'Вид', keys: ['Ctrl+Shift+L'], keywords: 'раскладка layout вид внешний темы плотность масштаб анимации', run: () => openOverlay('layout') },
-  { id: 'view.settings', title: 'Настройки', group: 'Приложение', keys: ['Ctrl+,'], keywords: 'settings параметры звук библиотека система wasapi exclusive устройство цап replaygain папка', run: () => openOverlay('settings') },
-  { id: 'view.hotkeys', title: 'Шпаргалка горячих клавиш', group: 'Приложение', keys: ['F1', 'Shift+?'], keywords: 'горячие клавиши hotkeys help справка сочетания', run: () => openOverlay('hotkeys') },
-  { id: 'view.mini', title: 'Мини-плеер', group: 'Вид', keys: ['Ctrl+M'], run: () => { const on = !useUi.getState().mini; useUi.setState({ mini: on }); void api.setMiniMode(on); } },
-  { id: 'view.toggleMode', title: 'Светлая / тёмная тема', group: 'Вид', keys: ['Ctrl+Shift+T'], run: () => useSettings.getState().set({ mode: useSettings.getState().mode === 'dark' ? 'light' : 'dark' }) },
+  { id: 'view.eq', title: () => t('app.cmd.eq'), group: 'sound', keys: ['Ctrl+E'], keywords: () => t('app.cmd.eqKw'), run: () => openOverlay('eq') },
+  { id: 'view.layout', title: () => t('app.cmd.layout'), group: 'view', keys: ['Ctrl+Shift+L'], keywords: () => t('app.cmd.layoutKw'), run: () => openOverlay('layout') },
+  { id: 'view.settings', title: () => t('app.cmd.settings'), group: 'app', keys: ['Ctrl+,'], keywords: () => t('app.cmd.settingsKw'), run: () => openOverlay('settings') },
+  { id: 'view.hotkeys', title: () => t('app.cmd.hotkeys'), group: 'app', keys: ['F1', 'Shift+?'], keywords: () => t('app.cmd.hotkeysKw'), run: () => openOverlay('hotkeys') },
+  { id: 'view.mini', title: () => t('app.cmd.mini'), group: 'view', keys: ['Ctrl+M'], run: async () => {
+      const on = !useUi.getState().mini;
+      // from fullscreen «Сейчас играет»: the window first returns to its normal size — that is the size to come back to
+      if (on) await leaveNpFull();
+      useUi.setState({ mini: on });
+      await api.setMiniMode(on);
+    },
+  },
+  { id: 'view.toggleMode', title: () => t('app.cmd.toggleMode'), group: 'view', keys: ['Ctrl+Shift+T'], run: () => useSettings.getState().set({ mode: useSettings.getState().mode === 'dark' ? 'light' : 'dark' }) },
   // «Стиль: <Name>» for every registered theme (ids stay view.styleKinetic / view.styleRiso … for saved hotkeys).
   ...STYLES.map((st) => ({
-    id: `view.style${st.name}`, title: `Стиль: ${st.name}`, group: 'Вид' as const, keywords: `тема оформление ${st.description}`, run: () => setStyle(st.id),
+    id: `view.style${st.name}`, title: () => t('app.cmd.style', { name: st.name }), group: 'view' as const, keywords: () => t('app.cmd.styleKw', { desc: st.description }), run: () => setStyle(st.id),
   })),
-  { id: 'view.density', title: 'Плотность: компактно / средне', group: 'Вид', run: () => useSettings.getState().set({ density: useSettings.getState().density === 'compact' ? 'medium' : 'compact' }) },
+  { id: 'view.density', title: () => t('app.cmd.density'), group: 'view', run: () => useSettings.getState().set({ density: useSettings.getState().density === 'compact' ? 'medium' : 'compact' }) },
   {
-    id: 'app.escape', title: 'Закрыть верхний слой', group: 'Приложение', keys: ['Escape'], global: true, hidden: true,
+    id: 'app.escape', title: () => t('app.cmd.escape'), group: 'app', keys: ['Escape'], global: true, hidden: true,
     run: () => {
       const u = useUi.getState();
       if (u.menu) useUi.setState({ menu: null });
@@ -77,11 +86,11 @@ registerCommands([
   },
 
   // ---- playlists ----
-  { id: 'playlist.new', title: 'Новый плейлист', group: 'Плейлист', keys: ['Ctrl+N'], run: () => A.createPlaylist() },
-  { id: 'playlist.undo', title: 'Отменить правку плейлиста', group: 'Плейлист', keys: ['Ctrl+Z'], run: async () => { const l = await undoPlaylistEdit(); toast(l ? `Отменено: ${l}` : 'Нечего отменять'); } },
-  { id: 'playlist.redo', title: 'Повторить правку плейлиста', group: 'Плейлист', keys: ['Ctrl+Y', 'Ctrl+Shift+Z'], run: async () => { const l = await redoPlaylistEdit(); if (l) toast(`Повторено: ${l}`); } },
+  { id: 'playlist.new', title: () => t('app.cmd.newPlaylist'), group: 'playlist', keys: ['Ctrl+N'], run: () => A.createPlaylist() },
+  { id: 'playlist.undo', title: () => t('app.cmd.undoPlaylist'), group: 'playlist', keys: ['Ctrl+Z'], run: async () => { const l = await undoPlaylistEdit(); toast(l ? t('app.toast.undone', { label: l }) : t('app.toast.nothingToUndo')); } },
+  { id: 'playlist.redo', title: () => t('app.cmd.redoPlaylist'), group: 'playlist', keys: ['Ctrl+Y', 'Ctrl+Shift+Z'], run: async () => { const l = await redoPlaylistEdit(); if (l) toast(t('app.toast.redone', { label: l })); } },
 
   // ---- library ----
-  { id: 'library.rescan', title: 'Обновить библиотеку', group: 'Библиотека', keys: ['F5'], keywords: 'скан rescan', run: () => { expectScanFeedback(); return api.rescan(false); } },
-  { id: 'library.rescanFull', title: 'Пересканировать библиотеку полностью', group: 'Библиотека', run: () => { expectScanFeedback(); return api.rescan(true); } },
+  { id: 'library.rescan', title: () => t('app.cmd.rescan'), group: 'library', keys: ['F5'], keywords: () => t('app.cmd.rescanKw'), run: () => { expectScanFeedback(); return api.rescan(false); } },
+  { id: 'library.rescanFull', title: () => t('app.cmd.rescanFull'), group: 'library', run: () => { expectScanFeedback(); return api.rescan(true); } },
 ]);

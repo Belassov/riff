@@ -27,5 +27,6 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**', '**/crates/**', '**/target/**', '**/data/**'] } },
   build: { target: 'es2022', sourcemap: false, chunkSizeWarningLimit: 2000 },
-  test: { environment: 'jsdom', include: ['src/**/*.test.ts', 'src/**/*.test.tsx'] },
+  // Unit tests run in Russian (src/i18n/testSetup.ts) — the original UI language the existing tests assert.
+  test: { environment: 'jsdom', include: ['src/**/*.test.ts', 'src/**/*.test.tsx'], setupFiles: ['src/i18n/testSetup.ts'] },
 });

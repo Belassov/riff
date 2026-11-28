@@ -1,0 +1,66 @@
+/** Namespace `smart` — smart playlist builder (src/features/smart). */
+import { p } from '../../types';
+
+export const smart = {
+  title: { new: 'Smart playlist', rules: 'Playlist rules' },
+  name: 'Name',
+  namePlaceholder: 'For example: Unheard',
+  templates: 'Templates',
+  tpl: { unheard: 'Unheard: 0 plays', unheardName: 'Unheard', hires: 'Hi-Res', lovedYear: 'Loved this year' },
+  conditions: 'Conditions',
+  matchLabel: 'How to combine conditions',
+  matchAll: 'All conditions',
+  matchAny: 'Any condition',
+  noConditionsHint: 'With no conditions the playlist contains the whole library, handy for "50 random tracks".',
+  addCondition: 'Condition',
+  removeCondition: 'Remove condition',
+  fieldLabel: 'Field',
+  opLabel: 'Operator',
+  valueLabel: 'Value',
+  order: 'Order',
+  sortLabel: 'Sort by',
+  dirLabel: 'Direction',
+  dir: { asc: '↑ ascending', desc: '↓ descending' },
+  reshuffle: 'Shuffle',
+  reshuffleTitle: 'New random order',
+  limit: 'Limit',
+  limitNone: 'none',
+  limitUnit: 'Limit unit',
+  unit: { tracks: 'tracks', minutes: 'minutes' },
+  value: {
+    text: 'text', number: 'number', from: 'from', to: 'to', and: 'and',
+    upper: 'Upper bound', daysLabel: 'Days', days: 'days',
+  },
+  preview: {
+    matches: p({ one: 'track matches', other: 'tracks match' }),
+    none: 'tracks — nothing matches',
+    incomplete: 'incomplete conditions are ignored',
+    more: '… and {n} more',
+  },
+  create: 'Create',
+  toast: {
+    updated: 'Rules of "{name}" updated · {count}',
+    created: 'Smart playlist "{name}" created · {count}',
+    saveFailed: 'Could not save: {error}',
+  },
+  field: {
+    title: 'Title', artist: 'Artist', albumArtist: 'Album artist', album: 'Album', genre: 'Genre', codec: 'Format', path: 'File path',
+    year: 'Year', duration: 'Duration, min', playCount: 'Play count', bitDepth: 'Bit depth, bit', sampleRate: 'Sample rate, kHz',
+    lastPlayed: 'Last played', added: 'Added', loved: 'Loved', lossless: 'Lossless', hires: 'Hi-Res',
+  },
+  op: {
+    contains: 'contains', notContains: 'does not contain', is: 'is', isNot: 'is not', startsWith: 'starts with',
+    gt: 'greater than', lt: 'less than', between: 'between', inLast: 'in the last', notInLast: 'not in the last', true: 'yes', false: 'no',
+  },
+  sort: {
+    library: 'As in library',
+    artist: 'Artist', album: 'Album', title: 'Title', year: 'Year', duration: 'Duration',
+    playCount: 'Play count', lastPlayed: 'Last played', added: 'Date added', random: 'Random',
+  },
+  cmd: {
+    new: 'New smart playlist…',
+    newKw: 'smart rules conditions auto filter builder',
+    editRules: 'Edit smart playlist rules…',
+    editRulesKw: 'smart conditions builder',
+  },
+};

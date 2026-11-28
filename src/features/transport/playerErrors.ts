@@ -17,35 +17,37 @@ import { api } from '@/api';
 import type { PlayerErrorKind, PlayerState, TrackId } from '@/api/types';
 import { openSettings } from '@/features/overlays/settingsNav';
 import { openMissingFiles } from '@/features/duplicates/actions';
-import { tracksDone } from '@/lib/format';
+import { t, type Key } from '@/i18n';
 import { patchAudio } from '@/store/audio';
 import { getTrack } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { toast, useUi } from '@/store/ui';
 
 type DeviceKind = 'deviceBusy' | 'deviceLost' | 'deviceFormat';
-const DEVICE_TEXT: Record<DeviceKind, string> = {
-  deviceBusy: 'Устройство вывода занято другой программой',
-  deviceLost: 'Устройство вывода недоступно',
-  deviceFormat: 'Устройство не принимает этот формат или режим',
-};
+const DEVICE_TEXT = {
+  deviceBusy: 'player.errors.deviceBusy',
+  deviceLost: 'player.errors.deviceLost',
+  deviceFormat: 'player.errors.deviceFormat',
+} as const satisfies Record<DeviceKind, Key>;
 const isDevice = (k: PlayerErrorKind): k is DeviceKind => k === 'deviceBusy' || k === 'deviceLost' || k === 'deviceFormat';
 
 /** Older backends send only the text: recover the kind from its fixed prefix. */
 export function errorKind(s: Pick<PlayerState, 'lastError' | 'lastErrorKind'>): PlayerErrorKind {
   if (s.lastErrorKind) return s.lastErrorKind;
   const m = s.lastError ?? '';
-  if (m.startsWith('Вывод звука недоступен')) return 'deviceFormat';
-  if (m.startsWith('Ошибка устройства вывода')) return 'deviceLost';
-  if (m.startsWith('Ошибка декодирования')) return 'decode';
-  if (m.startsWith('Не удалось открыть')) return /not found|не найден/i.test(m) ? 'fileNotFound' : 'unsupported';
+  // i18n-ok: legacy backend message prefixes (Russian), recognised only to recover the kind
+  if (m.startsWith('Вывод звука недоступен')) return 'deviceFormat'; // i18n-ok: legacy backend prefix
+  if (m.startsWith('Ошибка устройства вывода')) return 'deviceLost'; // i18n-ok: legacy backend prefix
+  if (m.startsWith('Ошибка декодирования')) return 'decode'; // i18n-ok: legacy backend prefix
+  if (m.startsWith('Не удалось открыть')) return /not found|не найден/i.test(m) ? 'fileNotFound' : 'unsupported'; // i18n-ok: legacy backend prefix
   return 'other';
 }
 
 /** Short reason shown on the failed track's rows (tooltip of the ⚠ mark). */
-const ROW_REASON: Partial<Record<PlayerErrorKind, string>> = {
-  fileNotFound: 'Файл не найден', unsupported: 'Формат не поддерживается', decode: 'Файл повреждён', network: 'Источник недоступен',
+const ROW_REASON: Partial<Record<PlayerErrorKind, Key>> = {
+  fileNotFound: 'player.errors.fileNotFound', unsupported: 'player.errors.unsupported', decode: 'player.errors.decode', network: 'player.errors.network',
 };
+const reasonOf = (kind: PlayerErrorKind): string | undefined => { const k = ROW_REASON[kind]; return k ? t(k) : undefined; };
 
 /** Tracks that failed to play in this session: id → reason. Rows subscribe to their own entry only. */
 export const usePlayFail = create<{ ids: Record<TrackId, string> }>(() => ({ ids: {} }));
@@ -62,7 +64,7 @@ export function retryPlayback() { dismissDeviceError(); void api.play(); }
 export async function retryInSharedMode() {
   dismissDeviceError();
   await patchAudio({ mode: 'shared' });
-  toast('Режим вывода: общий', { label: 'Настройки звука', run: () => openSettings('sound') });
+  toast(t('player.errors.sharedMode'), { label: t('player.errorBar.soundSettings'), run: () => openSettings('sound') });
   void api.play();
 }
 
@@ -73,15 +75,15 @@ let burstTimer: ReturnType<typeof setTimeout> | undefined;
 let deviceTimer: ReturnType<typeof setTimeout> | undefined;
 
 function fileToast(kind: PlayerErrorKind, s: PlayerState) {
-  const t = s.lastErrorTrackId != null ? getTrack(s.lastErrorTrackId) : undefined;
-  const name = t ? (t.artist ? `${t.artist} — ${t.title}` : t.title) : s.lastErrorPath?.split(/[\\/]/).pop() ?? '';
-  const what = ROW_REASON[kind] ?? s.lastError ?? 'Не удалось воспроизвести';
-  const path = s.lastErrorPath ?? t?.path;
-  toast(name ? `${what}: ${name}` : what, path && kind !== 'network' ? { label: 'Показать в Проводнике', run: () => void api.revealInExplorer(path) } : undefined);
+  const trk = s.lastErrorTrackId != null ? getTrack(s.lastErrorTrackId) : undefined;
+  const name = trk ? (trk.artist ? `${trk.artist} — ${trk.title}` : trk.title) : s.lastErrorPath?.split(/[\\/]/).pop() ?? '';
+  const what = reasonOf(kind) ?? s.lastError ?? t('player.errors.playFailed');
+  const path = s.lastErrorPath ?? trk?.path;
+  toast(name ? `${what}: ${name}` : what, path && kind !== 'network' ? { label: t('player.errors.reveal'), run: () => void api.revealInExplorer(path) } : undefined);
 }
 
 function onFileError(kind: PlayerErrorKind, s: PlayerState) {
-  if (s.lastErrorTrackId != null) markFailed(s.lastErrorTrackId, ROW_REASON[kind] ?? 'Не удалось воспроизвести');
+  if (s.lastErrorTrackId != null) markFailed(s.lastErrorTrackId, reasonOf(kind) ?? t('player.errors.playFailed'));
   const now = Date.now();
   if (now - burstStart > BURST_MS) { burstStart = now; burstCount = 0; }
   burstCount++; burstKind = kind;
@@ -92,19 +94,19 @@ function onFileError(kind: PlayerErrorKind, s: PlayerState) {
   burstTimer = setTimeout(() => {
     const n = burstCount - 1; burstCount = 0;
     if (n <= 0) return;
-    toast(burstKind === 'fileNotFound' ? `Ещё ${tracksDone(n, 'пропущен', 'пропущено')}: файлы не найдены — диск отключён?` : `Ещё ${tracksDone(n, 'пропущен', 'пропущено')}: не удалось открыть`,
-      burstKind === 'fileNotFound' ? { label: 'Потерянные файлы', run: openMissingFiles } : undefined);
+    toast(t(burstKind === 'fileNotFound' ? 'player.errors.skippedNotFound' : 'player.errors.skippedOpen', { n }),
+      burstKind === 'fileNotFound' ? { label: t('player.errors.missingFiles'), run: openMissingFiles } : undefined);
   }, 1500);
 }
 
 function onDeviceError(kind: DeviceKind, s: PlayerState) {
-  const error = { kind, text: DEVICE_TEXT[kind] };
+  const error = { kind, text: t(DEVICE_TEXT[kind]) };
   // Mini player / fullscreen view have no transport bar: say it with a toast there.
   const show = () => {
     const cur = usePlayer.getState();
     if (!cur.lastError || (cur.status === 'playing' && !!cur.output)) return; // recovered meanwhile
     useDeviceError.setState({ error });
-    if (useUi.getState().mini || !document.querySelector('.tr')) toast(error.text, { label: 'Настройки звука', run: () => openSettings('sound') });
+    if (useUi.getState().mini || !document.querySelector('.tr')) toast(error.text, { label: t('player.errorBar.soundSettings'), run: () => openSettings('sound') });
   };
   clearTimeout(deviceTimer);
   // The engine retries a lost device by itself (up to ~4 s): don't flash a bar for a hiccup.

@@ -5,12 +5,13 @@
  */
 import { create } from 'zustand';
 import { api } from '@/api';
+import { t } from '@/i18n';
 import type { EqState } from '@/api/types';
 import { EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP } from '@/lib/eq';
 
 export const CUSTOM_PRESET = 'custom';
 /** Display name for a preset id ('custom' → «Свой»). */
-export const presetLabel = (p: string) => (p === CUSTOM_PRESET ? 'Свой' : p);
+export const presetLabel = (p: string) => (p === CUSTOM_PRESET ? t('eq.custom') : p);
 /** Snap to the 0.5 dB grid and clamp to ±12. */
 export const snapDb = (v: number) => Math.max(EQ_MIN, Math.min(EQ_MAX, Math.round(v / EQ_STEP) * EQ_STEP)) || 0;
 

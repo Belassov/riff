@@ -11,12 +11,13 @@
  */
 import { create } from 'zustand';
 import { isTauri } from '@/api';
+import { t } from '@/i18n';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 
 export const ZOOM_STEPS = [0.8, 0.9, 1, 1.1, 1.25, 1.5] as const;
 export const clampZoom = (z: number) => (Number.isFinite(z) ? Math.max(ZOOM_STEPS[0], Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], Math.round(z * 100) / 100)) : 1);
-export const zoomLabel = (z: number) => `${Math.round(z * 100)} %`;
+export const zoomLabel = (z: number) => t('common.unit.percent', { v: String(Math.round(z * 100)) });
 
 /** Next step up / down from `z` (pure). */
 export function stepZoom(z: number, dir: 1 | -1): number {

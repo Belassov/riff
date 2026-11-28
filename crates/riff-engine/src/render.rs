@@ -18,7 +18,7 @@
 //! new). While paused the renderer writes silence and stops consuming the ring.
 
 use crate::dsp::{CrossfeedParams, DspChain, EqParams, HpParams};
-use crate::pipeline::{AudioEvent, Marker, MarkerKind, OutCmd, Shared};
+use crate::pipeline::{AudioEvent, Marker, MarkerKind, OutCmd, Shared, VizClock};
 use crossbeam_channel::Sender;
 use riff_core::now_ms;
 use rtrb::{Consumer, Producer};
@@ -88,6 +88,8 @@ pub(crate) struct Renderer {
     last_heard_audio: u64,
     dsp: DspChain,
     viz: Option<Producer<f32>>,
+    /// Frames written into the viz ring so far (the viz thread counts what it drains the same way).
+    viz_fed: u64,
     /// True when the last block left the samples untouched (no DSP, no fade) — no dither needed.
     pub last_exact: bool,
     /// Audio of the current stream has been consumed and no `Eos` was seen since: an empty ring
@@ -141,6 +143,7 @@ impl Renderer {
             last_heard_audio: 0,
             dsp: DspChain::with_stages(i.rate, i.channels, i.rg, i.volume, i.eq, i.hp, i.crossfeed),
             viz: i.viz,
+            viz_fed: 0,
             last_exact: true,
             flowing: false,
             starving: false,
@@ -282,7 +285,6 @@ impl Renderer {
     /// device (WASAPI padding) before this write. Returns the number of audio frames consumed.
     pub fn render(&mut self, out: &mut [f32], queued: u32) -> usize {
         self.drain_ctl();
-        self.shared.latency_frames.store(queued, Ordering::Relaxed);
         let ch = self.ch;
         let frames_total = out.len() / ch;
         let played = self.written_frames.saturating_sub(queued as u64);
@@ -383,7 +385,7 @@ impl Renderer {
         self.written_frames += frames_total as u64;
 
         self.publish(heard);
-        self.feed_viz(out);
+        self.feed_viz(out, queued as u64 + frames_total as u64);
         a_len as usize
     }
 
@@ -418,16 +420,22 @@ impl Renderer {
         self.shared.publish_heard(pos, audible);
     }
 
-    fn feed_viz(&mut self, out: &[f32]) {
+    /// Copy the block to the viz ring and publish what is audible now in that stream's terms:
+    /// `queued_after` = frames in the device queue once this block is in (the newest of them is
+    /// the last frame of `out`; the oldest is being played right now).
+    fn feed_viz(&mut self, out: &[f32], queued_after: u64) {
         if !self.shared.viz_enabled.load(Ordering::Relaxed) {
             return;
         }
         let Some(p) = self.viz.as_mut() else { return };
         let ch = self.ch;
         let frames = (out.len() / ch).min(p.slots() / 2);
+        let heard = (self.viz_fed + frames as u64).saturating_sub(queued_after);
+        self.shared.viz_clock.store(VizClock::pack(heard, VizClock::ticks()), Ordering::Release);
         if frames == 0 {
             return;
         }
+        self.viz_fed += frames as u64;
         if let Ok(mut c) = p.write_chunk(frames * 2) {
             let (a, b) = c.as_mut_slices();
             let mut k = 0;
@@ -566,5 +574,55 @@ mod render_alloc_tests {
         let (epoch, seq, pos, _, _) = shared.heard();
         assert_eq!((epoch, seq), (2, 3));
         assert!((pos - 12.1).abs() < 0.02, "{pos}");
+    }
+
+    /// The viz clock names the frame of the viz stream that is audible right after a write: the
+    /// whole device queue (what was queued before + this block) lies ahead of it. Exclusive-mode
+    /// shape: a 20 ms buffer per period, the other buffer still playing (`queued` = one buffer).
+    #[test]
+    fn viz_clock_is_the_oldest_queued_frame() {
+        let (rate, ch, buf) = (48000u32, 2usize, 960usize);
+        let (mut ring_p, ring_c) = RingBuffer::<f32>::new(rate as usize * ch);
+        let (mut mark_p, mark_c) = RingBuffer::<Marker>::new(MARKER_CAP);
+        let (mut ctl_p, ctl_c) = RingBuffer::<OutCmd>::new(CTL_CAP);
+        let (viz_p, mut viz_c) = RingBuffer::<f32>::new(32768);
+        let (ev_tx, _ev_rx) = crossbeam_channel::bounded::<AudioEvent>(256);
+        let shared = Arc::new(Shared::new());
+        shared.viz_enabled.store(true, Ordering::Release);
+        let fs = rate as f64;
+        let mut r = Renderer::new(RendererInit {
+            ring: ring_c,
+            markers: mark_c,
+            ctl: ctl_c,
+            events: ev_tx,
+            shared: shared.clone(),
+            viz: Some(viz_p),
+            rate,
+            channels: ch,
+            rg: 1.0,
+            volume: 1.0,
+            eq: EqParams::from_state(&EqState::default(), rate),
+            hp: HpParams::from_filters(&[], fs),
+            crossfeed: CrossfeedParams::from_level(CrossfeedLevel::Off, fs),
+        });
+        ctl_p.push(OutCmd::Flush(1)).unwrap();
+        ctl_p.push(OutCmd::Play).unwrap();
+        mark_p.push(Marker { at: 0, epoch: 1, kind: MarkerKind::Start { seq: 1, start_sec: 0.0, rg: 1.0, corr: TrackCorr::OFF } }).unwrap();
+        for i in 0..20 * buf * ch {
+            ring_p.push((i % 100) as f32 / 1000.0).unwrap();
+        }
+        let mut out = vec![0f32; buf * ch];
+        r.render(&mut out, 0); // prefill: nothing queued before
+        let heard = |sh: &Shared| sh.viz_clock.load(Ordering::Acquire) >> 24;
+        assert_eq!(heard(&shared), 0, "prefill: the device plays its first frame next");
+        let mut drained = 0u64;
+        for k in 1..10u64 {
+            r.render(&mut out, buf as u32);
+            drained += (viz_c.slots() / 2) as u64;
+            while viz_c.pop().is_ok() {}
+            // fed (k+1) buffers; two are in the device: the one playing + this one
+            assert_eq!(heard(&shared), (k - 1) * buf as u64, "period {k}");
+            assert_eq!(drained, (k + 1) * buf as u64);
+        }
     }
 }

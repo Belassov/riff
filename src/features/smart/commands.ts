@@ -1,4 +1,5 @@
 /** Commands owned by the smart playlist feature (rule builder). */
+import { t } from '@/i18n';
 import { registerCommands } from '@/commands/registry';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
@@ -14,9 +15,9 @@ function activeSmart() {
 }
 
 registerCommands([
-  { id: 'playlist.newSmart', title: 'Новый умный плейлист…', group: 'Плейлист', keywords: 'smart правила условия авто фильтр конструктор', run: () => openSmartBuilder() },
+  { id: 'playlist.newSmart', title: () => t('smart.cmd.new'), group: 'playlist', keywords: () => t('smart.cmd.newKw'), run: () => openSmartBuilder() },
   {
-    id: 'playlist.editRules', title: 'Изменить правила умного плейлиста…', group: 'Плейлист', keywords: 'smart условия конструктор',
+    id: 'playlist.editRules', title: () => t('smart.cmd.editRules'), group: 'playlist', keywords: () => t('smart.cmd.editRulesKw'),
     enabled: () => !!activeSmart(), run: () => { const p = activeSmart(); if (p) openSmartBuilder(p.id); },
   },
 ]);

@@ -16,13 +16,15 @@ use riff_core::{Playlist, PlaylistKind, Track, TrackId};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 
-/// Built-in auto playlists: (id, name, rule).
+/// Built-in auto playlists: (id, name, rule). The names are seed data written once into the
+/// database (never translated here): the UI shows the built-in ones in its own language, and
+/// recognises both these English seeds and the Russian ones older versions wrote.
 pub const AUTO_PLAYLISTS: &[(&str, &str, &str)] = &[
-    ("all", "Все треки", "all"),
+    ("all", "All tracks", "all"),
     ("hires", "Hi-Res 24/96", "hires"),
-    ("recent", "Недавно добавленные", "recent"),
-    ("most", "Часто играю", "most-played"),
-    ("loved", "Любимые", "loved"),
+    ("recent", "Recently added", "recent"),
+    ("most", "Most played", "most-played"),
+    ("loved", "Loved", "loved"),
 ];
 
 pub fn ensure_auto_playlists(conn: &Connection) -> Result<()> {

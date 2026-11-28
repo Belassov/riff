@@ -10,6 +10,7 @@ import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { useLayout } from '@/hooks/useLayout';
+import { useT } from '@/i18n';
 import { HpChip } from '@/features/headphones/HpChip';
 import { openNpFull } from '@/features/nowplaying-full/store';
 import { useLibrary } from '@/store/library';
@@ -27,6 +28,7 @@ import './transport.css';
 const SEP = '  ·  ';
 
 export function Transport() {
+  const t = useT();
   const L = useLayout();
   const trackId = usePlayer((s) => s.trackId);
   const track = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
@@ -35,23 +37,23 @@ export function Transport() {
       <PlayerErrorBar />
       <PlayControls shuffleRepeat={L.showShuffleRepeat} />
       {L.transportCover && track && (
-        <button key={track.coverKey ?? `ph:${track.albumId}`} className="tr-cover" title="Перейти к играющему (Ctrl J) · двойной клик — на весь экран (F11)" onClick={goToPlaying} onDoubleClick={openNpFull}>
+        <button key={track.coverKey ?? `ph:${track.albumId}`} className="tr-cover" title={t('player.transport.coverTip')} onClick={goToPlaying} onDoubleClick={openNpFull}>
           <Cover coverKey={track.coverKey} size={46} artist={track.artist} album={track.album} year={track.year} />
         </button>
       )}
       <div className="tr-center">
         <div className="tr-line">
           {track ? (
-            <button key={track.id} className="tr-title ellipsis" title="Перейти к играющему (Ctrl J)" onClick={goToPlaying}>
+            <button key={track.id} className="tr-title ellipsis" title={t('player.transport.titleTip')} onClick={goToPlaying}>
               <span className="tr-name">{track.title}</span><span className="muted">{SEP}{track.artist}</span>
             </button>
           ) : (
-            <span className="tr-title ellipsis muted">Ничего не играет</span>
+            <span className="tr-title ellipsis muted">{t('player.mini.nothing')}</span>
           )}
           <StopAfterIndicator />
           <SleepIndicator />
           <HpChip />
-          <div className="tr-time mono" title="Правый клик — время, стоп после текущего, таймер сна" onContextMenu={(e) => { e.preventDefault(); openTimeMenu(e); }}>
+          <div className="tr-time mono" title={t('player.transport.timeTip')} onContextMenu={(e) => { e.preventDefault(); openTimeMenu(e); }}>
             <TimeText className="tr-pos" /><span className="tr-dur"> / <TimeText kind="duration" /></span>
           </div>
         </div>
@@ -64,17 +66,19 @@ export function Transport() {
 }
 
 const StopAfterIndicator = memo(function StopAfterIndicator() {
+  const t = useT();
   const on = usePlayer((s) => s.stopAfterCurrent);
   if (!on) return null;
   return (
-    <button className="tr-stopafter mono" title="Остановлюсь после этого трека — нажмите, чтобы отменить (Ctrl Shift S)" onClick={() => runCommand('player.stopAfter')}>
-      <Icon name="timer" size={13} /><span className="tr-stopafter-text">СТОП</span>
+    <button className="tr-stopafter mono" title={t('player.transport.stopAfterTip')} onClick={() => runCommand('player.stopAfter')}>
+      <Icon name="timer" size={13} /><span className="tr-stopafter-text">{t('player.transport.stop')}</span>
     </button>
   );
 });
 
 /** Sleep-timer chip with a countdown written through a ref once per second (no React renders). */
 const SleepIndicator = memo(function SleepIndicator() {
+  const t = useT();
   const on = useSleep((s) => s.endsAt != null);
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -86,7 +90,7 @@ const SleepIndicator = memo(function SleepIndicator() {
   }, [on]);
   if (!on) return null;
   return (
-    <button className="tr-sleep mono" title="Таймер сна: пауза с плавным затуханием — нажмите, чтобы продлить или выключить" aria-haspopup="menu"
+    <button className="tr-sleep mono" title={t('player.transport.sleepTip')} aria-haspopup="menu"
       onClick={(e) => openSleepMenu(e.currentTarget)}>
       <Icon name="moon" size={12} /><span ref={ref} className="tr-sleep-left" />
     </button>

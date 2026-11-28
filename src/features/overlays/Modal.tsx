@@ -1,5 +1,6 @@
 /** Input / confirm dialogs for `askInput` / `askConfirm` (useUi().modal). Enter = OK, Esc = cancel (app.escape). */
 import { useRef, useState } from 'react';
+import { useT } from '@/i18n';
 import { useUi, type ModalRequest } from '@/store/ui';
 import { LeavingContext, OverlayFrame, usePresence } from './shared';
 
@@ -10,6 +11,7 @@ export function Modal() {
 }
 
 function Dialog({ m }: { m: ModalRequest }) {
+  const t = useT();
   const [value, setValue] = useState(m.value ?? '');
   const done = useRef(false);
   const finish = (v: string | null) => {
@@ -31,9 +33,9 @@ function Dialog({ m }: { m: ModalRequest }) {
           )}
         </div>
         <div className="dlg-foot">
-          <button type="button" className="btn btn-sm" onClick={() => finish(null)}>Отмена</button>
+          <button type="button" className="btn btn-sm" onClick={() => finish(null)}>{t('common.action.cancel')}</button>
           <button type="submit" className={`btn btn-sm ${m.danger ? 'dlg-danger' : 'btn-primary'}`} data-autofocus={m.kind === 'confirm' ? true : undefined}
-            disabled={m.kind === 'input' && !value.trim()}>{m.okLabel ?? 'OK'}</button>
+            disabled={m.kind === 'input' && !value.trim()}>{m.okLabel ?? t('common.action.ok')}</button>
         </div>
       </form>
     </OverlayFrame>

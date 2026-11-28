@@ -228,6 +228,9 @@ export async function launch({ data = 'copy-of-live', audio = 'null', show = fal
   // never inherit RIFF_* switches from the caller's shell — everything is set explicitly
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(RIFF_|WEBVIEW2_)/i.test(k)));
   const childEnv = {
+    // UI language: the suites assert Russian texts, so a test instance pretends the OS is Russian unless the
+    // test passes its own RIFF_TEST_LANG (80-i18n.mjs). Copied ui.json files lose `language` (data.mjs).
+    RIFF_TEST_LANG: 'ru',
     ...base, ...env,
     RIFF_TEST_MODE: '1', RIFF_DATA_DIR: d.dir, RIFF_AUDIO: 'null',
     ...(analyze ? { RIFF_TEST_ANALYZE: '1' } : {}),

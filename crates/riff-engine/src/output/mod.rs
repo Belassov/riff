@@ -59,8 +59,8 @@ pub struct NullConfig {
 #[derive(Debug, Clone)]
 pub(crate) struct OutputError {
     pub kind: PlayerErrorKind,
-    /// A more specific Russian message than the kind's default one.
-    pub hint: Option<&'static str>,
+    /// A more specific user-facing message (UI language) than the kind's default one.
+    pub hint: Option<String>,
     pub detail: String,
 }
 

@@ -1,5 +1,6 @@
 /** Spotify view operations (navigation + playback of Spotify lists). */
 import { api } from '@/api';
+import { t } from '@/i18n';
 import type { TrackId } from '@/api/types';
 import { playTracks, startIndex } from '@/actions';
 import { useSettings } from '@/store/settings';
@@ -17,10 +18,10 @@ export function openSpotifyList(key: string) {
 
 /** Display name of a list key. */
 export function listTitle(key: string): string {
-  if (key === 'saved') return 'Любимые треки';
-  if (key === 'search') return 'Поиск Spotify';
+  if (key === 'saved') return t('spotify.list.saved');
+  if (key === 'search') return t('spotify.list.search');
   const s = useSpotify.getState();
-  if (key.startsWith('playlist:')) return s.playlists.find((p) => `playlist:${p.id}` === key)?.name ?? s.titles[key]?.name ?? 'Плейлист Spotify';
+  if (key.startsWith('playlist:')) return s.playlists.find((p) => `playlist:${p.id}` === key)?.name ?? s.titles[key]?.name ?? t('spotify.list.playlist');
   return s.titles[key]?.name ?? 'Spotify';
 }
 

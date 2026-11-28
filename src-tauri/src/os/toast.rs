@@ -89,9 +89,11 @@ mod imp {
     fn blocked(notifier: &ToastNotifier) -> windows::core::Result<Option<String>> {
         Ok(match notifier.Setting()? {
             NotificationSetting::Enabled => None,
-            NotificationSetting::DisabledForApplication => Some("уведомления Riff отключены в параметрах Windows".into()),
-            NotificationSetting::DisabledForUser => Some("уведомления отключены в параметрах Windows".into()),
-            _ => Some("уведомления запрещены политикой системы".into()),
+            NotificationSetting::DisabledForApplication => {
+                Some(riff_core::i18n::tr("notifications.offForRiff", "Riff notifications are turned off in Windows settings"))
+            }
+            NotificationSetting::DisabledForUser => Some(riff_core::i18n::tr("notifications.offForUser", "notifications are turned off in Windows settings")),
+            _ => Some(riff_core::i18n::tr("notifications.blockedByPolicy", "notifications are blocked by a system policy")),
         })
     }
 

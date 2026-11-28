@@ -1,0 +1,28 @@
+/** Namespace `whatsnew` — structure in src/whatsnew.ts (`whatsnew.<entry.key>.date / .items.<id>.title|text`). */
+export const whatsnew = {
+  title: "What's new",
+  hint: 'This list is always available in Settings → About.',
+  ok: 'Got it',
+  openItem: 'Open: {title}',
+  cmd: {
+    open: "What's new in Riff",
+    openKw: 'update changes changelog news version release notes',
+  },
+  v020: {
+    date: 'November 28, 2026',
+    items: {
+      styles: { title: 'Five new themes', text: 'Swiss, Phantom, Vinyl, Midnight and Mono — each in a dark and a light variant.' },
+      headphones: { title: 'Headphone correction', text: 'AutoEQ profiles for your model, DT 770 PRO built in. A/B comparison — Ctrl B. Crossfeed is there too.' },
+      autoEq: { title: 'Auto-EQ per album', text: 'Riff evens out the tonal balance of each album; strength and exceptions are adjustable.' },
+      radio: { title: 'Track radio', text: 'Track menu → Track radio: 50 similar tracks from your library. It can also continue a playlist by itself when it ends.' },
+      smart: { title: 'Smart playlists', text: 'Built from rules: format, year, plays, ♥ — and they update themselves. Use «+» in the playlist list.' },
+      stats: { title: 'Listening statistics', text: 'Top artists, albums and tracks, time listened and streaks. The link is at the bottom of the playlist list.' },
+      fullscreen: { title: 'Now playing — fullscreen', text: 'Big cover, spectrum and waveform. F11 or double-click the cover.' },
+      mini: { title: 'New mini player', text: 'Cover, spectrum, waveform and Up next in an always-on-top window.' },
+      live: { title: 'Living appearance', text: 'The waveform pulses to the beat, the accent comes from the cover, animations are quick. All of it can be switched in Appearance.' },
+      system: { title: 'Tray and global shortcuts', text: 'Close to tray, shortcuts that work in any app, taskbar buttons and progress, start with Windows — all optional.' },
+      sleep: { title: 'Sleep timer', text: 'Fades out smoothly and pauses: Settings → Sound, or right-click the time.' },
+      library: { title: 'Library', text: 'Loudness (ReplayGain) is measured for all tracks; there is a finder for duplicates and missing files.' },
+    },
+  },
+};

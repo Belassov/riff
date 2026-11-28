@@ -6,6 +6,7 @@
  */
 import { create } from 'zustand';
 import { api } from '@/api';
+import { t } from '@/i18n';
 import { toast } from '@/store/ui';
 
 export const useEngine = create<{ alive: boolean; restarting: boolean }>(() => ({ alive: true, restarting: false }));
@@ -20,9 +21,9 @@ export async function restartEngine() {
   try {
     const s = await api.restartEngine();
     useEngine.setState({ alive: s.alive });
-    toast(s.alive ? 'Аудиодвижок перезапущен' : 'Не удалось перезапустить аудиодвижок');
+    toast(s.alive ? t('startup.engine.restarted') : t('startup.engine.restartFailed'));
   } catch (e) {
-    toast(`Не удалось перезапустить аудиодвижок: ${String(e)}`);
+    toast(t('startup.engine.restartFailedWith', { error: String(e) }));
   } finally {
     useEngine.setState({ restarting: false });
   }

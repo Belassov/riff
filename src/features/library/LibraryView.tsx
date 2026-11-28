@@ -19,7 +19,8 @@ import { enqueue, playTracks, startIndex } from '@/actions';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { beginTrackDrag, useMiddleAutoscroll } from '@/lib/dnd';
-import { plural, tracksWord } from '@/lib/format';
+import { tracksWord } from '@/lib/format';
+import { t, useT } from '@/i18n';
 import { matchesTokens, normalize, queryTokens } from '@/lib/search';
 import { useRowHeight } from '@/lib/theme';
 import { flipFrom } from '@/lib/motion';
@@ -74,6 +75,7 @@ export function LibraryView() {
 
 const ARTIST_H = 32;
 const ArtistsColumn = memo(function ArtistsColumn({ active }: { active: string | null }) {
+  const t = useT();
   const artists = useLibrary((s) => s.artists);
   const total = useLibrary((s) => s.albumList.length);
   const ref = useRef<HTMLDivElement>(null);
@@ -91,15 +93,15 @@ const ArtistsColumn = memo(function ArtistsColumn({ active }: { active: string |
         const name = b.dataset.artist === '\u0000' ? null : b.dataset.artist!;
         setLib({ artist: name, albumId: null });
       }}>
-      <div className="label lib-artists-l">Исполнители</div>
+      <div className="label lib-artists-l">{t('library.artists')}</div>
       <div style={{ height: v.getTotalSize(), position: 'relative' }}>
         {v.getVirtualItems().map((it) => {
           const a = it.index === 0 ? null : artists[it.index - 1];
           const name = a?.name ?? null;
           return (
             <button key={it.key} className={name === active ? 'lib-artist on' : 'lib-artist'} data-artist={name ?? '\u0000'}
-              style={{ transform: `translateY(${it.start}px)` }} title={name ?? 'Все исполнители'}>
-              <span className="ellipsis">{name ?? 'Все исполнители'}</span>
+              style={{ transform: `translateY(${it.start}px)` }} title={name == null ? t('library.allArtists') : artistLabel(name)}>
+              <span className={name === '' ? 'ellipsis lib-artist-none' : 'ellipsis'}>{name == null ? t('library.allArtists') : artistLabel(name)}</span>
               <span className="lib-artist-n">{a ? a.albumIds.length : total}</span>
             </button>
           );
@@ -108,6 +110,9 @@ const ArtistsColumn = memo(function ArtistsColumn({ active }: { active: string |
     </div>
   );
 });
+
+/** Files without an artist tag share one nameless artist: it still needs a label to click. */
+const artistLabel = (name: string) => name || t('library.noArtist');
 
 // ───────────────────────────── album grid ─────────────────────────────
 
@@ -125,14 +130,15 @@ function openArtistMenu(anchor: Element, active: string | null) {
   const { artists, albumList } = useLibrary.getState();
   const r = anchor.getBoundingClientRect();
   const items: MenuItem[] = [
-    { label: 'Все исполнители', hint: String(albumList.length), mark: active == null ? '✓' : undefined, run: () => setLib({ artist: null, albumId: null }) },
+    { label: t('library.allArtists'), hint: String(albumList.length), mark: active == null ? '✓' : undefined, run: () => setLib({ artist: null, albumId: null }) },
     { t: 'sep' },
     ...artists.map((a): MenuItem => ({ label: a.name, hint: String(a.albumIds.length), mark: a.name === active ? '✓' : undefined, scroll: true, run: () => setLib({ artist: a.name, albumId: null }) })),
   ];
-  useUi.setState({ menu: { kind: 'custom', x: Math.round(r.left), y: Math.round(r.bottom + 4), title: 'Исполнители', items } });
+  useUi.setState({ menu: { kind: 'custom', x: Math.round(r.left), y: Math.round(r.bottom + 4), title: t('library.artists'), items } });
 }
 
 function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: boolean }) {
+  const t = useT();
   const albumList = useLibrary((s) => s.albumList);
   const artists = useLibrary((s) => s.artists);
   const scrollKey = `lib:${artist ?? ''}`;
@@ -170,7 +176,8 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
   const cardW = cw ? (cw - COL_GAP * (cols - 1)) / cols : MIN_CARD;
   const rowH = Math.round(cardW + TEXT_H);
   const rows = Math.ceil(albums.length / cols);
-  const coverSize = Math.ceil(cardW / 40) * 40;
+  // (the real width, coarsely: Cover picks the thumbnail bucket from it — rounding up by 40 px crossed buckets)
+  const coverSize = Math.round(cardW / 8) * 8;
 
   const v = useVirtualizer({
     count: rows, getScrollElement: () => scrollRef.current, estimateSize: () => rowH, gap: ROW_GAP, overscan: 3, scrollMargin: headH,
@@ -293,30 +300,32 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
       <div ref={headRef} className="lib-head">
         <div className="lib-head-l">
           {artistMenu
-            ? <button className="label lib-artist-pick" aria-haspopup="menu" title="Выбрать исполнителя" onClick={(e) => { e.stopPropagation(); openArtistMenu(e.currentTarget, artist); }}>Исполнители<Icon name="chevronDown" size={12} /></button>
-            : <div className="label">Библиотека</div>}
-          <h1 className="h1 lib-h1">{artist ?? 'Все альбомы'}</h1>
+            ? <button className="label lib-artist-pick" aria-haspopup="menu" title={t('library.pickArtist')} onClick={(e) => { e.stopPropagation(); openArtistMenu(e.currentTarget, artist); }}>{t('library.artists')}<Icon name="chevronDown" size={12} /></button>
+            : <div className="label">{t('library.title')}</div>}
+          <h1 className="h1 lib-h1">{artist ?? t('library.allAlbums')}</h1>
           <div className="lib-meta">
-            {text ? `${albums.length} из ${scoped.length} · ` : ''}{albums.length} {plural(albums.length, ['альбом', 'альбома', 'альбомов'])} · {tracksWord(trackCount)}
+            {text
+              ? t('library.metaFiltered', { n: albums.length, total: scoped.length, albums: t('common.count.albums', { n: albums.length }), tracks: tracksWord(trackCount) })
+              : t('library.meta', { albums: t('common.count.albums', { n: albums.length }), tracks: tracksWord(trackCount) })}
           </div>
         </div>
         <label className="field lib-filter">
           <Icon name="filter" size={14} />
-          <input value={text} placeholder="Фильтр альбомов" spellCheck={false} data-lib-filter
+          <input value={text} placeholder={t('library.filterPlaceholder')} spellCheck={false} data-lib-filter
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && text) { e.preventDefault(); e.stopPropagation(); setText(''); }
               else if (e.key === 'Enter' && albums[0]) { e.preventDefault(); open(albums[0]); }
               else if (e.key === 'ArrowDown' && albums.length) { e.preventDefault(); enterGrid(); }
             }} />
-          {text && <button className="pl-filter-x" title="Сбросить" onClick={() => setText('')}><Icon name="close" size={13} /></button>}
+          {text && <button className="pl-filter-x" title={t('library.clear')} onClick={() => setText('')}><Icon name="close" size={13} /></button>}
         </label>
       </div>
       {albums.length === 0 ? (
         <div className="tt-empty">
-          <div className="tt-empty-t">Ничего не найдено</div>
-          <div className="tt-empty-s">Нет альбомов по запросу «{text}».</div>
-          <button className="btn btn-sm tt-empty-b" onClick={() => setText('')}>Сбросить фильтр</button>
+          <div className="tt-empty-t">{t('library.notFound')}</div>
+          <div className="tt-empty-s">{t('library.notFoundText', { text })}</div>
+          <button className="btn btn-sm tt-empty-b" onClick={() => setText('')}>{t('library.resetFilter')}</button>
         </div>
       ) : (
         <div className="lib-grid" style={{ height: v.getTotalSize() }}>
@@ -348,11 +357,12 @@ const AlbumCard = memo(function AlbumCard({ album: a, size, cur }: { album: Albu
 let cardOrigin: { id: AlbumId; rect: DOMRect; at: number } | null = null;
 
 function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }) {
+  const t = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const version = useLibrary((s) => s.version);
   const rowH = useRowHeight();
-  const meta = useMemo(() => metaLine(listMeta(a.trackIds)), [a.trackIds, version]);
+  const meta = useMemo(() => metaLine(listMeta(a.trackIds)), [a.trackIds, version, t]);
   const base = a.trackIds;
   const order = useMemo(() => base.map((_, i) => i), [base]);
   const sourceId = `album:${a.id}`;
@@ -395,8 +405,8 @@ function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }
 
   return (
     <div className="lib-main" ref={scrollRef} data-dnd-scroll>
-      <button className="btn btn-sm lib-back" onClick={() => setLib({ artist, albumId: null })} title="Назад (Backspace)">
-        <Icon name="chevronLeft" size={15} />{artist ?? 'Все альбомы'}
+      <button className="btn btn-sm lib-back" onClick={() => setLib({ artist, albumId: null })} title={t('library.album.back')}>
+        <Icon name="chevronLeft" size={15} /><span className="ellipsis">{artist == null ? t('library.allAlbums') : artistLabel(artist)}</span>
       </button>
       <div className="alb-head">
         <div className="alb-cover" ref={coverRef}
@@ -404,24 +414,24 @@ function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }
           <Cover coverKey={a.coverKey} size={168} artist={a.artist} album={a.title} year={a.year} />
         </div>
         <div className="alb-info">
-          <div className="label">Альбом{a.year ? ` · ${a.year}` : ''}</div>
-          <h1 className="h1">{a.title}</h1>
-          <div className="lib-meta">
-            <button className="alb-artist" onClick={() => setLib({ artist: a.artist, albumId: null })}>{a.artist}</button> · {meta}
+          <div className="label">{a.year ? t('library.album.labelYear', { year: String(a.year) }) : t('library.album.label')}</div>
+          <h1 className="h1 alb-title" title={a.title}>{a.title}</h1>
+          <div className="lib-meta alb-meta">
+            <button className="alb-artist" onClick={() => setLib({ artist: a.artist, albumId: null })}>{artistLabel(a.artist)}</button> · {meta}
           </div>
           <div className="alb-actions">
-            <button className="btn btn-primary" onClick={() => void playTracks(a.trackIds, startIndex(a.trackIds.length), sourceId, a.title)}><Icon name="playSmall" size={14} />Слушать</button>
-            <button className="btn" onClick={() => void enqueue(a.trackIds)}>В очередь</button>
-            <button className="btn alb-more" onClick={menuUnder} title="Ещё: играть следующим, добавить в плейлист, Авто-EQ альбома…" aria-label="Ещё" aria-haspopup="menu"><Icon name="more" size={16} /></button>
+            <button className="btn btn-primary" onClick={() => void playTracks(a.trackIds, startIndex(a.trackIds.length), sourceId, a.title)}><Icon name="playSmall" size={14} />{t('common.action.listen')}</button>
+            <button className="btn" onClick={() => void enqueue(a.trackIds)}>{t('library.album.toQueue')}</button>
+            <button className="btn alb-more" onClick={menuUnder} title={t('library.album.moreTitle')} aria-label={t('library.album.more')} aria-haspopup="menu"><Icon name="more" size={16} /></button>
           </div>
         </div>
       </div>
-      <div className="alb-list" ref={listRef} tabIndex={0} role="grid" aria-label={`Треки альбома «${a.title}»`} aria-rowcount={base.length} aria-multiselectable
+      <div className="alb-list" ref={listRef} tabIndex={0} role="grid" aria-label={t('library.album.gridLabel', { title: a.title })} aria-rowcount={base.length} aria-multiselectable
         onPointerDown={handlers.onPointerDown} onMouseDown={handlers.onMouseDown} onClick={handlers.onClick}
         onDoubleClick={handlers.onDoubleClick} onContextMenu={handlers.onContextMenu} onKeyDown={handlers.onKeyDown}>
         {base.map((id, i) => (
           <Fragment key={i}>
-            {discs && (i === 0 || discs[i] !== discs[i - 1]) && <div className="label alb-disc" role="presentation">Диск {discs[i]}</div>}
+            {discs && (i === 0 || discs[i] !== discs[i - 1]) && <div className="label alb-disc" role="presentation">{t('library.album.disc', { n: String(discs[i]) })}</div>}
             <AlbumRow i={i} k={i} id={id} sel={sel} />
           </Fragment>
         ))}

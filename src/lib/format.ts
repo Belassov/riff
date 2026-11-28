@@ -1,4 +1,5 @@
 import type { Track } from '@/api/types';
+import { fmtNum, t, t as tr } from '@/i18n';
 
 /** 3:07, 1:02:33 */
 export function formatTime(sec: number): string {
@@ -7,38 +8,17 @@ export function formatTime(sec: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
 }
 
-/** "41 мин", "3 ч 12 мин" */
+/** "41 min", "3 h 12 min" (current UI language) */
 export function formatTotal(sec: number): string {
   const m = Math.round(sec / 60);
-  if (m < 60) return `${m} мин`;
-  return `${Math.floor(m / 60)} ч ${m % 60} мин`;
+  if (m < 60) return t('common.dur.min', { m });
+  return t('common.dur.hmin', { h: Math.floor(m / 60), m: m % 60 });
 }
 
-/** Russian plural: plural(5, ['трек', 'трека', 'треков']) → "треков" */
-export function plural(n: number, forms: [string, string, string]): string {
-  const a = Math.abs(n) % 100, b = a % 10;
-  if (a > 10 && a < 20) return forms[2];
-  if (b > 1 && b < 5) return forms[1];
-  if (b === 1) return forms[0];
-  return forms[2];
-}
-export const tracksWord = (n: number) => `${n.toLocaleString('ru-RU')} ${plural(n, ['трек', 'трека', 'треков'])}`;
-
-/**
- * Genitive after «из / у всех / до / без»: pluralGen(21, ['трека', 'треков']) → "трека", 5 → "треков".
- * (Nominative `plural()` is wrong there: «из 7 842 трека» ✗ → «из 7 842 треков» ✓.)
- */
-export function pluralGen(n: number, forms: [one: string, many: string]): string {
-  const a = Math.abs(n) % 100;
-  return a % 10 === 1 && a !== 11 ? forms[0] : forms[1];
-}
-/** «из 1 трека», «у всех 7 842 треков» — the count + «трек» in the genitive. */
-export const tracksGen = (n: number) => `${n.toLocaleString('ru-RU')} ${pluralGen(n, ['трека', 'треков'])}`;
-/**
- * Count + a short participle / verb that agrees with it: tracksDone(1, 'убран', 'убрано') → «1 трек убран»,
- * 2 → «2 трека убрано», 5 → «5 треков убрано», 21 → «21 трек убран».
- */
-export const tracksDone = (n: number, one: string, many: string) => `${tracksWord(n)} ${plural(n, [one, many, many])}`;
+/** «5 треков», «5 tracks» — the count + «track» in the current language. */
+export const tracksWord = (n: number) => t('common.count.tracks', { n });
+/** «из 7 842 треков» — the form after «из / у всех / без» (Russian genitive); same as `tracksWord` in English. */
+export const tracksGen = (n: number) => t('common.count.tracksGen', { n });
 
 const khz = (sr: number) => { const k = sr / 1000; return Number.isInteger(k) ? String(k) : k.toFixed(1).replace(/\.0$/, ''); };
 const isDsd = (t: Pick<Track, 'codec'>) => t.codec.startsWith('DSD');
@@ -51,14 +31,18 @@ export function formatBadge(t: Pick<Track, 'codec' | 'sampleRate' | 'bitDepth' |
   return `${t.codec} ${t.bitDepth ?? 16}/${khz(t.sampleRate)}`;
 }
 
-/** Long tech line: "FLAC · 24 бит · 96 кГц · стерео" */
+/** Long tech line: "FLAC · 24-bit · 96 kHz · stereo" (current UI language) */
 export function formatTech(t: Pick<Track, 'codec' | 'sampleRate' | 'bitDepth' | 'bitrate' | 'lossless' | 'channels'>): string {
-  const ch = t.channels === 1 ? 'моно' : t.channels === 2 ? 'стерео' : `${t.channels} кан.`;
-  if (!t.sampleRate) return `${t.codec} · файл не читается`;
-  if (isDsd(t)) return `${t.codec} · ${(t.sampleRate / 1e6).toFixed(1)} МГц · ${ch}`;
-  if (!t.lossless) return [t.codec, t.bitrate ? `${t.bitrate} кбит/с` : null, `${khz(t.sampleRate)} кГц`, ch].filter(Boolean).join(' · ');
-  return `${t.codec} · ${t.bitDepth ?? 16} бит · ${khz(t.sampleRate)} кГц · ${ch}`;
+  const ch = t.channels === 1 ? tr('common.ch.mono') : t.channels === 2 ? tr('common.ch.stereo') : tr('common.ch.n', { n: t.channels });
+  if (!t.sampleRate) return `${t.codec} · ${tr('common.tech.unreadable')}`;
+  if (isDsd(t)) return `${t.codec} · ${tr('common.unit.mhz', { v: fmtNum(t.sampleRate / 1e6, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })} · ${ch}`;
+  const rate = tr('common.unit.khz', { v: khzNum(t.sampleRate) });
+  if (!t.lossless) return [t.codec, t.bitrate ? tr('common.unit.kbps', { v: String(t.bitrate) }) : null, rate, ch].filter(Boolean).join(' · ');
+  return `${t.codec} · ${tr('common.unit.bit', { v: String(t.bitDepth ?? 16) })} · ${rate} · ${ch}`;
 }
+
+/** 44.1 → «44,1» (ru) / «44.1» (en); whole kHz without decimals. */
+export const khzNum = (sr: number) => fmtNum(sr / 1000, { maximumFractionDigits: 1 });
 
 export const isHiRes = (t: Pick<Track, 'bitDepth' | 'sampleRate' | 'codec'>) => isDsd(t) || ((t.bitDepth ?? 0) > 16 && t.sampleRate > 88000);
 

@@ -6,11 +6,12 @@ import type { Album, Playlist, Track } from '@/api/types';
 import { SearchIndex } from '@/lib/searchIndex';
 import { useLibrary, type ArtistEntry } from '@/store/library';
 import { usePlaylists } from '@/store/playlists';
-import { allCommands, type Command } from '@/commands/registry';
+import { allCommands, commandSearchText, type Command } from '@/commands/registry';
+import { getLang } from '@/i18n';
 
 let libCache: { version: number; tracks: SearchIndex<Track>; albums: SearchIndex<Album>; artists: SearchIndex<ArtistEntry> } | null = null;
 let plCache: { list: Playlist[]; index: SearchIndex<Playlist> } | null = null;
-let cmdCache: { n: number; index: SearchIndex<Command> } | null = null;
+let cmdCache: { n: number; lang: string; index: SearchIndex<Command> } | null = null;
 
 export function libraryIndexes() {
   const s = useLibrary.getState();
@@ -34,7 +35,9 @@ export function playlistIndex() {
 
 export function commandIndex() {
   const cmds = allCommands().filter((c) => !c.hidden);
-  if (!cmdCache || cmdCache.n !== cmds.length) cmdCache = { n: cmds.length, index: new SearchIndex(cmds, (c) => [c.title, c.keywords ?? '', c.group], [1, 0.7, 0.4]) };
+  // Current language + English (title, keywords): an English word finds a command in every UI language.
+  const lang = getLang();
+  if (!cmdCache || cmdCache.n !== cmds.length || cmdCache.lang !== lang) cmdCache = { n: cmds.length, lang, index: new SearchIndex(cmds, (c) => { const s = commandSearchText(c); return [s.title, s.keywords, s.group, s.english]; }, [1, 0.7, 0.4, 0.6]) };
   return cmdCache.index;
 }
 

@@ -43,9 +43,13 @@ pub async fn set_library_roots(st: S<'_>, roots: Vec<String>) -> R<()> {
         s.lib.set_roots(&roots).map_err(|err| {
             let detail = e(err);
             if detail.contains("own data folder") {
-                format!("Эту папку нельзя добавить в библиотеку: в ней Riff хранит свои данные ({detail})")
+                riff_core::i18n::tr_args(
+                    "library.rootIsDataFolder",
+                    "This folder can't be added to the library: Riff keeps its own data there ({detail})",
+                    &[("detail", &detail)],
+                )
             } else {
-                format!("Не удалось изменить папки библиотеки: {detail}")
+                riff_core::i18n::tr_args("library.rootsFailed", "Couldn't change the library folders: {detail}", &[("detail", &detail)])
             }
         })?;
         // a scan of the old roots is pointless now: stop it; the rescan below runs when it has ended
@@ -369,6 +373,11 @@ pub fn stop(st: S<'_>) {
 #[tauri::command]
 pub fn next(st: S<'_>) {
     st.player.next()
+}
+/// Play entry `index` of `PlayerState.up_next` now (ignored when it is no longer `track_id`).
+#[tauri::command]
+pub fn play_up_next(st: S<'_>, index: usize, track_id: TrackId) {
+    st.player.play_up_next(index, track_id)
 }
 #[tauri::command]
 pub fn prev(st: S<'_>) {
