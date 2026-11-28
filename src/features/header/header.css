@@ -2,8 +2,12 @@
 .hd{position:relative;height:52px;flex:none;display:flex;align-items:center;gap:14px;padding:0 10px 0 16px;border-bottom:1px solid var(--line2);background:var(--s1);min-width:0}
 .hd-mark{font-size:19px;letter-spacing:.01em;white-space:nowrap;display:flex;gap:6px;flex:none}
 .hd-slash{color:var(--acc-fg)}
-.hd-tabs{display:flex;gap:2px;height:100%;flex:none}
-.hd-tab{white-space:nowrap}
+.hd-tabs{position:relative;display:flex;gap:2px;height:100%;flex:none}
+.hd-tab{white-space:nowrap;transition:color var(--dur-2) var(--ease-out)}
+.hd-tabs .hd-tab.active{box-shadow:none}
+/* sliding active-tab underline (Header.tsx useTabInk): 1px wide, scaled to the tab width */
+.hd-ink{position:absolute;left:0;bottom:0;width:1px;height:2px;background:var(--acc);transform-origin:0 0;pointer-events:none;opacity:0}
+.hd-tabs.ink-ready .hd-ink{transition:transform var(--dur-3) var(--ease-out),opacity var(--dur-2)}
 .hd-search{flex:1;max-width:440px;min-width:0;height:34px;margin-left:auto;display:flex;align-items:center;gap:10px;padding:0 8px 0 12px;background:var(--s2);border:1px solid var(--line);border-radius:var(--r);color:var(--mu);cursor:text;font-size:13px;text-align:left}
 .hd-search:hover{border-color:var(--line2)}
 .hd-search .kbd{flex:none}

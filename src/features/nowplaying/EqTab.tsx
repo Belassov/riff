@@ -90,7 +90,12 @@ const EqSliders = memo(function EqSliders() {
               data-band={i}
               className="np-eq-slider"
               title={`${EQ_LABELS[i]} Гц: ${fmtDb(v)} dB · двойной клик — 0`}
-              role="slider" aria-label={`${EQ_FREQS[i]} Гц`} aria-valuemin={EQ_MIN} aria-valuemax={EQ_MAX} aria-valuenow={v}
+              role="slider" tabIndex={0} aria-label={`${EQ_FREQS[i]} Гц`} aria-valuemin={EQ_MIN} aria-valuemax={EQ_MAX} aria-valuenow={v}
+              onKeyDown={(e) => {
+                const d = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? EQ_STEP : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -EQ_STEP : e.key === 'PageUp' ? 3 : e.key === 'PageDown' ? -3 : 0;
+                if (d) { e.preventDefault(); e.stopPropagation(); useEq.getState().setBand(i, v + d); }
+                else if (e.key === 'Home' || e.key === 'End' || e.key === '0') { e.preventDefault(); e.stopPropagation(); useEq.getState().setBand(i, e.key === 'Home' ? EQ_MAX : e.key === 'End' ? EQ_MIN : 0); }
+              }}
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
                 e.currentTarget.setPointerCapture(e.pointerId);

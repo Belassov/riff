@@ -15,6 +15,7 @@ import { normalize } from '@/lib/searchIndex';
 import { useSettings } from '@/store/settings';
 import { closeOverlay, useUi } from '@/store/ui';
 import { commandIndex, libraryIndexes, playlistIndex } from './searchData';
+import { spotifyPaletteItems, usePaletteSpotify, useSpotifyPaletteSearch } from '@/features/spotify/palette';
 import { OverlayFrame } from './shared';
 
 type Mods = { shift: boolean; ctrl: boolean };
@@ -127,7 +128,7 @@ function buildGroups(query: string): Group[] {
   const commands = commandIndex().search(q, 5).map((h) => h.item).filter((c) => c.enabled?.() ?? true).map(commandItem);
   const groups = [
     { name: 'Треки', items: tracks }, { name: 'Альбомы', items: albums }, { name: 'Исполнители', items: artists },
-    { name: 'Плейлисты', items: playlists }, { name: 'Команды', items: commands },
+    { name: 'Плейлисты', items: playlists }, { name: 'Spotify', items: spotifyPaletteItems(q) }, { name: 'Команды', items: commands },
   ].filter((g) => g.items.length);
   // A whole artist/album/playlist name typed exactly («кино») → that group goes first; otherwise fixed order.
   const nq = normalize(q);
@@ -141,7 +142,9 @@ export function Palette() {
   const [active, setActive] = useState(0);
   const version = useLibrary((s) => s.version);
   const plList = usePlaylists((s) => s.list);
-  const groups = useMemo(() => buildGroups(q), [q, version, plList]);
+  useSpotifyPaletteSearch(q);
+  const spLive = usePaletteSpotify((s) => s.result);
+  const groups = useMemo(() => buildGroups(q), [q, version, plList, spLive]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   const sel = Math.min(active, Math.max(0, flat.length - 1));
   const listRef = useRef<HTMLDivElement>(null);

@@ -161,6 +161,8 @@ export interface AudioSettings {
   replayGain: ReplayGainMode;
   /** dB applied when ReplayGain is on. */
   rgPreamp: number;
+  /** dB applied (ReplayGain on) to tracks without any ReplayGain info. */
+  rgPreampNoTags: number;
   /** Clamp gain so peaks never clip. */
   rgPreventClip: boolean;
   gapless: boolean;
@@ -191,11 +193,26 @@ export interface TrackDetails {
   modifiedAt: number;
 }
 
+/** Background loudness analysis (computed ReplayGain for files without RG tags). */
+export interface AnalyzeProgress {
+  running: boolean;
+  /** Tracks analysed / tracks needing analysis (in-library files without ReplayGain tags). */
+  done: number;
+  total: number;
+  /** "Artist — Album" being analysed, null when idle. */
+  currentAlbum: string | null;
+}
+
 /** Events pushed from backend → UI. */
 export interface BackendEvents {
   'player:state': PlayerState;
   'player:viz': VizFrame;
+  /** Structural change (scan, roots, covers setting …). The Tauri backend sends a tiny
+   *  invalidation and src/api/tauri.ts re-fetches getLibrary() — listeners still get the snapshot. */
   'library:changed': LibrarySnapshot;
+  /** Only these tracks changed (play count / last played after a play, ♥). Replace them by id. */
+  'library:patch': { tracks: Track[] };
+  'library:analyze': AnalyzeProgress;
   'library:scan': ScanProgress;
   'playlists:changed': Playlist[];
   /** Files dropped from Explorer / opened via "Open with" were indexed. play=true → backend already started them. */
@@ -220,6 +237,11 @@ export interface Backend {
   coverUrl(coverKey: string, size: number): string;
   /** Peaks 0..1, fixed length (backend decides, ≥ 512). Cached. */
   getWaveform(id: TrackId): Promise<number[]>;
+  /** Prefer stylized custom covers (custom_covers/) — changes cover keys → emits library:changed. */
+  setCustomCovers(on: boolean): Promise<void>;
+  /** Start the loudness analysis pass now (full=true forgets computed values and redoes all). */
+  analyzeLoudness(full?: boolean): Promise<void>;
+  getAnalyzeProgress(): Promise<AnalyzeProgress>;
 
   // ---- playlists ----
   getPlaylists(): Promise<Playlist[]>;
@@ -273,7 +295,8 @@ export interface Backend {
   revealInExplorer(path: string): Promise<void>;
   /** Native title-bar colours (Windows 11 DWM). */
   setWindowChrome(c: { caption: string; text: string; border: string; dark: boolean }): Promise<void>;
-  setMiniMode(on: boolean): Promise<void>;
+  /** Frameless always-on-top mini player (default 400×330 logical px, or `size`); off restores the window. */
+  setMiniMode(on: boolean, size?: { width: number; height: number }): Promise<void>;
   pickFolder(): Promise<string | null>;
 
   on<K extends keyof BackendEvents>(event: K, cb: (payload: BackendEvents[K]) => void): Unsubscribe;

@@ -6,12 +6,15 @@
  * URL flags: ?small=1 → only the 7 demo albums (default generates ~9k tracks for perf testing).
  */
 import type {
-  Album, AudioSettings, Backend, BackendEvents, EqState, LibrarySnapshot, OutputDevice, PlayContext,
+  Album, AnalyzeProgress, AudioSettings, Backend, BackendEvents, EqState, LibrarySnapshot, OutputDevice, PlayContext,
   Playlist, PlayerState, Track, TrackId, VizFrame,
 } from './types';
 import { EQ_PRESETS as PRESETS } from '@/lib/eq';
 
 type Listener = (p: unknown) => void;
+
+/** Non-library tracks other mocks make playable (Spotify mock, negative ids). */
+export const mockExtraTracks = new Map<TrackId, Track>();
 
 const DEMO: Array<{ title: string; artist: string; year: number; fmt: [string, number, number | null]; tracks: Array<[string, number]> }> = [
   { title: 'Hybrid Theory', artist: 'Linkin Park', year: 2000, fmt: ['FLAC', 96000, 24], tracks: [['Papercut', 184], ['One Step Closer', 156], ['With You', 203], ['Points of Authority', 200], ['Crawling', 209], ['Runaway', 184], ['By Myself', 189], ['In the End', 216], ['A Place for My Head', 184], ['Forgotten', 194], ['Cure for the Itch', 157], ['Pushing Me Away', 191]] },
@@ -67,9 +70,15 @@ function buildLibrary(big: boolean): LibrarySnapshot {
 }
 
 export function createMockBackend(): Backend {
-  const big = !new URLSearchParams(location.search).has('small');
-  const lib = buildLibrary(big);
-  const byId = new Map(lib.tracks.map((t) => [t.id, t]));
+  const params = new URLSearchParams(location.search);
+  const big = !params.has('small');
+  // ?empty=1 → first run: no library roots; picking a folder "scans" the demo library in.
+  const empty = params.has('empty');
+  const full = buildLibrary(big);
+  const lib: LibrarySnapshot = empty ? { tracks: [], albums: [], roots: [] } : full;
+  const byId = new Map(full.tracks.map((t) => [t.id, t]));
+  const libGet = byId.get.bind(byId);
+  byId.get = (id: TrackId) => libGet(id) ?? mockExtraTracks.get(id);
   const listeners = new Map<string, Set<Listener>>();
   const emit = <K extends keyof BackendEvents>(k: K, p: BackendEvents[K]) => listeners.get(k)?.forEach((cb) => cb(p));
 
@@ -86,9 +95,10 @@ export function createMockBackend(): Backend {
     { id: 'recent', name: 'Недавно добавленные', kind: 'auto', rule: 'recent', trackIds: [] },
     { id: 'most', name: 'Часто играю', kind: 'auto', rule: 'most-played', trackIds: [] },
   ];
+  if (empty) playlists = playlists.filter((p) => p.kind === 'auto');
 
   let eq: EqState = { enabled: true, preamp: 0, bands: [...PRESETS.Flat], preset: 'Flat' };
-  let audio: AudioSettings = { deviceId: null, mode: 'shared', replayGain: 'album', rgPreamp: 0, rgPreventClip: true, gapless: true, crossfadeMs: 0 };
+  let audio: AudioSettings = { deviceId: null, mode: 'shared', replayGain: 'album', rgPreamp: 0, rgPreampNoTags: 0, rgPreventClip: true, gapless: true, crossfadeMs: 0 };
   const devices: OutputDevice[] = [
     { id: 'default', name: 'Динамики (Realtek Audio)', isDefault: true, exclusiveRates: [44100, 48000, 96000] },
     { id: 'k11', name: 'FiiO K11 R2R', isDefault: false, exclusiveRates: [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000] },
@@ -104,7 +114,7 @@ export function createMockBackend(): Backend {
   const load = (id: TrackId | null, play = true) => {
     st.trackId = id; st.position = 0; st.duration = id ? byId.get(id)!.duration : 0;
     st.status = id ? (play ? 'playing' : 'paused') : 'stopped';
-    if (id) { const t = byId.get(id)!; t.playCount++; t.lastPlayed = Date.now(); }
+    if (id) { const t = byId.get(id)!; t.playCount++; t.lastPlayed = Date.now(); emit('library:patch', { tracks: [structuredClone(t)] }); }
     push();
   };
   const advance = (manual: boolean) => {
@@ -118,18 +128,25 @@ export function createMockBackend(): Backend {
   };
   setInterval(() => { if (st.status === 'playing' && st.trackId && pos() >= st.duration) advance(false); }, 250);
 
-  // synthetic viz (same formula as the design prototype)
+  // synthetic viz shaped like the real engine output (auto-gained bands ≈0.45 mean with beat-driven motion,
+  // 50 ms RMS ≈0.6 that pumps on kicks, sample peak a few dB above): kick on beats, snare on 2/4, hats on 8ths.
   let vizOn = false;
   const viz = () => {
     if (vizOn && st.status === 'playing') {
-      const t = performance.now() / 1000; const bands: number[] = [];
+      const t = performance.now() / 1000, bpm = 124, beat = (t * bpm) / 60;
+      const ph = beat % 1, bar = Math.floor(beat) % 4, eighth = (beat * 2) % 1;
+      const kick = Math.exp(-ph * 7), snare = bar % 2 === 1 ? Math.exp(-ph * 9) : 0, hat = Math.exp(-eighth * 14);
+      const gain = st.muted ? 0 : 1; const bands: number[] = [];
       for (let i = 0; i < 36; i++) {
-        const f = i / 36, env = 0.9 - 0.5 * f, eqg = eq.enabled ? Math.pow(10, eq.bands[Math.min(9, Math.floor(f * 10))] / 30) : 1;
-        const beat = 0.7 + 0.3 * Math.pow(Math.max(0, Math.sin(t * Math.PI * 2.1)), 6) * (f < 0.3 ? 1.4 : 0.5);
-        bands.push(Math.min(1, env * eqg * beat * (0.6 + 0.4 * Math.sin(t * (2.7 + i * 0.41) + i * 1.7) * Math.sin(t * (1.1 + i * 0.13))) * (0.82 + Math.random() * 0.3) * (st.muted ? 0 : 0.35 + 0.65 * st.volume)));
+        const f = i / 35, eqg = eq.enabled ? eq.bands[Math.min(9, Math.floor(f * 10))] / 40 : 0;
+        const body = 0.3 + 0.12 * Math.sin(t * (0.7 + i * 0.05) + i * 0.9) * Math.sin(t * 0.31 + i);
+        const hit = kick * Math.max(0, 1 - f * 3.2) * 0.62 + snare * Math.exp(-((f - 0.5) ** 2) / 0.03) * 0.5 + hat * Math.max(0, f - 0.62) * 1.25;
+        bands.push(Math.max(0, Math.min(1, (body + hit + eqg + (Math.random() - 0.5) * 0.16) * gain)));
       }
-      const l = (0.6 + 0.22 * Math.sin(t * 5.3) + 0.12 * Math.random()) * st.volume, r = (0.6 + 0.22 * Math.sin(t * 5.3 + 1.4) + 0.12 * Math.random()) * st.volume;
-      const frame: VizFrame = { bands, peakL: Math.min(1, l * 1.15), peakR: Math.min(1, r * 1.15), rmsL: l, rmsR: r };
+      const env = 0.5 + 0.18 * kick + 0.08 * snare + 0.04 * Math.sin(t * 0.4);
+      const vol = gain * (0.55 + 0.45 * st.volume);
+      const l = Math.min(1, (env + (Math.random() - 0.5) * 0.06) * vol), r = Math.min(1, (env + 0.02 * Math.sin(t * 3.1) + (Math.random() - 0.5) * 0.06) * vol);
+      const frame: VizFrame = { bands, peakL: Math.min(1, l + 0.16 + 0.12 * kick), peakR: Math.min(1, r + 0.16 + 0.12 * kick), rmsL: l, rmsR: r };
       emit('player:viz', frame);
     }
     requestAnimationFrame(viz);
@@ -137,6 +154,14 @@ export function createMockBackend(): Backend {
   requestAnimationFrame(viz);
 
   const ok = async () => { };
+  let analyze: AnalyzeProgress = { running: false, done: 0, total: 0, currentAlbum: null };
+  const scan = async () => {
+    if (!lib.roots.length) return;
+    const total = full.tracks.length;
+    for (let d = 0; d <= total; d += Math.ceil(total / 20)) { emit('library:scan', { phase: 'reading', done: d, total, currentPath: full.tracks[Math.min(d, total - 1)].path }); await new Promise((r) => setTimeout(r, 60)); }
+    if (!lib.tracks.length) { lib.tracks = full.tracks; lib.albums = full.albums; emit('library:changed', structuredClone(lib)); }
+    emit('library:scan', { phase: 'done', done: total, total, currentPath: null });
+  };
   const plChanged = () => emit('playlists:changed', structuredClone(playlists));
   let uiState: unknown = null;
   try { uiState = JSON.parse(localStorage.getItem('riff-ui') ?? 'null'); } catch { /* ignore */ }
@@ -144,15 +169,18 @@ export function createMockBackend(): Backend {
   return {
     kind: 'mock',
     getLibrary: async () => structuredClone(lib),
-    setLibraryRoots: async (roots) => { lib.roots = roots; },
-    rescan: async () => {
-      const total = lib.tracks.length;
-      for (let d = 0; d <= total; d += Math.ceil(total / 20)) { emit('library:scan', { phase: 'reading', done: d, total, currentPath: lib.tracks[Math.min(d, total - 1)].path }); await new Promise((r) => setTimeout(r, 60)); }
-      emit('library:scan', { phase: 'done', done: total, total, currentPath: null });
-    },
+    // Like the real backend: changing roots restarts the watcher and starts an incremental scan.
+    setLibraryRoots: async (roots) => { lib.roots = roots; void scan(); },
+    rescan: async () => scan(),
     importPaths: async () => [],
     getTrackDetails: async (id) => { const t = byId.get(id)!; return { track: t, tags: { ARTIST: [t.artist], TITLE: [t.title], ALBUM: [t.album], DATE: [String(t.year ?? '')] }, fileSize: 31_457_280, modifiedAt: Date.now() }; },
-    setLoved: async (id, loved) => { byId.get(id)!.loved = loved; emit('library:changed', structuredClone(lib)); },
+    setLoved: async (id, loved) => { const t = byId.get(id)!; t.loved = loved; emit('library:patch', { tracks: [structuredClone(t)] }); },
+    setCustomCovers: ok,
+    analyzeLoudness: async () => {
+      const total = 120;
+      for (let d = 0; d <= total; d += 12) { analyze = { running: d < total, done: d, total, currentAlbum: d < total ? 'Linkin Park — Hybrid Theory' : null }; emit('library:analyze', analyze); await new Promise((r) => setTimeout(r, 150)); }
+    },
+    getAnalyzeProgress: async () => analyze,
     coverUrl: () => '',
     getWaveform: async (id) => { const r = rng(id * 977); let v = 0.5; return Array.from({ length: 800 }, (_, i) => { v += (r() - 0.5) * 0.35; v = Math.max(0.15, Math.min(1, v)); return Math.min(1, v * (0.55 + 0.45 * Math.sin(i / 60) ** 2)); }); },
 

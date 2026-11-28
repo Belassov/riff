@@ -10,6 +10,11 @@ const openAlbum = () => { const id = useUi.getState().library.albumId; return id
 
 registerCommands([
   {
+    id: 'library.focusFilter', title: 'Фильтр альбомов', group: 'Библиотека', keys: ['Ctrl+F'], keywords: 'найти поиск filter',
+    enabled: () => inLibrary() && useUi.getState().library.albumId == null,
+    run: () => { const el = document.querySelector<HTMLInputElement>('input[data-lib-filter]'); el?.focus(); el?.select(); },
+  },
+  {
     id: 'library.back', title: 'Библиотека: назад', group: 'Библиотека', keys: ['Backspace', 'Alt+ArrowLeft'],
     enabled: () => { const l = useUi.getState().library; return inLibrary() && (l.albumId != null || l.artist != null); },
     run: () => {

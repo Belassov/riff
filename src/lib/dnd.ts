@@ -36,6 +36,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { PlaylistId, TrackId } from '@/api/types';
 import { getTrack } from '@/store/library';
 import { tracksWord } from './format';
+import { motionOn } from './motion';
 
 export type DragPayload =
   | { kind: 'tracks'; trackIds: TrackId[]; fromPlaylistId?: PlaylistId; fromIndices?: number[] }
@@ -100,6 +101,11 @@ function makeGhost(text: string): HTMLDivElement {
     boxShadow: '0 8px 24px rgba(0,0,0,.3)', willChange: 'transform',
   } satisfies Partial<CSSStyleDeclaration>);
   document.body.appendChild(g);
+  // Lift: the ghost scales up a touch and its shadow deepens (independent `scale`, so moves stay on `transform`).
+  if (motionOn()) g.animate(
+    [{ opacity: 0, scale: '0.96', boxShadow: '0 2px 6px rgba(0,0,0,.2)' }, { opacity: 1, scale: '1.03', boxShadow: '0 12px 30px rgba(0,0,0,.35)' }],
+    { duration: 140, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' },
+  );
   return g;
 }
 

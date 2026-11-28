@@ -21,6 +21,9 @@ export function createTauriBackend(): Backend {
     // Served by the custom `riff` URI scheme registered in src-tauri (Windows form: http://riff.localhost/...).
     coverUrl: (coverKey, size) => `http://riff.localhost/cover/${encodeURIComponent(coverKey)}?s=${Math.round(size)}`,
     getWaveform: (id) => call('get_waveform', { id }),
+    setCustomCovers: (on) => call('set_custom_covers', { on }),
+    analyzeLoudness: (full = false) => call('analyze_loudness', { full }),
+    getAnalyzeProgress: () => call('get_analyze_progress'),
 
     getPlaylists: () => call('get_playlists'),
     createPlaylist: (name, trackIds) => call('create_playlist', { name, trackIds }),
@@ -61,11 +64,25 @@ export function createTauriBackend(): Backend {
     saveUiState: (state) => call('save_ui_state', { state }),
     revealInExplorer: (path) => call('reveal_in_explorer', { path }),
     setWindowChrome: (c) => call('set_window_chrome', { chrome: c }),
-    setMiniMode: (on) => call('set_mini_mode', { on }),
+    setMiniMode: (on, size) => call('set_mini_mode', { on, width: size?.width ?? null, height: size?.height ?? null }),
     pickFolder: () => call('pick_folder'),
 
     on: (event, cb) => {
       let un: (() => void) | null = null; let dead = false;
+      if (event === 'library:changed') {
+        // The backend only says "invalidated" (a 2.7 MB event payload would be eval'd as script);
+        // pull the snapshot over the IPC channel instead, coalescing bursts into one fetch.
+        let busy = false, again = false;
+        const pull = async () => {
+          if (busy) { again = true; return; }
+          busy = true;
+          try {
+            do { again = false; const s = await call<BackendEvents['library:changed']>('get_library'); if (!dead) (cb as (p: BackendEvents['library:changed']) => void)(s); } while (again && !dead);
+          } catch (err) { console.warn('get_library failed', err); } finally { busy = false; }
+        };
+        listen('library:invalidated', () => void pull()).then((u) => { if (dead) u(); else un = u; });
+        return () => { dead = true; un?.(); };
+      }
       listen<BackendEvents[typeof event]>(event, (e) => cb(e.payload)).then((u) => { if (dead) u(); else un = u; });
       return () => { dead = true; un?.(); };
     },

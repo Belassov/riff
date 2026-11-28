@@ -56,6 +56,32 @@ export function useSelected(sel: Selection, key: number): boolean {
   return useSyncExternalStore(sub, () => sel.has(key));
 }
 
+/**
+ * Carry row keys (indices) of `prev` over to `next` when a list's contents change underneath the
+ * selection (undo, a drop from elsewhere, a library refresh of an auto playlist …).
+ * A key stays put when the same track is still at that index; otherwise it moves to the first
+ * unclaimed occurrence of its track in `next` (duplicates are matched one-to-one). Tracks that are
+ * gone are dropped. Result is ascending.
+ */
+export function remapKeys<T>(prev: readonly T[], next: readonly T[], keys: Iterable<number>): number[] {
+  const out = new Set<number>(); const moved: T[] = [];
+  for (const k of keys) {
+    if (k < 0 || k >= prev.length) continue;
+    if (next[k] === prev[k] && !out.has(k)) out.add(k); else moved.push(prev[k]);
+  }
+  if (moved.length) {
+    const want = new Map<T, number>();
+    for (const id of moved) want.set(id, (want.get(id) ?? 0) + 1);
+    for (let i = 0; i < next.length && want.size; i++) {
+      const n = want.get(next[i]);
+      if (n === undefined || out.has(i)) continue;
+      out.add(i);
+      if (n > 1) want.set(next[i], n - 1); else want.delete(next[i]);
+    }
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
 /** Keys between visible positions a..b inclusive. */
 export function rangeKeys(order: number[], a: number, b: number): number[] {
   if (a < 0 || b < 0) return [];
@@ -65,19 +91,20 @@ export function rangeKeys(order: number[], a: number, b: number): number[] {
 
 /**
  * Move the items at `indices` so they land, in their original relative order, at the boundary
- * `insertAt` (0..list.length, measured in the ORIGINAL list). Returns the new list and the new
- * indices of the moved items (contiguous).
+ * `insertAt` (0..list.length, measured in the ORIGINAL list). Returns the new list, the new
+ * indices of the moved items (contiguous) and `from[j]` = original index of the item now at j
+ * (used to glide rows into place after a drop).
  */
-export function moveIndices<T>(list: T[], indices: number[], insertAt: number): { list: T[]; indices: number[] } {
+export function moveIndices<T>(list: T[], indices: number[], insertAt: number): { list: T[]; indices: number[]; from: number[] } {
   const pick = new Set(indices.filter((i) => i >= 0 && i < list.length));
   const moved = [...pick].sort((a, b) => a - b);
   let at = Math.max(0, Math.min(list.length, insertAt));
-  const rest: T[] = [];
+  const rest: number[] = [];
   for (let i = 0; i < list.length; i++) {
-    if (pick.has(i)) { if (i < insertAt) at--; } else rest.push(list[i]);
+    if (pick.has(i)) { if (i < insertAt) at--; } else rest.push(i);
   }
-  const out = [...rest.slice(0, at), ...moved.map((i) => list[i]), ...rest.slice(at)];
-  return { list: out, indices: moved.map((_, j) => at + j) };
+  const from = [...rest.slice(0, at), ...moved, ...rest.slice(at)];
+  return { list: from.map((i) => list[i]), indices: moved.map((_, j) => at + j), from };
 }
 
 /** Insert `items` at boundary `at`. */

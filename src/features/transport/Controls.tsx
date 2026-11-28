@@ -20,8 +20,9 @@ export const PlayControls = memo(function PlayControls({ variant = 'main', shuff
         </button>
       )}
       <button className="icon-btn tr-btn tr-skip" title="Предыдущий (Ctrl ←)" onClick={() => void api.prev()}><Icon name="prev" size={20} /></button>
-      <button className="tr-play" title="Воспроизведение / пауза (Пробел)" aria-label={playing ? 'Пауза' : 'Воспроизведение'} onClick={() => void togglePlay()}>
-        <Icon name={playing ? 'pause' : 'play'} size={20} />
+      <button className={`tr-play ${playing ? 'is-playing' : ''}`} title="Воспроизведение / пауза (Пробел)" aria-label={playing ? 'Пауза' : 'Воспроизведение'} onClick={() => void togglePlay()}>
+        {/* both glyphs stay mounted: crossfade + rotate/scale morph (transport.css) */}
+        <span className="tr-pp" aria-hidden><Icon name="play" size={20} className="tr-pp-play" /><Icon name="pause" size={20} className="tr-pp-pause" /></span>
       </button>
       <button className="icon-btn tr-btn tr-skip" title="Следующий (Ctrl →)" onClick={() => void api.next()}><Icon name="next" size={20} /></button>
       {shuffleRepeat && (

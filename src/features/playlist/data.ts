@@ -2,40 +2,51 @@
  * Derived playlist data shared by the sidebar, playlist view and library (memoized, identity-stable).
  */
 import { useMemo } from 'react';
-import type { Album, Playlist, PlaylistId, TrackId } from '@/api/types';
+import type { Album, Playlist, PlaylistId, Track, TrackId } from '@/api/types';
 import { useLibrary } from '@/store/library';
 import { resolvePlaylistIds } from '@/store/playlists';
 import { formatBadge, formatTotal, tracksWord } from '@/lib/format';
 import { sameList } from './selection';
 
 const EMPTY: TrackId[] = [];
-const cache = new Map<PlaylistId, { key: string; version: number; src: TrackId[] | null; ids: TrackId[] }>();
+const cache = new Map<PlaylistId, { key: string; stamp: string; src: TrackId[] | null; ids: TrackId[] }>();
+
+/** Auto rules whose contents depend on play statistics (re-resolved on `statsVersion` too). */
+const STATS_RULES = new Set(['most-played', 'forgotten']);
+const usesStats = (p: Playlist) => p.kind === 'auto' && STATS_RULES.has(p.rule ?? '');
 
 /**
- * Track ids of a playlist. Auto playlists are resolved from the library (cached per library version);
- * normal playlists keep a stable array identity while their contents are unchanged (the backend
- * re-sends cloned lists on every change, which must not re-sort / re-render the table).
+ * Track ids of a playlist. Auto playlists are resolved from the library (cached per library version,
+ * plus statsVersion for play-count rules); normal playlists keep a stable array identity while their
+ * contents are unchanged (the backend re-sends cloned lists on every change, which must not re-sort /
+ * re-render the table). Identical re-resolved contents also keep the old array.
  */
-export function playlistIds(p: Playlist, version: number): TrackId[] {
+export function playlistIds(p: Playlist): TrackId[] {
   const c = cache.get(p.id);
   if (p.kind === 'normal') {
     if (c && c.key === 'normal' && c.src && sameList(c.src, p.trackIds)) { c.src = p.trackIds; return c.ids; }
-    cache.set(p.id, { key: 'normal', version, src: p.trackIds, ids: p.trackIds });
+    cache.set(p.id, { key: 'normal', stamp: '', src: p.trackIds, ids: p.trackIds });
     return p.trackIds;
   }
+  const { version, statsVersion } = useLibrary.getState();
   const key = `auto:${p.rule ?? ''}`;
-  if (c && c.key === key && c.version === version) return c.ids;
-  const ids = resolvePlaylistIds(p);
-  cache.set(p.id, { key, version, src: null, ids });
+  const stamp = usesStats(p) ? `${version}.${statsVersion}` : `${version}`;
+  if (c && c.key === key && c.stamp === stamp) return c.ids;
+  let ids = resolvePlaylistIds(p);
+  if (c && c.key === key && sameList(c.ids, ids)) ids = c.ids;
+  cache.set(p.id, { key, stamp, src: null, ids });
   return ids;
 }
 
 export function usePlaylistIds(p: Playlist | undefined): TrackId[] {
   const version = useLibrary((s) => s.version);
-  return useMemo(() => (p ? playlistIds(p, version) : EMPTY), [p, version]);
+  const stats = useLibrary((s) => (p && usesStats(p) ? s.statsVersion : 0));
+  return useMemo(() => (p ? playlistIds(p) : EMPTY), [p, version, stats]);
 }
 
 const metaCache = new WeakMap<TrackId[], { version: number; meta: ListMeta }>();
+const badgeCache = new WeakMap<Track, string>();
+const badgeOf = (t: Track) => { let b = badgeCache.get(t); if (b === undefined) { b = formatBadge(t); badgeCache.set(t, b); } return b; };
 export interface ListMeta { count: number; seconds: number; format: string }
 
 /** Count, total duration and the dominant format badge («FLAC 24/96»). Cached per ids array + library version. */
@@ -46,7 +57,7 @@ export function listMeta(ids: TrackId[]): ListMeta {
   for (const id of ids) {
     const t = tracks.get(id); if (!t) continue;
     seconds += t.duration;
-    const b = formatBadge(t); fmts.set(b, (fmts.get(b) ?? 0) + 1);
+    const b = badgeOf(t); fmts.set(b, (fmts.get(b) ?? 0) + 1);
   }
   let format = '', best = 0;
   for (const [f, n] of fmts) if (n > best) { best = n; format = f; }

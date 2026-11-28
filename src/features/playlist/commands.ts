@@ -3,14 +3,11 @@
  * mounted track list (playlist table or album page) — see trackList.ts `getActiveList()` —
  * and only when focus is in that list (or nowhere), so they never fire in the sidebar/inputs.
  */
-import { api } from '@/api';
-import { playTracks } from '@/actions';
+import { playPlaylist } from '@/actions';
 import { registerCommands } from '@/commands/registry';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
-import { playlistIds } from './data';
-import { useLibrary } from '@/store/library';
 import { getActiveList, listHasFocus } from './trackList';
 
 /** No menu / modal / overlay on top (they own the keyboard then). */
@@ -20,11 +17,9 @@ const L = () => getActiveList()!;
 const inPlaylistView = () => useSettings.getState().view === 'playlist';
 const activePlaylist = () => usePlaylists.getState().byId(useUi.getState().activePlaylistId);
 
+/** Play the open playlist in its displayed order; `shuffle` turns shuffle on, otherwise the mode is kept. */
 async function playActive(shuffle: boolean) {
-  const p = activePlaylist(); if (!p) return;
-  const ids = playlistIds(p, useLibrary.getState().version); if (!ids.length) return;
-  if (shuffle) await api.setShuffle(true);
-  await playTracks(ids, shuffle ? Math.floor(Math.random() * ids.length) : 0, p.id, p.name);
+  const p = activePlaylist(); if (p) await playPlaylist(p.id, shuffle || undefined);
 }
 
 registerCommands([

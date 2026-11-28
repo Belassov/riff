@@ -2,9 +2,40 @@
  * Shared building blocks for overlay layers: backdrop + focus trap + focus return, toggles, segments, sliders.
  * Motion rule (DESIGN_BRIEF §4.5 + task): overlays appear with a 120 ms opacity fade only.
  */
-import { useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react';
 import { Icon } from '@/components/Icon';
+import { motionOn } from '@/lib/motion';
 import { closeOverlay } from '@/store/ui';
+
+/** A motion token (`--dur-2` …) in ms; 0 when motion is off (settings / prefers-reduced-motion). */
+export function motionMs(token: '--dur-1' | '--dur-2' | '--dur-3' | '--dur-4'): number {
+  if (!motionOn()) return 0;
+  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token));
+  return Number.isFinite(v) ? v : 0;
+}
+
+/**
+ * Keep the last non-null `value` rendered for an exit animation (`--dur-2`) after it becomes null.
+ * Interruptible: a new non-null value shows immediately (no waiting for the exit to finish).
+ */
+export function usePresence<T>(value: T | null): { shown: T | null; leaving: boolean; gen: number } {
+  const [st, setSt] = useState<{ shown: T | null; leaving: boolean; gen: number }>({ shown: value, leaving: false, gen: 0 });
+  // Reopening during the exit → a fresh instance (`gen` is meant as a React key), not the fading one.
+  if (value !== null && (st.shown !== value || st.leaving)) setSt({ shown: value, leaving: false, gen: st.gen + 1 });
+  else if (value === null && st.shown !== null && !st.leaving) setSt({ ...st, leaving: true });
+  useEffect(() => {
+    if (!st.leaving) return;
+    const ms = motionMs('--dur-2');
+    const done = () => setSt((cur) => (cur.leaving ? { shown: null, leaving: false, gen: cur.gen } : cur));
+    if (!ms) { done(); return; }
+    const id = setTimeout(done, ms);
+    return () => clearTimeout(id);
+  }, [st.leaving]);
+  return st;
+}
+
+/** True inside an overlay that is playing its exit animation (set by the presence wrapper). */
+export const LeavingContext = createContext(false);
 
 const FOCUSABLE = 'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),a[href]';
 
@@ -21,7 +52,11 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement | null>) {
       (auto ?? el).focus({ preventScroll: true });
       if (auto instanceof HTMLInputElement) auto.select();
     }
-    return () => { if (prev && prev.isConnected) prev.focus({ preventScroll: true }); };
+    return () => {
+      // Give focus back only if nobody took it meanwhile (the surface is inert while it fades out).
+      const a = document.activeElement;
+      if (prev && prev.isConnected && (!a || a === document.body || el?.contains(a))) prev.focus({ preventScroll: true });
+    };
   }, [ref]);
 }
 
@@ -57,10 +92,12 @@ interface FrameProps {
 export function OverlayFrame({ align, width, className, label, children, onClose = closeOverlay, z, style }: FrameProps) {
   const ref = useRef<HTMLDivElement>(null);
   const downOnBackdrop = useRef(false);
+  const leaving = useContext(LeavingContext);
   useFocusTrap(ref);
   return (
     <div
-      className={`ov-backdrop ov-${align}`}
+      className={`ov-backdrop ov-${align} ${leaving ? 'ov-leaving' : ''}`}
+      inert={leaving}
       style={z ? { zIndex: z } : undefined}
       onPointerDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }}
       onClick={(e) => { if (e.target === e.currentTarget && downOnBackdrop.current) onClose(); }}

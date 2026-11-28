@@ -46,7 +46,7 @@ export function RightPanel() {
           <button className="np-action" onClick={() => openOverlay('eq')}>Развернуть</button>
         )}
       </div>
-      <div className="np-body">{tab === 'queue' ? <QueueTab /> : <EqTab />}</div>
+      <div className="np-body" key={tab}>{tab === 'queue' ? <QueueTab /> : <EqTab />}</div>
     </div>
   );
 }
@@ -70,11 +70,11 @@ const NowPlayingInfo = memo(function NowPlayingInfo() {
   return (
     <>
       {showCover && (
-        <button className="np-cover" title="Перейти к играющему (Ctrl J)" onClick={goToPlaying}>
+        <button key={t.coverKey ?? `ph:${t.albumId}`} className="np-cover" title="Перейти к играющему (Ctrl J)" onClick={goToPlaying}>
           <Cover fluid coverKey={t.coverKey} size={coverSize} artist={t.artist} album={t.album} year={t.year} />
         </button>
       )}
-      <div className="np-meta">
+      <div className="np-meta" key={t.id}>
         <div className="np-title ellipsis" title={t.title}>{t.title}</div>
         <div className="np-sub ellipsis" title={`${t.artist} — ${t.album}`}>{t.artist} — {t.album}</div>
         <div className="np-tech mono ellipsis">{formatTech(t)}</div>

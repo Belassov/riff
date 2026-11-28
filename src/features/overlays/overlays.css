@@ -2,10 +2,24 @@
  * Sizes follow the design prototype (Foobar2000 Player.dc.html, overlay markup). Motion: 120 ms opacity fade only. */
 
 @keyframes ovFade{from{opacity:0}to{opacity:1}}
-@keyframes toastLife{0%{opacity:0}5%{opacity:1}92%{opacity:1}100%{opacity:0}}
+/* motion (tokens: src/styles/motion.css): in = --dur-3 ease-out, out = --dur-2 (exits faster than entrances) */
+@keyframes ovIn{from{opacity:0;transform:translateY(6px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes ovOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(4px) scale(.97)}}
+@keyframes ovInRight{from{transform:translateX(100%)}to{transform:none}}
+@keyframes ovOutRight{from{transform:none}to{transform:translateX(100%)}}
+@keyframes cmIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+@keyframes cmSubIn{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+@keyframes cmSubInR{from{opacity:0;transform:translateX(6px)}to{opacity:1;transform:none}}
+@keyframes toastIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes toastOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(10px)}}
 
 /* ---------- frame ---------- */
-.ov-backdrop{position:fixed;inset:0;z-index:60;background:var(--ov);display:flex;animation:ovFade .12s ease-out}
+.ov-backdrop{position:fixed;inset:0;z-index:60;background:var(--ov);display:flex;animation:ovFade var(--dur-3) var(--ease-out) both}
+.ov-center>.ov-surface,.ov-top>.ov-surface{animation:ovIn var(--dur-3) var(--ease-out) both}
+.ov-right>.ov-surface{animation:ovInRight var(--dur-3) var(--ease-out) both}
+.ov-backdrop.ov-leaving{animation:riffFadeOut var(--dur-2) var(--ease-in-out) both;pointer-events:none}
+.ov-leaving.ov-center>.ov-surface,.ov-leaving.ov-top>.ov-surface{animation:ovOut var(--dur-2) var(--ease-in-out) both}
+.ov-leaving.ov-right>.ov-surface{animation:ovOutRight var(--dur-2) var(--ease-in-out) both}
 .ov-center{align-items:center;justify-content:center;padding:16px}
 .ov-top{justify-content:center;align-items:flex-start;padding:11vh 16px 16px}
 .ov-right{justify-content:flex-end}
@@ -20,7 +34,7 @@
 
 /* ---------- switch / toggle row / segment / hslider ---------- */
 .ov-switch{width:36px;height:20px;border-radius:10px;background:var(--s3);position:relative;display:block;flex:none;cursor:pointer}
-.ov-switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:var(--mu);transition:left .15s}
+.ov-switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:var(--mu);transition:left var(--dur-2) var(--ease-spring),background-color var(--dur-1)}
 .ov-switch.on{background:var(--acc)}
 .ov-switch.on::after{left:18px;background:var(--acc-ink)}
 .ov-switch:disabled{opacity:.45;cursor:default}
@@ -44,7 +58,7 @@
 .pal-input::placeholder{color:var(--mu)}
 .pal-list{overflow:auto;padding:6px 0 8px;min-height:0;flex:1}
 .pal-group{padding:10px 16px 4px;font-size:10.5px}
-.pal-row{display:flex;align-items:center;gap:12px;margin:0 6px;padding:7px 10px;border-radius:var(--r);cursor:pointer}
+.pal-row{display:flex;align-items:center;gap:12px;margin:0 6px;padding:7px 10px;border-radius:var(--r);cursor:pointer;animation:riffFadeIn var(--dur-2) var(--ease-out) both;transition:background-color var(--dur-1) var(--ease-out)}
 .pal-row.on{background:var(--sel)}
 .pal-thumb{width:30px!important;height:30px!important;flex:none;border-radius:var(--r);padding:3px!important}
 /* note: .cover-ph padding is 8% of the PARENT width, which blows up small covers in wide rows */
@@ -91,6 +105,10 @@
 .eq-knob{position:absolute;left:50%;width:28px;height:12px;margin:-6px 0 0 -14px;background:var(--acc);border-radius:var(--r);box-shadow:0 0 0 2px var(--s1)}
 .eq-slider:focus-visible .eq-knob{box-shadow:0 0 0 2px var(--s1),0 0 0 3px var(--tx)}
 .eq-slider.neutral .eq-fill,.eq-slider.neutral .eq-knob{background:var(--tx)}
+/* knob/fill spring to a new value (double-click reset, preset change); no lag while dragging (:active) */
+.eq-knob{transition:top var(--dur-3) var(--ease-spring)}
+.eq-fill{transition:top var(--dur-3) var(--ease-out),height var(--dur-3) var(--ease-out)}
+.eq-slider:active .eq-knob,.eq-slider:active .eq-fill{transition:none}
 .eq-slider.neutral .eq-knob{width:26px;margin-left:-13px}
 .eq-off .eq-fill,.eq-off .eq-knob{background:var(--mu)}
 .eq-off .eq-curve-fill{fill:var(--mu)}
@@ -111,7 +129,7 @@
 .drawer-styles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .drawer-style{display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid var(--line);background:var(--s2);border-radius:var(--r);text-align:left}
 .drawer-style:hover{border-color:var(--line2)}
-.drawer-style.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.drawer-style.on{border-color:var(--acc-fg);box-shadow:0 0 0 1px var(--acc-fg)}
 .drawer-swatch{display:flex;height:22px;border-radius:2px;overflow:hidden}
 .drawer-swatch i{flex:1;display:block}
 .drawer-style-name{font-size:12.5px;font-weight:600;color:var(--tx)}
@@ -203,7 +221,9 @@
 
 /* ---------- context menu (§3.4) ---------- */
 .cm-layer{position:fixed;inset:0;z-index:70;pointer-events:none}
-.cm{position:fixed;padding:6px;display:flex;flex-direction:column;pointer-events:auto;outline:none;animation:ovFade .12s ease-out;max-height:calc(100vh - 16px)}
+.cm{position:fixed;padding:6px;display:flex;flex-direction:column;pointer-events:auto;outline:none;animation:cmIn var(--dur-2) var(--ease-out) both;max-height:calc(100vh - 16px)}
+.cm.cm-sub{animation-name:cmSubIn}
+.cm.cm-sub.from-right{animation-name:cmSubInR}
 .cm-title{padding:6px 10px 8px;margin-bottom:4px;border-bottom:1px solid var(--line);font-size:12px;color:var(--mu);flex:none}
 .cm-label{padding:10px 10px 4px;font-size:10.5px;flex:none}
 .cm-scroll{max-height:240px;overflow-y:auto;display:flex;flex-direction:column;flex:0 1 auto;min-height:0}
@@ -232,7 +252,7 @@
 /* ---------- toasts ---------- */
 .toasts{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:80;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;max-width:92vw}
 .toasts.mini{bottom:16px}
-.toast{display:flex;align-items:center;gap:14px;padding:10px 14px;min-height:42px;background:var(--tx);color:var(--bg);border-radius:var(--r);box-shadow:0 12px 36px rgba(0,0,0,.3);font-size:13px;font-weight:600;white-space:nowrap;max-width:92vw;pointer-events:auto;animation:toastLife 2.8s linear forwards}
+.toast{display:flex;align-items:center;gap:14px;padding:10px 14px;min-height:42px;background:var(--tx);color:var(--bg);border-radius:var(--r);box-shadow:0 12px 36px rgba(0,0,0,.3);font-size:13px;font-weight:600;white-space:nowrap;max-width:92vw;pointer-events:auto;animation:toastIn var(--dur-3) var(--ease-out) both,toastOut var(--dur-2) var(--ease-in-out) calc(2800ms - var(--dur-2)) forwards}
 .toast:has(.toast-btn){padding-right:10px}
 .toast-btn{height:26px;padding:0 10px;border:1px solid var(--bg);color:var(--bg);border-radius:var(--r);font-size:12px;font-weight:700;flex:none}
 .toast-btn:hover{background:var(--bg);color:var(--tx)}
@@ -258,3 +278,7 @@
   .det-cols{grid-template-columns:1fr}
   .pal-foot span:nth-child(3),.pal-foot span:nth-child(4){display:none}
 }
+
+/* Toasts carry their whole lifetime in the animation; with motion off just show them (the store removes them). */
+:root[data-motion="off"] .toast{animation:none!important}
+@media (prefers-reduced-motion: reduce){.toast{animation:none!important}}

@@ -69,6 +69,14 @@ function trackEntries(req: MenuRequest): { title: string; entries: Entry[] } {
   const title = tracks.length === 1 ? `${first.artist} — ${first.title}` : `${tracksWord(tracks.length)}${sameAlbum && first ? ` · ${first.album}` : ''}`;
   const from = req.fromPlaylistId ? usePlaylists.getState().byId(req.fromPlaylistId) : undefined;
   const allLoved = tracks.length > 0 && tracks.every((t) => t.loved);
+  if (ids.some((id) => id < 0)) {
+    // Spotify tracks (negative ids): playback + queue only — no local file, tags or local playlists.
+    return { title, entries: [
+      { t: 'item', label: 'Играть', hint: 'Enter', run: () => void playSelection(req, ids) },
+      { t: 'item', label: 'Играть следующим', run: () => void A.playNext(ids) },
+      { t: 'item', label: 'В очередь', hint: '+', run: () => void A.enqueue(ids) },
+    ] };
+  }
   const entries: Entry[] = [
     { t: 'item', label: 'Играть', hint: 'Enter', run: () => void playSelection(req, ids) },
     { t: 'item', label: 'Играть следующим', run: () => void A.playNext(ids) },
@@ -166,7 +174,7 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
   anchor?: DOMRect;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; origin: string } | null>(null);
   const [active, setActive] = useState(-1);
   const [sub, setSub] = useState<{ i: number; rect: DOMRect; focus: boolean } | null>(null);
   const items = entries.map((e, i) => (isItem(e) ? i : -1)).filter((i) => i >= 0);
@@ -178,7 +186,11 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
     if (anchor) { left = anchor.right - 2; top = anchor.top - 7; if (left + w > vw - M) left = anchor.left - w + 2; }
     else if (left + w > vw - M) left = Math.max(M, x - w);
     if (top + h > vh - M) top = anchor ? vh - M - h : Math.max(M, y - h);
-    setPos({ left: Math.max(M, Math.min(left, vw - w - M)), top: Math.max(M, top) });
+    const L = Math.max(M, Math.min(left, vw - w - M)), T = Math.max(M, top);
+    // Grow from the corner nearest the cursor / parent item (flips with the menu).
+    const ox = anchor ? (L < anchor.left ? 'right' : 'left') : (L + w / 2 < x ? 'right' : 'left');
+    const oy = anchor ? 'top' : (T + h / 2 < y ? 'bottom' : 'top');
+    setPos({ left: L, top: T, origin: `${oy} ${ox}` });
     if (autoFocus) el.focus({ preventScroll: true });
   }, [x, y, anchor, autoFocus]);
 
@@ -231,7 +243,7 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
     // Root Esc bubbles to the global app.escape command (closes the menu).
   };
 
-  const style: CSSProperties = pos ? { left: pos.left, top: pos.top, width: W } : { left: x, top: y, width: W, visibility: 'hidden' };
+  const style: CSSProperties = pos ? { left: pos.left, top: pos.top, width: W, transformOrigin: pos.origin } : { left: x, top: y, width: W, visibility: 'hidden', animation: 'none' };
   // Group consecutive scroll entries into one scrolling block.
   const blocks: Array<{ scroll: boolean; idx: number[] }> = [];
   entries.forEach((e, i) => { const s = !!e.scroll; const last = blocks[blocks.length - 1]; if (last && last.scroll === s && s) last.idx.push(i); else blocks.push({ scroll: s, idx: [i] }); });
@@ -256,7 +268,7 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
   };
 
   const panel = (
-    <div ref={ref} className="cm surface" role="menu" aria-label={title ?? 'Меню'} tabIndex={-1} style={style} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}
+    <div ref={ref} className={`cm surface ${anchor ? 'cm-sub' : ''} ${pos?.origin.endsWith('right') ? 'from-right' : ''}`} role="menu" aria-label={title ?? 'Меню'} tabIndex={-1} style={style} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}
       onMouseLeave={() => { if (!sub) setActive(-1); }}>
       {title && <div className="cm-title ellipsis">{title}</div>}
       {blocks.map((b) => (b.scroll

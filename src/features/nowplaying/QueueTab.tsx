@@ -2,13 +2,14 @@
  * Queue tab: numbered user queue (drag to reorder, ✕ remove, double-click = play now) +
  * «Далее из «<context>»» — the next 5 tracks of the play context (dimmed).
  */
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api } from '@/api';
 import type { PlayerState, TrackId } from '@/api/types';
 import { playTracks } from '@/actions';
 import { Icon } from '@/components/Icon';
 import { formatTime } from '@/lib/format';
+import { glide, motionOn } from '@/lib/motion';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { gapAt, isNoopGap, moveToGap } from './reorder';
@@ -34,9 +35,37 @@ async function playQueueItem(i: number) {
 }
 const removeQueueItem = (i: number) => api.setQueue(usePlayer.getState().queue.filter((_, j) => j !== i));
 
+/** Stable row keys for a queue that may contain the same track twice: «id#occurrence». */
+const rowKeys = (q: TrackId[]) => { const seen = new Map<TrackId, number>(); return q.map((id) => { const n = seen.get(id) ?? 0; seen.set(id, n + 1); return `${id}#${n}`; }); };
+
+/**
+ * Queue motion: rows that stay glide from their old position (FLIP via the `translate` property), new rows
+ * slide in. One layout read per queue change (not per frame).
+ */
+function useQueueFlip(list: React.RefObject<HTMLDivElement | null>, queue: TrackId[]) {
+  const tops = useRef<Map<string, number> | null>(null);
+  useLayoutEffect(() => {
+    const el = list.current; if (!el) return;
+    const rows = [...el.querySelectorAll<HTMLElement>('[data-qkey]')];
+    const next = new Map<string, number>();
+    for (const r of rows) next.set(r.dataset.qkey!, r.getBoundingClientRect().top);
+    const prev = tops.current;
+    if (prev && motionOn()) {
+      const dur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-3')) || 200;
+      for (const r of rows) {
+        const was = prev.get(r.dataset.qkey!), now = next.get(r.dataset.qkey!)!;
+        if (was === undefined) r.animate([{ opacity: 0, translate: '-8px 0' }, { opacity: 1, translate: '0 0' }], { duration: dur, easing: 'cubic-bezier(.22,1,.36,1)' });
+        else if (Math.abs(was - now) >= 1) glide(r, 0, was - now, dur);
+      }
+    }
+    tops.current = next;
+  }, [list, queue]);
+}
+
 export function QueueTab() {
   const queue = usePlayer(useShallow((s) => s.queue));
   const shuffle = usePlayer((s) => s.shuffle);
+  const repeatOne = usePlayer((s) => s.repeat === 'one');
   const ctxName = usePlayer((s) => s.context?.sourceName ?? null);
   const next = usePlayer(useShallow((s) => upNextIndices(s).map((i) => s.context!.trackIds[i])));
   const nextIdx = usePlayer(useShallow((s) => upNextIndices(s)));
@@ -78,18 +107,22 @@ export function QueueTab() {
     window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp); window.addEventListener('pointercancel', onUp);
   }, []);
   useEffect(() => () => { drag.current = null; }, []);
+  useQueueFlip(listRef, queue);
+  const keys = rowKeys(queue);
 
   return (
     <div className="np-queue">
       <div ref={listRef} className="np-qlist">
-        {queue.map((id, i) => <QueueRow key={`${i}:${id}`} index={i} trackId={id} dragging={dragFrom === i} onDown={onRowDown} />)}
+        {queue.map((id, i) => <QueueRow key={keys[i]} rowKey={keys[i]} index={i} trackId={id} dragging={dragFrom === i} onDown={onRowDown} />)}
         <div ref={lineRef} className="np-qline" />
       </div>
       {!queue.length && <div className="np-empty">Очередь пуста. Нажмите «+» у трека, чтобы поставить его следующим.</div>}
       {ctxName != null && (
         <>
           <div className="label np-next-label ellipsis">Далее из «{ctxName}»</div>
-          {shuffle ? (
+          {repeatOne ? (
+            <div className="np-next-note">Повтор трека: этот трек сыграет снова (R — сменить режим).</div>
+          ) : shuffle ? (
             <div className="np-next-note">Перемешивание: следующий трек выбирается случайно.</div>
           ) : next.length ? (
             next.map((id, k) => <UpNextRow key={`${nextIdx[k]}:${id}`} trackId={id} ctxIndex={nextIdx[k]} />)
@@ -102,11 +135,11 @@ export function QueueTab() {
   );
 }
 
-const QueueRow = memo(function QueueRow({ index, trackId, dragging, onDown }: { index: number; trackId: TrackId; dragging: boolean; onDown: (e: React.PointerEvent, i: number) => void }) {
+const QueueRow = memo(function QueueRow({ rowKey, index, trackId, dragging, onDown }: { rowKey: string; index: number; trackId: TrackId; dragging: boolean; onDown: (e: React.PointerEvent, i: number) => void }) {
   const t = useLibrary((s) => s.tracks.get(trackId));
   return (
     <div
-      data-qrow
+      data-qrow data-qkey={rowKey}
       className={`np-qrow ${dragging ? 'dragging' : ''}`}
       onPointerDown={(e) => onDown(e, index)}
       onDoubleClick={() => void playQueueItem(index)}
@@ -118,7 +151,21 @@ const QueueRow = memo(function QueueRow({ index, trackId, dragging, onDown }: { 
         <div className="np-qartist ellipsis">{t?.artist ?? ''}</div>
       </div>
       <span className="np-qdur mono">{t ? formatTime(t.duration) : ''}</span>
-      <button className="np-qx" title="Убрать из очереди" onClick={() => void removeQueueItem(index)}><Icon name="close" size={13} style={{ strokeWidth: 2.4 }} /></button>
+      <button className="np-qx" title="Убрать из очереди" onClick={(e) => {
+        // Slide the row out (--dur-2), then remove; the rows below glide up (useQueueFlip).
+        const row = e.currentTarget.closest<HTMLElement>('[data-qrow]');
+        const ms = motionOn() ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-2')) || 0 : 0;
+        if (!row || !ms) { void removeQueueItem(index); return; }
+        row.style.pointerEvents = 'none';
+        const anim = row.animate([{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: '16px 0' }], { duration: ms, easing: 'cubic-bezier(.65,0,.35,1)', fill: 'forwards' });
+        anim.finished.then(async () => {
+          const q = usePlayer.getState().queue;
+          const i = q[index] === trackId ? index : q.indexOf(trackId);
+          if (i >= 0) await removeQueueItem(i);
+          // Same track queued twice → React may reuse this element for the survivor: un-hide it.
+          setTimeout(() => { if (row.isConnected) { anim.cancel(); row.style.pointerEvents = ''; } }, 250);
+        }, () => { /* cancelled */ });
+      }}><Icon name="close" size={13} style={{ strokeWidth: 2.4 }} /></button>
     </div>
   );
 });

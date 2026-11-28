@@ -1,14 +1,15 @@
 /**
  * Sidebar «Плейлисты» (DESIGN_BRIEF §3.2): list of playlists with mosaic / initials thumb, meta,
- * playing indicator. Click → open, double-click / F2 → rename, right-click → playlist menu,
- * Delete (sidebar focused) → delete. Normal playlists are drop targets for dragged tracks;
+ * playing indicator. Click → open, double-click → play it, F2 / menu → rename, right-click → playlist
+ * menu. Keyboard (sidebar focused, see commands.ts): ↑/↓ → open prev/next, Enter → focus the track
+ * table, Delete → delete. Normal playlists are drop targets for dragged tracks;
  * playlists themselves can be dragged to reorder («Все треки» stays first).
  */
-import { memo, useMemo, useRef } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { api } from '@/api';
 import type { PlaylistId, TrackId } from '@/api/types';
-import { addToPlaylist, createPlaylist, openPlaylist, renamePlaylist } from '@/actions';
+import { addToPlaylist, createPlaylist, openPlaylist, playPlaylist } from '@/actions';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { beginDrag, useDropTarget } from '@/lib/dnd';
@@ -30,6 +31,21 @@ export function Sidebar() {
   const listRef = useRef<HTMLDivElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
   const insert = useRef(-1);
+
+  const indRef = useRef<HTMLDivElement>(null);
+  const activeId = useUi((s) => s.activePlaylistId);
+  const inPlaylists = useSettings((s) => s.view === 'playlist');
+
+  // Active accent fill = one indicator that glides between items (FLIP-free: one transform per change).
+  useLayoutEffect(() => {
+    const ind = indRef.current, list = listRef.current; if (!ind || !list) return;
+    const el = inPlaylists ? list.querySelector<HTMLElement>(`[data-pid="${CSS.escape(activeId)}"]`) : null;
+    if (!el) { ind.style.opacity = '0'; return; }
+    const appear = ind.style.opacity !== '1';
+    if (appear) ind.style.transition = 'none'; // first placement / coming back from the library: no glide
+    ind.style.transform = `translateY(${el.offsetTop}px)`; ind.style.height = `${el.offsetHeight}px`; ind.style.opacity = '1';
+    if (appear) { void ind.offsetWidth; ind.style.transition = ''; }
+  }, [activeId, inPlaylists, ids]);
 
   const items = () => [...(listRef.current?.querySelectorAll<HTMLElement>('[data-pid]') ?? [])];
   const hideLine = () => { if (lineRef.current) lineRef.current.style.display = 'none'; insert.current = -1; };
@@ -75,12 +91,13 @@ export function Sidebar() {
           beginDrag(e, { kind: 'playlist', playlistId: id }, { label: name });
         }}
         onClick={(e) => { const id = pidOf(e.target); if (id) openPlaylist(id); }}
-        onDoubleClick={(e) => { const id = pidOf(e.target); if (id) void renamePlaylist(id); }}
+        onDoubleClick={(e) => { const id = pidOf(e.target); if (id) void playPlaylist(id); }}
         onContextMenu={(e) => {
           const id = pidOf(e.target); if (!id) return;
           e.preventDefault();
           useUi.setState({ menu: { kind: 'playlist', playlistId: id, x: e.clientX, y: e.clientY } });
         }}>
+        <div className="sb-ind" ref={indRef} aria-hidden />
         {ids.map((id) => <SidebarItem key={id} id={id} />)}
         <div className="sb-line" ref={lineRef} />
       </div>
@@ -92,8 +109,8 @@ const SidebarItem = memo(function SidebarItem({ id }: { id: PlaylistId }) {
   const p = usePlaylists((s) => s.list.find((x) => x.id === id));
   const ids = usePlaylistIds(p);
   const isActive = useUi((s) => s.activePlaylistId === id);
-  const inPlaylists = useSettings((s) => s.view === 'playlist');
-  const active = isActive && inPlaylists;
+  // Only the active item listens to the view switch (others would all re-render on Плейлисты ↔ Библиотека).
+  const active = useSettings((s) => isActive && s.view === 'playlist');
   const playing = usePlayer((s) => (s.context?.sourceId === id && s.status !== 'stopped' ? (s.status === 'playing' ? 2 : 1) : 0));
   const ref = useRef<HTMLButtonElement>(null);
   const normal = p?.kind === 'normal';

@@ -8,8 +8,8 @@ const PANELS: Array<[keyof UiSettings['panels'], string]> = [
 ];
 /** «По умолчанию» resets only what this drawer controls (+ panel widths) — not hotkeys, scroll memory or Auto-EQ. */
 const resetLayout = () => {
-  const { style, mode, density, panels, columns, customCovers, sidebarWidth, rightWidth } = defaults;
-  useSettings.getState().set({ style, mode, density, panels: { ...panels }, columns: { ...columns }, customCovers, sidebarWidth, rightWidth });
+  const { style, mode, density, panels, columns, customCovers, sidebarWidth, rightWidth, animations } = defaults;
+  useSettings.getState().set({ style, mode, density, panels: { ...panels }, columns: { ...columns }, customCovers, sidebarWidth, rightWidth, animations });
 };
 const COLUMNS: Array<[keyof UiSettings['columns'], string]> = [['no', '№'], ['album', 'Альбом'], ['year', 'Год']];
 
@@ -34,12 +34,13 @@ export function LayoutDrawer() {
             ))}
           </div>
           <Segment label="Тема" value={s.mode} options={[['dark', 'Тёмная'], ['light', 'Светлая']]} onChange={(mode) => set({ mode })} />
+          <ToggleRow label="Анимации" hint="Плавные переходы интерфейса (системная настройка «уменьшить движение» их тоже отключает)" on={s.animations} onChange={(animations) => set({ animations })} />
         </section>
 
         <section className="drawer-sec">
           <div className="label drawer-label">Панели</div>
           {PANELS.map(([k, l]) => <ToggleRow key={k} label={l} on={s.panels[k]} onChange={(v) => set({ panels: { ...s.panels, [k]: v } })} />)}
-          <ToggleRow label="Стилизованные обложки" hint="Свои обложки из album_covers/ вместо встроенных" on={s.customCovers} onChange={(v) => set({ customCovers: v })} />
+          <ToggleRow label="Стилизованные обложки" hint="Обложки из data\custom_covers\ (импорт из F2K) вместо встроенных" on={s.customCovers} onChange={(v) => set({ customCovers: v })} />
         </section>
 
         <section className="drawer-sec">

@@ -1,7 +1,8 @@
 /**
  * Spectrum (36 bars) and stereo VU meters drawn on canvas from `vizRef` (backend frames, 60 Hz).
- * UI-side smoothing: attack .45 / decay .1 / peak hold .5 s (vizMath.ts). Paused/stopped → bars fall to 0,
- * then the rAF tick stops. Zero React renders after mount.
+ * UI-side ballistics (vizMath.ts): near-instant attack, quick gravity release, peak caps hold .5 s then fall.
+ * VU: the bar is the 50 ms RMS, the cap is the engine's sample peak. Geometry is snapped to device pixels
+ * (crisp at 125/150 %). Paused/stopped → bars fall to 0, then the rAF tick stops. Zero React renders after mount.
  */
 import { memo, useEffect, useRef } from 'react';
 import { addTick, fitCanvas, onThemeChange, palette, type CanvasSize } from '@/lib/canvas';
@@ -31,6 +32,11 @@ export const Viz = memo(function Viz({ kind, className }: { kind: VizKind; class
       const f = vizRef.frame;
       if (!live || !f) return 0;
       if (kind === 'spectrum') return f.bands[i] ?? 0;
+      return i === 0 ? f.rmsL : f.rmsR;
+    };
+    const peak = (i: number) => {
+      const f = vizRef.frame;
+      if (!live || !f) return 0;
       return i === 0 ? f.peakL : f.peakR;
     };
 
@@ -38,29 +44,48 @@ export const Viz = memo(function Viz({ kind, className }: { kind: VizKind; class
       const { w: W, h: H, dpr } = size;
       if (!W || !H) return;
       const P = palette();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, W, H);
+      const cw = canvas.width, ch = canvas.height;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
+      const px = (v: number) => Math.round(v * dpr);
       if (kind === 'spectrum') {
-        const bw = W / N, w = Math.max(1, bw - 2), span = H - 4;
-        ctx.fillStyle = P.line; ctx.fillRect(0, H - 1, W, 1);
+        // Device-pixel columns: bar i spans [x(i), x(i+1) − gap).
+        const gap = Math.max(1, px(2)), base = Math.max(1, px(1)), cap = Math.max(1, px(2));
+        const span = ch - base - cap - px(1);
+        ctx.fillStyle = P.line; ctx.fillRect(0, ch - base, cw, base);
         ctx.fillStyle = P.acc;
-        for (let i = 0; i < N; i++) { if (L.lv[i] <= 0) continue; const h = Math.max(1, L.lv[i] * span); ctx.fillRect(i * bw, H - h, w, h); }
+        for (let i = 0; i < N; i++) {
+          if (L.lv[i] <= 0) continue;
+          const x0 = Math.round((i * cw) / N), x1 = Math.round(((i + 1) * cw) / N) - gap;
+          const h = Math.max(1, Math.round(L.lv[i] * span));
+          ctx.fillRect(x0, ch - base - h, Math.max(1, x1 - x0), h);
+        }
         ctx.fillStyle = P.acc2;
-        for (let i = 0; i < N; i++) { if (L.pk[i] <= 0) continue; ctx.fillRect(i * bw, H - 3 - L.pk[i] * span, w, 2); }
+        for (let i = 0; i < N; i++) {
+          if (L.pk[i] <= 0.01) continue;
+          const x0 = Math.round((i * cw) / N), x1 = Math.round(((i + 1) * cw) / N) - gap;
+          const y = ch - base - cap - Math.round(L.pk[i] * span);
+          ctx.fillRect(x0, y, Math.max(1, x1 - x0), cap);
+        }
         return;
       }
-      const vert = kind === 'vu', len = vert ? H : W;
-      const S = Math.max(8, Math.floor(len / 5)), sl = len / S;
-      const cw = vert ? (W - 4) / 2 : (H - 3) / 2;
+      // VU: segmented LED columns (vertical, right panel) or rows (horizontal, mini player).
+      const vert = kind === 'vu', len = vert ? ch : cw;
+      const S = Math.max(8, Math.floor((vert ? H : W) / 5));
+      const gapC = vert ? px(4) : px(3), cross = vert ? cw : ch;
+      const cwid = Math.floor((cross - gapC) / 2);
+      const segGap = Math.max(1, px(2));
       const cols = [P.vu1, P.vu2, P.vu3];
-      for (let ch = 0; ch < 2; ch++) {
-        const off = ch * (cw + (vert ? 4 : 3));
+      for (let c = 0; c < 2; c++) {
+        const off = c * (cwid + gapC);
+        const pkSeg = L.pk[c] > 0.01 ? Math.min(S - 1, Math.floor(L.pk[c] * S)) : -1;
         for (let s = 0; s < S; s++) {
           const fr = s / S;
-          const lit = (L.lv[ch] > 0 && fr < L.lv[ch]) || (L.pk[ch] > 0 && Math.abs(fr - L.pk[ch]) < 1 / S);
+          const lit = (L.lv[c] > 0 && fr < L.lv[c]) || s === pkSeg;
           ctx.fillStyle = lit ? cols[fr < 0.6 ? 0 : fr < 0.85 ? 1 : 2] : P.s3;
-          if (vert) ctx.fillRect(off, H - (s + 1) * sl + 1, cw, sl - 2);
-          else ctx.fillRect(s * sl, off, sl - 2, cw);
+          const a = Math.round((s * len) / S), b = Math.round(((s + 1) * len) / S) - segGap;
+          if (vert) ctx.fillRect(off, len - b, cwid, Math.max(1, b - a));
+          else ctx.fillRect(a, off, Math.max(1, b - a), cwid);
         }
       }
     };
@@ -70,7 +95,7 @@ export const Viz = memo(function Viz({ kind, className }: { kind: VizKind; class
       live = s.status === 'playing' && performance.now() - vizRef.at < STALE_MS;
       const dt = last ? (now - last) / 1000 : 1 / 60;
       last = now;
-      alive = stepLevels(L, target, now / 1000, dt);
+      alive = stepLevels(L, target, now / 1000, dt, kind === 'spectrum' ? undefined : peak);
       draw();
       if (s.status !== 'playing' && !alive && removeTick) { removeTick(); removeTick = null; last = 0; }
     };

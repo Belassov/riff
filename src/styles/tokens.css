@@ -1,11 +1,13 @@
 /* Riff design tokens — 3 styles × 2 modes.
  * Generated from the original F2K design prototype; edit freely.
  * Add a theme: add a [data-style="x"] shape block + two [data-style="x"][data-mode="…"] colour blocks,
- * then register it in src/lib/themes.ts. Never hardcode colours in components — use var(--token). */
+ * then register it in src/lib/theme.ts. --row-h / --head-h are overridden at runtime with
+ * device-pixel-snapped values (lib/theme.ts applyTheme). Never hardcode colours in components — use var(--token). */
 
 :root{
   --font-mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
   --row-h:38px;
+  --head-h:34px;
 }
 :root[data-density="compact"]{--row-h:30px}
 
@@ -118,15 +120,15 @@
   --line2:#b5ab8b;
   --tx:#1d1c15;
   --mu:#625d4b;
-  --acc:#e44a26;
+  --acc:#d4411e; /* white text ≥4.5:1 */
   --acc-ink:#fff;
-  --acc-fg:#c23a18;
+  --acc-fg:#ad3213; /* ≥4.5:1 on --bg/--s3 */
   --acc2:#e9b50c;
   --sel:#f1dcbc;
   --bdg-bg:#e9b50c;
   --bdg-ink:#1d1c15;
   --bdg-bd:#e9b50c;
-  --btn-bd:#e44a26;
+  --btn-bd:#d4411e;
   --vu1:#7d8c38;
   --vu2:#e9b50c;
   --vu3:#e44a26;
@@ -186,7 +188,7 @@
   --mu:#565d59;
   --acc:#f2e30c;
   --acc-ink:#0b0c0c;
-  --acc-fg:#08788a;
+  --acc-fg:#066c7b; /* ≥4.5:1 on --bg/--s3; never --acc as text here */
   --acc2:#0aa3b5;
   --sel:#dcf1f3;
   --bdg-bg:#0b0c0c;

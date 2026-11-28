@@ -6,12 +6,21 @@ import { redoPlaylistEdit, undoPlaylistEdit } from '@/store/playlists';
 import { useSettings, type StyleName } from '@/store/settings';
 import { closeOverlay, openOverlay, toast, useUi } from '@/store/ui';
 import { registerCommands } from './registry';
+import { getActiveList } from '@/features/playlist/trackList';
 
 const setStyle = (style: StyleName) => useSettings.getState().set({ style });
 
 registerCommands([
   // ---- playback ----
-  { id: 'player.togglePlay', title: 'Воспроизведение / пауза', group: 'Воспроизведение', keys: ['Space', 'MediaPlayPause'], run: A.togglePlay },
+  {
+    // Nothing loaded yet → start the selected (or first) row of the open track list instead of doing nothing.
+    id: 'player.togglePlay', title: 'Воспроизведение / пауза', group: 'Воспроизведение', keys: ['Space', 'MediaPlayPause'],
+    run: () => {
+      const L = getActiveList();
+      if (usePlayer.getState().trackId == null && L?.hasRows()) { if (L.cursorIndex() < 0) L.selectIndex(0); L.playCursor(); return; }
+      return A.togglePlay();
+    },
+  },
   { id: 'player.next', title: 'Следующий трек', group: 'Воспроизведение', keys: ['Ctrl+ArrowRight', 'MediaTrackNext'], run: () => api.next() },
   { id: 'player.prev', title: 'Предыдущий трек', group: 'Воспроизведение', keys: ['Ctrl+ArrowLeft', 'MediaTrackPrevious'], run: () => api.prev() },
   { id: 'player.stop', title: 'Стоп', group: 'Воспроизведение', keys: ['MediaStop'], run: () => api.stop() },

@@ -8,10 +8,10 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import type { PlaylistId, TrackId } from '@/api/types';
-import { playTracks, removeFromPlaylist, toggleQueue } from '@/actions';
+import { playNext, playTracks, removeFromPlaylist, toggleQueue } from '@/actions';
 import { beginTrackDrag } from '@/lib/dnd';
 import { useUi } from '@/store/ui';
-import { rangeKeys, Selection } from './selection';
+import { rangeKeys, remapKeys, Selection } from './selection';
 
 export interface TrackListOptions {
   /** List contents (duplicates allowed). Keys used everywhere are indices into this array. */
@@ -42,6 +42,27 @@ export interface ListController {
   selectIndex(i: number): void;
   /** Selection to apply after the next base change (e.g. after a reorder). */
   setPending(keys: number[]): void;
+  /** Visible index of the cursor row, -1 when none / hidden. */
+  cursorIndex(): number;
+}
+
+// ---- reveal (search jump / go to playing): one-shot requests from useUi().reveal ----
+let handledRevealAt = 0;
+type Reveal = { trackId: TrackId; at: number } | null;
+/** True while a reveal request is fresh and no list has handled it yet. */
+export const revealPending = (r: Reveal): r is NonNullable<Reveal> => !!r && r.at > handledRevealAt && Date.now() - r.at < 3000;
+/** Mark a reveal request consumed (module-level, so a remount after navigation still handles it once). */
+export const markRevealHandled = (r: NonNullable<Reveal>) => { handledRevealAt = Math.max(handledRevealAt, r.at); };
+/** Flash the row with visible index `i` inside `container` once it is rendered (virtualized lists render a frame later). */
+export function flashRow(container: HTMLElement | null, i: number) {
+  let n = 0;
+  const run = () => {
+    const row = container?.querySelector<HTMLElement>(`[data-i="${i}"]`);
+    if (!row) { if (++n < 10) requestAnimationFrame(run); return; }
+    row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
+    row.addEventListener('animationend', () => row.classList.remove('flash'), { once: true });
+  };
+  requestAnimationFrame(() => requestAnimationFrame(run));
 }
 
 let active: ListController | null = null;
@@ -68,14 +89,20 @@ export function useTrackList(opts: TrackListOptions) {
   useLayoutEffect(() => { o.current = opts; });
   const pending = useRef<number[] | null>(null);
 
-  // Keep the selection valid when the list changes: base change → indices shift → clear
-  // (unless a reorder queued the new selection); filter/sort change → drop now-hidden rows.
+  // Keep the selection valid when the list changes: base change → indices shift → the queued
+  // selection (reorder / insert / delete) or the old one carried over by track id (undo, drops,
+  // library refresh); filter/sort change → drop now-hidden rows.
   const prevBase = useRef(opts.base);
   useLayoutEffect(() => {
     if (prevBase.current !== opts.base) {
-      prevBase.current = opts.base;
+      const old = prevBase.current; prevBase.current = opts.base;
       if (pending.current) { const p = pending.current; pending.current = null; sel.set(p); sel.anchorKey = p[0] ?? -1; sel.cursorKey = p[p.length - 1] ?? -1; }
-      else sel.clear();
+      else if (sel.size || sel.cursorKey >= 0) {
+        const one = (k: number) => (k < 0 ? -1 : remapKeys(old, opts.base, [k])[0] ?? -1);
+        const anchor = one(sel.anchorKey), cursor = one(sel.cursorKey);
+        sel.set(remapKeys(old, opts.base, sel.list()));
+        sel.anchorKey = anchor; sel.cursorKey = cursor;
+      }
       return;
     }
     if (sel.size) {
@@ -146,6 +173,7 @@ export function useTrackList(opts: TrackListOptions) {
       hasRows: () => cur().order.length > 0,
       selectIndex: (i) => { const k = cur().order[i]; if (k === undefined) return; sel.set([k]); sel.anchorKey = sel.cursorKey = k; },
       setPending: (keys) => { pending.current = keys; },
+      cursorIndex: () => posOf(sel.cursorKey),
     };
 
     const handlers = {
@@ -170,7 +198,8 @@ export function useTrackList(opts: TrackListOptions) {
       onClick: (e: React.MouseEvent) => {
         const h = hit(cur().containerRef.current, e.target); if (!h) return;
         const { order, base } = cur(); const k = order[h.i]; if (k === undefined) return;
-        if (h.act === 'queue') { void toggleQueue(base[k]); return; }
+        // «+»: toggle in queue; Ctrl+click = play next (front of the queue).
+        if (h.act === 'queue') { if (e.ctrlKey || e.metaKey) void playNext([base[k]]); else void toggleQueue(base[k]); return; }
         if (h.act === 'more') {
           ensureSelected(h.i);
           const r = h.btn!.getBoundingClientRect();

@@ -1,12 +1,12 @@
 /** Input / confirm dialogs for `askInput` / `askConfirm` (useUi().modal). Enter = OK, Esc = cancel (app.escape). */
 import { useRef, useState } from 'react';
 import { useUi, type ModalRequest } from '@/store/ui';
-import { OverlayFrame } from './shared';
+import { LeavingContext, OverlayFrame, usePresence } from './shared';
 
 export function Modal() {
-  const m = useUi((s) => s.modal);
+  const { shown: m, leaving, gen } = usePresence(useUi((s) => s.modal));
   if (!m) return null;
-  return <Dialog key={`${m.kind}:${m.title}`} m={m} />;
+  return <LeavingContext.Provider value={leaving} key={gen}><Dialog key={`${m.kind}:${m.title}`} m={m} /></LeavingContext.Provider>;
 }
 
 function Dialog({ m }: { m: ModalRequest }) {

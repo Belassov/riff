@@ -1,23 +1,29 @@
 /**
  * Virtualized track table (DESIGN_BRIEF §3.3): sticky sortable header, memo rows, delegated events,
  * drag-to-reorder (normal playlists, unsorted + unfiltered) with insertion line and edge autoscroll,
- * external track drops (insert at position), middle-button autoscroll, per-playlist scroll memory
- * and reveal (scroll to track + flash).
+ * external track drops (insert at position, already-present tracks skipped), middle-button autoscroll,
+ * reveal (scroll to track + flash) and per-playlist position memory:
+ *   - scroll offset → settings.scroll[playlistId] (not saved while a filter is active),
+ *   - cursor track  → settings.cursor[playlistId] (re-selected on return / restart).
+ * Filter UX: typing scrolls to the top of the results; clearing the filter (Esc in the table or the
+ * field) keeps the cursor row centred — pick a track via the filter, Esc, and you are there in context.
  */
 import { memo, useEffect, useLayoutEffect, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { TrackId } from '@/api/types';
+import { undoPlaylistEdit } from '@/store/playlists';
 import { useDropTarget, useMiddleAutoscroll, type DragPayload } from '@/lib/dnd';
 import type { SortKey, SortState } from '@/lib/search';
 import { tracksWord } from '@/lib/format';
+import { headHeight } from '@/lib/theme';
+import { glide, staggerIn } from '@/lib/motion';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
 import { toast, useUi } from '@/store/ui';
+import { LibraryEmpty, useLibraryIsEmpty } from '@/features/library/LibraryEmpty';
 import { PlaylistRow } from './rows';
 import { insertAt, moveIndices, sameList } from './selection';
-import { useTrackList } from './trackList';
-
-export const HEAD_H = 34;
+import { flashRow, markRevealHandled, revealPending, useTrackList } from './trackList';
 
 export interface TableCols { no: boolean; album: boolean; year: boolean }
 
@@ -35,48 +41,64 @@ interface Props {
   sort: SortState;
   onSort: (k: SortKey) => void;
   cols: TableCols;
+  /** Row height in CSS px (device-pixel snapped, see lib/theme.ts). */
   rowH: number;
   query: string;
   onClearFilter: () => void;
   onOpenLibrary: () => void;
 }
 
-/** Last handled reveal request (module-level so a remount after openPlaylist still handles it once). */
-let handledRevealAt = 0;
-
 export const TrackTable = memo(function TrackTable(p: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
   const { order, ids, rowH } = p;
+  const headH = headHeight();
   const reorderable = p.normal && !p.query && !p.sort.key;
+  const libraryEmpty = useLibraryIsEmpty();
 
   const v = useVirtualizer({
     count: order.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowH,
-    overscan: 12,
-    scrollMargin: HEAD_H,
-    scrollPaddingStart: HEAD_H,
+    overscan: 8,
+    scrollMargin: headH,
+    scrollPaddingStart: headH,
     initialOffset: () => useSettings.getState().scroll[p.playlistId] ?? 0,
   });
-  useEffect(() => { v.measure(); }, [rowH, v]);
+  useEffect(() => { v.measure(); }, [rowH, headH, v]);
 
   const { sel, controller, handlers } = useTrackList({
     base: ids, order, sourceId: p.playlistId, sourceName: p.playlistName,
     fromPlaylistId: p.normal ? p.playlistId : undefined,
     containerRef: scrollRef,
     scrollToIndex: (i) => v.scrollToIndex(i, { align: 'auto' }),
-    pageSize: () => Math.floor(((scrollRef.current?.clientHeight ?? 400) - HEAD_H) / rowH),
+    pageSize: () => Math.floor(((scrollRef.current?.clientHeight ?? 400) - headH) / rowH),
   });
 
   useMiddleAutoscroll(scrollRef);
 
-  // ---- scroll memory: restore on mount, save on scroll end ----
+  // ---- position memory: scroll + cursor track, restored on mount, saved when idle ----
   useLayoutEffect(() => {
-    const el = scrollRef.current; const saved = useSettings.getState().scroll[p.playlistId];
+    const el = scrollRef.current; const s = useSettings.getState();
+    const saved = s.scroll[p.playlistId];
     if (el && saved) el.scrollTop = saved;
-  }, []);
+    const c = s.cursor[p.playlistId];
+    if (c) {
+      const k = ids[c.i] === c.id ? c.i : ids.indexOf(c.id);
+      const i = k < 0 ? -1 : order.indexOf(k);
+      if (i >= 0) controller.selectIndex(i);
+    }
+    // Playlist switch: the visible rows cascade in once (≤120 ms; never on scroll — rows mounted later don't animate).
+    const body = bodyRef.current;
+    if (el && body) requestAnimationFrame(() => {
+      const top = el.scrollTop, bottom = top + el.clientHeight;
+      const rows = [...body.querySelectorAll<HTMLElement>('.tt-row')]
+        .filter((r) => { const y = headH + Number(r.dataset.i) * rowH; return y + rowH > top && y < bottom; })
+        .sort((a, b) => Number(a.dataset.i) - Number(b.dataset.i));
+      staggerIn(rows);
+    });
+  }, []); // mount only
   useEffect(() => {
     const el = scrollRef.current; if (!el) return;
     let t: ReturnType<typeof setTimeout> | undefined;
@@ -84,37 +106,67 @@ export const TrackTable = memo(function TrackTable(p: Props) {
     let top = el.scrollTop;
     const save = () => {
       t = undefined;
-      const s = useSettings.getState(); const v = Math.round(top);
-      if ((s.scroll[p.playlistId] ?? 0) !== v) s.set({ scroll: { ...s.scroll, [p.playlistId]: v } });
+      if (useUi.getState().filter[p.playlistId]) return; // a filtered offset is meaningless for the full list
+      const s = useSettings.getState(); const y = Math.round(top);
+      if ((s.scroll[p.playlistId] ?? 0) !== y) s.set({ scroll: { ...s.scroll, [p.playlistId]: y } });
     };
     const onScroll = () => { top = el.scrollTop; clearTimeout(t); t = setTimeout(save, 180); };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => { el.removeEventListener('scroll', onScroll); if (t) { clearTimeout(t); save(); } };
   }, [p.playlistId]);
+  const idsRef = useRef(ids); idsRef.current = ids;
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const save = () => {
+      t = undefined;
+      const k = sel.cursorKey; const id = idsRef.current[k];
+      const s = useSettings.getState(); const cur = s.cursor[p.playlistId];
+      if (id === undefined) { if (cur) { const c = { ...s.cursor }; delete c[p.playlistId]; s.set({ cursor: c }); } return; }
+      if (!cur || cur.id !== id || cur.i !== k) s.set({ cursor: { ...s.cursor, [p.playlistId]: { id, i: k } } });
+    };
+    const off = sel.subscribeAny(() => { clearTimeout(t); t = setTimeout(save, 400); });
+    return () => { off(); if (t) { clearTimeout(t); save(); } };
+  }, [sel, p.playlistId]);
+
+  // ---- filter: new text → top of the results; cleared → cursor row centred ----
+  const prevQuery = useRef(p.query);
+  useLayoutEffect(() => {
+    const was = prevQuery.current; prevQuery.current = p.query;
+    if (was === p.query) return;
+    const i = !p.query ? controller.cursorIndex() : -1;
+    if (i >= 0) v.scrollToIndex(i, { align: 'center' });
+    else if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [p.query, controller, v]);
 
   // ---- reveal: scroll the track into the centre, select + flash it ----
   const reveal = useUi((s) => s.reveal);
+  const { query, onClearFilter } = p;
   useEffect(() => {
-    if (!reveal || reveal.at <= handledRevealAt || Date.now() - reveal.at > 3000) return;
+    if (!revealPending(reveal)) return;
     const idx = order.findIndex((k) => ids[k] === reveal.trackId);
     if (idx < 0) {
-      if (p.query && ids.includes(reveal.trackId)) p.onClearFilter(); // effect re-runs with the unfiltered order
-      else handledRevealAt = reveal.at;
+      if (query && ids.includes(reveal.trackId)) onClearFilter(); // effect re-runs with the unfiltered order
+      else markRevealHandled(reveal);
       return;
     }
-    handledRevealAt = reveal.at;
+    markRevealHandled(reveal);
     controller.selectIndex(idx);
     v.scrollToIndex(idx, { align: 'center' });
-    let n = 0;
-    const flash = () => {
-      const row = bodyRef.current?.querySelector<HTMLElement>(`[data-i="${idx}"]`);
-      if (!row) { if (++n < 10) requestAnimationFrame(flash); return; }
-      row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
-      row.addEventListener('animationend', () => row.classList.remove('flash'), { once: true });
-    };
-    requestAnimationFrame(() => requestAnimationFrame(flash));
+    flashRow(bodyRef.current, idx);
     scrollRef.current?.focus({ preventScroll: true });
-  }, [reveal, order, ids, p, controller, v]);
+  }, [reveal, order, ids, query, onClearFilter, controller, v]);
+
+  // ---- after a reorder drop: visible rows glide from their old slots (FLIP on the `translate` property) ----
+  const glideFrom = useRef<number[] | null>(null);
+  useLayoutEffect(() => {
+    const from = glideFrom.current; glideFrom.current = null;
+    const body = bodyRef.current, el = scrollRef.current; if (!from || !body || !el) return;
+    const span = el.clientHeight * 1.5;
+    for (const row of body.querySelectorAll<HTMLElement>('.tt-row')) {
+      const i = Number(row.dataset.i), dy = (from[i] - i) * rowH;
+      if (from[i] !== undefined && dy && Math.abs(dy) < span) glide(row, 0, dy);
+    }
+  }, [ids, rowH]);
 
   // ---- drop: reorder within the playlist / insert external tracks ----
   const dropIndex = (y: number) => {
@@ -140,14 +192,19 @@ export const TrackTable = memo(function TrackTable(p: Props) {
         const res = moveIndices(pl.trackIds, d.fromIndices, at);
         if (sameList(res.list, pl.trackIds)) return;
         controller.setPending(res.indices);
+        glideFrom.current = res.from;
         void usePlaylists.getState().edit(pl.id, res.list, `Перемещение в «${pl.name}»`);
         return;
       }
+      // External drop: same rule as dropping on the sidebar — tracks already in the playlist are skipped.
+      const have = new Set(pl.trackIds); const add = [...new Set(d.trackIds)].filter((x) => !have.has(x));
+      if (!add.length) { toast(`Уже в «${pl.name}»`); return; }
       const at = reorderable ? dropIndex(pt.y) : pl.trackIds.length;
       const start = Math.min(at, pl.trackIds.length);
-      controller.setPending(d.trackIds.map((_, j) => start + j));
-      void usePlaylists.getState().edit(pl.id, insertAt(pl.trackIds, at, d.trackIds), `Добавление в «${pl.name}»`);
-      toast(`${tracksWord(d.trackIds.length)} → «${pl.name}»`, { label: 'Отменить', run: () => void import('@/store/playlists').then((m) => m.undoPlaylistEdit()) });
+      controller.setPending(add.map((_, j) => start + j));
+      void usePlaylists.getState().edit(pl.id, insertAt(pl.trackIds, at, add), `Добавление в «${pl.name}»`);
+      const skipped = d.trackIds.length - add.length;
+      toast(`${tracksWord(add.length)} → «${pl.name}»${skipped ? ` · ${skipped} уже были` : ''}`, { label: 'Отменить', run: () => void undoPlaylistEdit() });
     },
   });
 
@@ -158,6 +215,10 @@ export const TrackTable = memo(function TrackTable(p: Props) {
   return (
     <div className="tt-scroll" ref={scrollRef} tabIndex={0} data-dnd-scroll data-reorder={reorderable ? '' : undefined}
       style={{ ['--cols' as string]: cols }}
+      onKeyDown={(e) => {
+        // Esc in the table clears an active filter first (the global Esc only blurs).
+        if (e.key === 'Escape' && p.query && !e.ctrlKey && !e.altKey) { e.preventDefault(); p.onClearFilter(); }
+      }}
       onPointerDown={handlers.onPointerDown} onMouseDown={handlers.onMouseDown} onClick={handlers.onClick}
       onDoubleClick={handlers.onDoubleClick} onContextMenu={handlers.onContextMenu}>
       <div className="tt-head">
@@ -170,27 +231,29 @@ export const TrackTable = memo(function TrackTable(p: Props) {
         <span /><span />
       </div>
       {empty ? (
-        <div className="tt-empty">
-          {ids.length && p.query ? (
-            <>
-              <div className="tt-empty-t">Ничего не найдено</div>
-              <div className="tt-empty-s">В этом плейлисте нет треков по запросу «{p.query}».</div>
-              <button className="btn btn-sm tt-empty-b" onClick={p.onClearFilter}>Сбросить фильтр</button>
-            </>
-          ) : (
-            <>
-              <div className="tt-empty-t">Плейлист пуст</div>
-              <div className="tt-empty-s">Перетащите файлы в окно или добавьте альбом из библиотеки.</div>
-              <button className="btn btn-sm tt-empty-b" onClick={p.onOpenLibrary}>Открыть библиотеку</button>
-            </>
-          )}
-        </div>
+        libraryEmpty && !query ? <LibraryEmpty /> : (
+          <div className="tt-empty">
+            {ids.length && query ? (
+              <>
+                <div className="tt-empty-t">Ничего не найдено</div>
+                <div className="tt-empty-s">В этом плейлисте нет треков по запросу «{query}».</div>
+                <button className="btn btn-sm tt-empty-b" onClick={onClearFilter}>Сбросить фильтр</button>
+              </>
+            ) : (
+              <>
+                <div className="tt-empty-t">Плейлист пуст</div>
+                <div className="tt-empty-s">{p.normal ? 'Перетащите файлы в окно или добавьте альбом из библиотеки.' : 'Пока нет треков, подходящих под правило этого умного плейлиста.'}</div>
+                <button className="btn btn-sm tt-empty-b" onClick={p.onOpenLibrary}>Открыть библиотеку</button>
+              </>
+            )}
+          </div>
+        )
       ) : (
         <div className="tt-body" ref={bodyRef} style={{ height: v.getTotalSize() }}>
           {items.map((it) => {
             const k = order[it.index];
             return (
-              <PlaylistRow key={it.key} i={it.index} k={k} id={ids[k]} top={it.start - HEAD_H} sel={sel}
+              <PlaylistRow key={it.key} i={it.index} k={k} id={ids[k]} top={it.start - headH} sel={sel}
                 showNo={p.cols.no} showAlbum={p.cols.album} showYear={p.cols.year} />
             );
           })}

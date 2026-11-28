@@ -15,9 +15,15 @@ export function Bars({ paused }: { paused?: boolean }) {
   return <span className={paused ? 'bars paused' : 'bars'} aria-hidden><i /><i /><i /></span>;
 }
 
-/** 0 = not current, 1 = current but not playing, 2 = playing. */
-const usePlayState = (id: TrackId) => usePlayer((s) => (s.trackId === id ? (s.status === 'playing' ? 2 : 1) : 0));
-const useQueuePos = (id: TrackId) => usePlayer((s) => s.queue.indexOf(id));
+/**
+ * One player subscription per row: play state (0 = not current, 1 = current but paused/stopped,
+ * 2 = playing) and queue position (-1 = not queued), packed into one number so the selector result
+ * is a primitive (no re-render unless this row's state really changed).
+ */
+function useRowPlayer(id: TrackId): [playing: number, queuePos: number] {
+  const code = usePlayer((s) => (s.trackId === id ? (s.status === 'playing' ? 2 : 1) : 0) + 4 * (s.queue.indexOf(id) + 1));
+  return [code & 3, (code >> 2) - 1];
+}
 
 function rowClass(base: string, playing: number, selected: boolean, missing: boolean | undefined) {
   return base + (playing ? ' playing' : selected ? ' sel' : '') + (missing ? ' missing' : '');
@@ -49,8 +55,7 @@ export interface PlaylistRowProps {
 export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showNo, showAlbum, showYear }: PlaylistRowProps) {
   const t = useLibrary((s) => s.tracks.get(id));
   const selected = useSelected(sel, k);
-  const playing = usePlayState(id);
-  const q = useQueuePos(id);
+  const [playing, q] = useRowPlayer(id);
   return (
     <div className={rowClass('tt-row', playing, selected, t?.missing)} data-i={i} style={{ transform: `translateY(${top}px)` }}>
       {showNo && <div className="c-no">{playing ? <Bars paused={playing === 1} /> : k + 1}</div>}
@@ -69,8 +74,7 @@ export interface AlbumRowProps { i: number; k: number; id: TrackId; sel: Selecti
 export const AlbumRow = memo(function AlbumRow({ i, k, id, sel }: AlbumRowProps) {
   const t = useLibrary((s) => s.tracks.get(id));
   const selected = useSelected(sel, k);
-  const playing = usePlayState(id);
-  const q = useQueuePos(id);
+  const [playing, q] = useRowPlayer(id);
   return (
     <div className={rowClass('al-row', playing, selected, t?.missing)} data-i={i}>
       <div className="c-no">{playing ? <Bars paused={playing === 1} /> : (t?.trackNo ?? k + 1)}</div>

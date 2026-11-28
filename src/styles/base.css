@@ -1,5 +1,6 @@
 /* Global base + shared primitives. Feature-specific styles live next to the feature (features/x/x.css). */
 @import './tokens.css';
+@import './motion.css';
 
 *{box-sizing:border-box}
 html,body,#root{margin:0;height:100%;overflow:hidden}
@@ -27,18 +28,19 @@ img{-webkit-user-drag:none}
 .muted{color:var(--mu)}
 
 /* ---- buttons ---- */
-.btn{height:36px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);background:transparent;color:var(--tx);border-radius:var(--r);font-weight:600;font-size:13.5px;white-space:nowrap}
+.btn{height:36px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);background:transparent;color:var(--tx);border-radius:var(--r);font-weight:600;font-size:13.5px;white-space:nowrap;transition:background-color var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out),filter var(--dur-1) var(--ease-out),transform var(--dur-1) var(--ease-out)}
+.btn:active:not(:disabled),.icon-btn:active{transform:scale(.97)}
 .btn:hover{background:var(--s3)}
 .btn-primary{border-color:var(--btn-bd);background:var(--acc);color:var(--acc-ink);font-weight:700;padding:0 16px 0 12px}
 .btn-primary:hover{background:var(--acc);filter:brightness(1.08)}
 .btn-sm{height:30px;padding:0 10px;font-size:12.5px}
 .btn-danger{color:var(--acc-fg)}
-.icon-btn{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;color:var(--mu);border-radius:var(--r)}
+.icon-btn{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;color:var(--mu);border-radius:var(--r);transition:background-color var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out),transform var(--dur-1) var(--ease-out)}
 .icon-btn:hover{background:var(--s3);color:var(--tx)}
 .icon-btn.on{color:var(--acc-fg)}
 
 /* ---- inputs ---- */
-.field{height:36px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--line);background:var(--s2);border-radius:var(--r);color:var(--mu)}
+.field{height:36px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--line);background:var(--s2);border-radius:var(--r);color:var(--mu);transition:border-color var(--dur-2) var(--ease-out)}
 .field:focus-within{border-color:var(--line2)}
 .field input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--tx);font-size:13px}
 .kbd{font-family:var(--font-mono);font-size:10.5px;padding:2px 6px;border:1px solid var(--line2);border-radius:var(--r);color:var(--mu);white-space:nowrap}
@@ -49,10 +51,10 @@ img{-webkit-user-drag:none}
 .tab.active{color:var(--tx);box-shadow:inset 0 -2px 0 var(--acc)}
 
 /* ---- toggle ---- */
-.toggle{width:34px;height:20px;border-radius:999px;background:var(--s3);position:relative;flex:none;transition:background .15s}
-.toggle::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--mu);transition:left .15s,background .15s}
+.toggle{width:34px;height:20px;border-radius:999px;background:var(--s3);position:relative;flex:none;transition:background-color var(--dur-2) var(--ease-out)}
+.toggle::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--mu);transition:transform var(--dur-2) var(--ease-spring),background-color var(--dur-2) var(--ease-out)}
 .toggle.on{background:var(--acc)}
-.toggle.on::after{left:17px;background:var(--acc-ink)}
+.toggle.on::after{transform:translateX(14px);background:var(--acc-ink)}
 
 /* ---- format badge ---- */
 .badge{font-family:var(--font-mono);font-size:11px;font-weight:600;padding:3px 7px;border-radius:var(--r);background:var(--bdg-bg);color:var(--bdg-ink);border:1px solid var(--bdg-bd);white-space:nowrap}

@@ -1,5 +1,8 @@
-/** Commands owned by the sidebar feature (rename / delete playlist). */
-import { deletePlaylist, renamePlaylist } from '@/actions';
+/**
+ * Commands owned by the sidebar feature: rename / delete playlist, and keyboard navigation of the
+ * list while it has focus (↑/↓ open the previous/next playlist, Enter moves focus to the track table).
+ */
+import { deletePlaylist, openPlaylist, renamePlaylist } from '@/actions';
 import { registerCommands } from '@/commands/registry';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
@@ -13,6 +16,17 @@ function targetId(): string | null {
   return useSettings.getState().view === 'playlist' ? useUi.getState().activePlaylistId : null;
 }
 const exists = (id: string | null) => !!id && !!usePlaylists.getState().byId(id);
+const noLayer = () => { const u = useUi.getState(); return !u.menu && !u.modal && !u.overlay; };
+
+/** Open the playlist `delta` steps away from the focused one and move focus onto its item. */
+function step(delta: number) {
+  const list = usePlaylists.getState().list; const cur = targetId();
+  const i = Math.max(0, Math.min(list.length - 1, list.findIndex((p) => p.id === cur) + delta));
+  const id = list[i]?.id; if (!id) return;
+  openPlaylist(id);
+  const el = document.querySelector<HTMLElement>(`.sb [data-pid="${CSS.escape(id)}"]`);
+  el?.focus(); el?.scrollIntoView({ block: 'nearest' });
+}
 
 registerCommands([
   {
@@ -29,5 +43,12 @@ registerCommands([
     id: 'playlist.deleteKey', title: 'Удалить плейлист (в списке плейлистов)', group: 'Плейлист', keys: ['Delete'], hidden: true,
     enabled: () => { const id = targetId(); return sidebarFocused() && exists(id) && id !== 'all'; },
     run: () => { const id = targetId(); if (id) void deletePlaylist(id); },
+  },
+  { id: 'sidebar.next', title: 'Следующий плейлист', group: 'Плейлист', keys: ['ArrowDown'], hidden: true, enabled: () => noLayer() && sidebarFocused(), run: () => step(1) },
+  { id: 'sidebar.prev', title: 'Предыдущий плейлист', group: 'Плейлист', keys: ['ArrowUp'], hidden: true, enabled: () => noLayer() && sidebarFocused(), run: () => step(-1) },
+  {
+    id: 'sidebar.toTable', title: 'К списку треков', group: 'Плейлист', keys: ['Enter'], hidden: true,
+    enabled: () => noLayer() && sidebarFocused() && useSettings.getState().view === 'playlist',
+    run: () => document.querySelector<HTMLElement>('.tt-scroll')?.focus(),
   },
 ]);

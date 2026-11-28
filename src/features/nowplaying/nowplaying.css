@@ -3,7 +3,7 @@
 .np-top{padding:16px 16px 12px;display:flex;flex-direction:column;gap:12px;flex:none}
 
 /* cover: square, full width — capped by window height so the queue keeps some room on short windows */
-.np-cover{display:block;width:min(100%,max(160px,calc(100vh - 520px)));align-self:center;aspect-ratio:1;border-radius:var(--r);overflow:hidden;flex:none}
+.np-cover{animation:npCoverIn var(--dur-3) var(--ease-out) both;display:block;width:min(100%,max(160px,calc(100vh - 520px)));align-self:center;aspect-ratio:1;border-radius:var(--r);overflow:hidden;flex:none}
 .np-cover .cover{width:100%;height:100%}
 .np-cover-empty{display:flex;align-items:center;justify-content:center;background:var(--s2);border:1px dashed var(--line2);color:var(--mu)}
 
@@ -67,6 +67,16 @@
 .np-eq-fill{position:absolute;left:50%;width:3px;margin-left:-1.5px;background:var(--acc)}
 .np-eq-knob{position:absolute;left:50%;width:16px;height:8px;margin:-4px 0 0 -8px;background:var(--acc);border-radius:var(--r);box-shadow:0 0 0 2px var(--s1)}
 .np-eq-slider:hover .np-eq-knob{filter:brightness(1.1)}
+.np-eq-knob{transition:top var(--dur-3) var(--ease-spring),filter var(--dur-1)}
+.np-eq-fill{transition:top var(--dur-3) var(--ease-out),height var(--dur-3) var(--ease-out)}
+.np-eq-slider:active .np-eq-knob,.np-eq-slider:active .np-eq-fill{transition:none}
 .np-eq.off .np-eq-fill,.np-eq.off .np-eq-knob{background:var(--mu)}
 .np-eq-freq{font-size:9.5px;color:var(--mu)}
 .np-eq-expand{justify-content:center;height:32px}
+
+/* motion: cover / meta crossfade on track change (keyed by track id), tab content crossfade */
+@keyframes npCoverIn{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:none}}
+@keyframes npMetaIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+.np-meta{animation:npMetaIn var(--dur-3) var(--ease-out) both}
+.np-body{animation:riffFadeIn var(--dur-2) var(--ease-out) both}
+.np-qrow{transition:background-color var(--dur-1) var(--ease-out)}

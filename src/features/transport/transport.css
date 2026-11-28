@@ -11,22 +11,36 @@
 .tr-controls.mini .tr-skip{width:40px;height:40px}
 .tr-play{width:46px;height:46px;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid var(--btn-bd);background:var(--acc);color:var(--acc-ink);border-radius:var(--rp)}
 .tr-play:hover{filter:brightness(1.08)}
+.tr-play{transition:filter var(--dur-1) var(--ease-out),transform var(--dur-1) var(--ease-out)}
+.tr-play:active{transform:scale(.93)}
+.tr-btn:active{transform:scale(.9)}
+/* play ⇄ pause morph: both glyphs stacked, crossfade with a small spring rotate/scale */
+.tr-pp{position:relative;width:20px;height:20px;display:block}
+.tr-pp svg{position:absolute;inset:0;transition:opacity var(--dur-2) var(--ease-out),transform var(--dur-3) var(--ease-spring)}
+.tr-play:not(.is-playing) .tr-pp-pause{opacity:0;transform:rotate(-90deg) scale(.5)}
+.tr-play.is-playing .tr-pp-play{opacity:0;transform:rotate(90deg) scale(.5)}
 .tr-controls.mini .tr-play{width:48px;height:48px}
 .tr-repeat{position:relative}
 .tr-repeat-one{position:absolute;top:5px;right:4px;font-size:9px;font-weight:600;line-height:1}
 
 /* ---- cover + title line ---- */
-.tr-cover{flex:none;width:46px;height:46px;border-radius:var(--r);overflow:hidden}
+.tr-cover{flex:none;width:46px;height:46px;border-radius:var(--r);overflow:hidden;animation:trFadeScale var(--dur-3) var(--ease-out) both}
+@keyframes trFadeScale{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+@keyframes trTitleIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 .tr-cover .cover{width:46px;height:46px}
 .tr-center{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
 .tr-line{display:flex;align-items:baseline;gap:12px;min-width:0}
-.tr-title{flex:1;min-width:0;text-align:left;font-size:13px;line-height:18px;display:block}
+.tr-title{flex:1;min-width:0;text-align:left;font-size:13px;line-height:18px;display:block;animation:trTitleIn var(--dur-3) var(--ease-out) both}
 button.tr-title:hover .tr-name{text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
 .tr-name{font-weight:700}
 .tr-time{flex:none;font-size:11.5px;color:var(--mu);white-space:nowrap}
 .tr-pos{color:var(--tx)}
 .tr-stopafter{flex:none;align-self:center;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border:1px solid var(--line2);border-radius:var(--r);font-size:10px;font-weight:600;letter-spacing:.06em;color:var(--acc-fg)}
 .tr-stopafter:hover{background:var(--s3)}
+.tr-sleep{flex:none;align-self:center;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border:1px solid var(--line2);border-radius:var(--r);font-size:10.5px;font-weight:600;color:var(--acc-fg)}
+.tr-sleep:hover{background:var(--s3)}
+.tt-toggle{cursor:pointer}
+.tt-toggle:hover{color:var(--tx)}
 
 /* ---- waveform ---- */
 .wf{position:relative;height:100%;min-width:0}
@@ -54,7 +68,8 @@ button.tr-title:hover .tr-name{text-decoration:underline;text-decoration-color:v
 .tr-vol-slider{width:96px;height:24px;position:relative;cursor:pointer;touch-action:none;border-radius:var(--r)}
 .tr-vol-track{position:absolute;left:0;right:0;top:10px;height:4px;background:var(--s3);border-radius:2px}
 .tr-vol-fill{position:absolute;left:0;top:10px;height:4px;width:0;background:var(--tx);border-radius:2px}
-.tr-vol-knob{position:absolute;top:6px;left:0;width:12px;height:12px;margin-left:-6px;border-radius:var(--rp);background:var(--tx);box-shadow:0 0 0 2px var(--s1)}
+.tr-vol-knob{position:absolute;top:6px;left:0;width:12px;height:12px;margin-left:-6px;border-radius:var(--rp);background:var(--tx);box-shadow:0 0 0 2px var(--s1);transition:transform var(--dur-2) var(--ease-spring)}
+.tr-vol-slider:hover .tr-vol-knob,.tr-vol-slider:active .tr-vol-knob,.tr-vol-slider:focus-visible .tr-vol-knob{transform:scale(1.3)}
 .tr-vol-slider.is-muted .tr-vol-fill,.tr-vol-slider.is-muted .tr-vol-knob{background:var(--mu)}
 
 @media (max-width:700px){.tr-stopafter-text{display:none}.tr-stopafter{padding:0 4px}}

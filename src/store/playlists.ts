@@ -1,10 +1,12 @@
 /**
  * Playlists store + undo/redo. Every mutation of a normal playlist goes through `edit()`,
  * which records the previous trackIds so Ctrl+Z / Ctrl+Y work for add/remove/reorder.
+ * Auto playlists (kind 'auto') have no stored contents: `resolvePlaylistIds()` computes them
+ * from the library (cached per library version in features/playlist/data.ts).
  */
 import { create } from 'zustand';
 import { api } from '@/api';
-import type { Playlist, PlaylistId, TrackId } from '@/api/types';
+import type { Playlist, PlaylistId, Track, TrackId } from '@/api/types';
 import { useLibrary } from './library';
 import { isHiRes } from '@/lib/format';
 
@@ -34,15 +36,36 @@ export const usePlaylists = create<PlaylistsStore>((set, get) => ({
 
 api.on('playlists:changed', (list) => usePlaylists.setState({ list }));
 
-export async function undoPlaylistEdit(): Promise<string | null> {
-  const s = usePlaylists.getState(); const e = s.undo[s.undo.length - 1]; if (!e) return null;
-  usePlaylists.setState({ undo: s.undo.slice(0, -1), redo: [...s.redo, e], list: s.list.map((x) => (x.id === e.id ? { ...x, trackIds: e.before } : x)) });
-  await api.setPlaylistTracks(e.id, e.before); return e.label;
+/** Edits of playlists that no longer exist (deleted since) are skipped, not replayed into the void. */
+const alive = (e: Edit) => usePlaylists.getState().list.some((p) => p.id === e.id && p.kind === 'normal');
+
+async function step(from: 'undo' | 'redo'): Promise<string | null> {
+  const s = usePlaylists.getState();
+  const stack = s[from].filter(alive);
+  const e = stack[stack.length - 1];
+  if (!e) { if (stack.length !== s[from].length) usePlaylists.setState({ [from]: stack }); return null; }
+  const to = from === 'undo' ? 'redo' : 'undo';
+  const ids = from === 'undo' ? e.before : e.after;
+  usePlaylists.setState({ [from]: stack.slice(0, -1), [to]: [...s[to], e], list: s.list.map((x) => (x.id === e.id ? { ...x, trackIds: ids } : x)) });
+  await api.setPlaylistTracks(e.id, ids);
+  return e.label;
 }
-export async function redoPlaylistEdit(): Promise<string | null> {
-  const s = usePlaylists.getState(); const e = s.redo[s.redo.length - 1]; if (!e) return null;
-  usePlaylists.setState({ redo: s.redo.slice(0, -1), undo: [...s.undo, e], list: s.list.map((x) => (x.id === e.id ? { ...x, trackIds: e.after } : x)) });
-  await api.setPlaylistTracks(e.id, e.after); return e.label;
+export const undoPlaylistEdit = () => step('undo');
+export const redoPlaylistEdit = () => step('redo');
+
+/**
+ * The `k` ids with the largest `score` (> 0), best first; ties keep library order.
+ * O(n log n) on a typed array instead of an object comparator sort over the whole library.
+ */
+export function topBy(ids: TrackId[], score: (id: TrackId) => number, k: number): TrackId[] {
+  const n = ids.length; const vals = new Float64Array(n);
+  for (let i = 0; i < n; i++) vals[i] = score(ids[i]);
+  let min = 0;
+  if (n > k) { const sorted = vals.slice().sort(); min = Math.max(min, sorted[n - k]); }
+  const pick: number[] = [];
+  for (let i = 0; i < n; i++) if (vals[i] > 0 && vals[i] >= min) pick.push(i);
+  pick.sort((a, b) => vals[b] - vals[a] || a - b);
+  return pick.slice(0, k).map((i) => ids[i]);
 }
 
 const DAY = 86400_000;
@@ -50,15 +73,15 @@ const DAY = 86400_000;
 export function resolvePlaylistIds(p: Playlist): TrackId[] {
   if (p.kind === 'normal') return p.trackIds;
   const { allIds, tracks } = useLibrary.getState();
-  const T = (id: TrackId) => tracks.get(id)!;
+  const T = (id: TrackId) => tracks.get(id) as Track;
   switch (p.rule) {
     case 'all': return allIds;
     case 'hires': return allIds.filter((id) => isHiRes(T(id)));
     // Newest 300 by file creation time (a 30-day window is empty for a mature library).
-    case 'recent': return [...allIds].sort((a, b) => T(b).addedAt - T(a).addedAt).slice(0, 300);
-    case 'most-played': return allIds.filter((id) => T(id).playCount > 0).sort((a, b) => T(b).playCount - T(a).playCount).slice(0, 200);
+    case 'recent': return topBy(allIds, (id) => T(id).addedAt, 300);
+    case 'most-played': return topBy(allIds, (id) => T(id).playCount, 200);
     case 'loved': return allIds.filter((id) => T(id).loved);
-    case 'forgotten': return allIds.filter((id) => T(id).playCount > 2 && (T(id).lastPlayed ?? 0) < Date.now() - 90 * DAY);
+    case 'forgotten': { const old = Date.now() - 90 * DAY; return allIds.filter((id) => { const t = T(id); return t.playCount > 2 && (t.lastPlayed ?? 0) < old; }); }
     default: return [];
   }
 }

@@ -45,6 +45,15 @@ describe('filterOrder', () => {
     expect(filterOrder(base, 'елка', get)).toEqual([3]);
     expect(filterOrder(base, 'ЁЛКА', get)).toEqual([3]);
   });
+  it('retries in the other keyboard layout when nothing matches', () => {
+    expect(filterOrder(base, 'дштлшт', get)).toEqual([0, 4]); // "linkin" typed on ЙЦУКЕН
+    expect(filterOrder(base, 'rbyj', get)).toEqual([1]); // «кино» typed on QWERTY
+  });
+  it('ignores punctuation and does not match across fields', () => {
+    expect(filterOrder(base, 'takk', get)).toEqual([2]);
+    expect(filterOrder(base, 'park papercut', get)).toEqual([0]);
+    expect(filterOrder(base, 'parkpapercut', get)).toEqual([]);
+  });
   it('keeps duplicates as distinct rows', () => { expect(filterOrder([base[0], base[1], base[0]], 'papercut', get)).toEqual([0, 2]); });
   it('drops unknown ids when filtering', () => { expect(filterOrder([999, base[0]], 'paper', get)).toEqual([1]); });
 });
@@ -58,6 +67,10 @@ describe('sortOrder', () => {
   });
   it('sorts by artist then album/track, stable', () => {
     expect(sortOrder(all, base, { key: 'artist', dir: 1 }, get)).toEqual([0, 4, 2, 3, 1]); // latin < cyrillic; елка < кино
+  });
+  it('puts tracks missing from the library last (asc)', () => {
+    expect(sortOrder([0, 1, 2], [999, base[1], base[0]], { key: 'artist', dir: 1 }, get)).toEqual([2, 1, 0]);
+    expect(sortOrder([0, 1], [999, base[0]], { key: 'year', dir: 1 }, get)).toEqual([1, 0]);
   });
   it('pos desc reverses', () => { expect(sortOrder(all, base, { key: 'pos', dir: -1 }, get)).toEqual([4, 3, 2, 1, 0]); });
   it('year sort is stable on ties', () => { expect(sortOrder(all, base, { key: 'year', dir: 1 }, get)).toEqual([1, 0, 4, 2, 3]); });

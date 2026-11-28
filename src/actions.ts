@@ -12,6 +12,7 @@ import { useEq } from '@/store/eq';
 import { askConfirm, askInput, toast, useUi } from '@/store/ui';
 import { EQ_PRESETS } from '@/lib/eq';
 import { tracksWord } from '@/lib/format';
+import { computeOrder } from '@/lib/search';
 
 /** Play `ids` starting at `index`; `sourceId` = playlist id / 'album:<id>' / 'search'. Applies Auto-EQ. */
 export async function playTracks(ids: TrackId[], index: number, sourceId: string, sourceName: string) {
@@ -29,11 +30,20 @@ export async function playTracks(ids: TrackId[], index: number, sourceId: string
   }
 }
 
-export async function playPlaylist(id: PlaylistId, shuffle = false) {
+/** Start index for a fresh context: random when shuffle is on, else the first track. */
+export const startIndex = (n: number, shuffle = usePlayer.getState().shuffle) => (shuffle && n > 0 ? Math.floor(Math.random() * n) : 0);
+
+/**
+ * Play a whole playlist in its displayed order (the remembered column sort, no filter) — sidebar
+ * double-click, menus, palette. `shuffle` true/false switches shuffle; omitted keeps the current mode.
+ */
+export async function playPlaylist(id: PlaylistId, shuffle?: boolean) {
   const p = usePlaylists.getState().byId(id); if (!p) return;
-  const ids = resolvePlaylistIds(p);
-  await api.setShuffle(shuffle);
-  await playTracks(ids, shuffle ? Math.floor(Math.random() * ids.length) : 0, p.id, p.name);
+  const base = resolvePlaylistIds(p); if (!base.length) return;
+  const sort = useSettings.getState().sorts[id];
+  const ids = sort ? computeOrder(base, '', sort, getTrack).map((k) => base[k]) : base;
+  if (shuffle !== undefined && shuffle !== usePlayer.getState().shuffle) await api.setShuffle(shuffle);
+  await playTracks(ids, startIndex(ids.length, shuffle), p.id, p.name);
 }
 
 export const togglePlay = () => api.togglePlay();
@@ -104,13 +114,31 @@ export function revealTrack(trackId: TrackId, playlistId?: PlaylistId) {
 export function goToPlaying() {
   const s = usePlayer.getState(); if (!s.trackId) return;
   const src = s.context?.sourceId;
+  if (src?.startsWith('sp:')) { void import('@/features/spotify/actions').then((m) => m.goToPlayingSpotify(src, s.trackId!)); return; }
   const pl = src ? usePlaylists.getState().byId(src) : undefined;
-  if (pl) revealTrack(s.trackId, pl.id);
-  else { const t = getTrack(s.trackId); if (t) { useSettings.getState().set({ view: 'library' }); useUi.setState({ library: { artist: t.albumArtist || t.artist, albumId: t.albumId } }); } }
+  if (pl) { revealTrack(s.trackId, pl.id); return; }
+  // Album / search / dropped files → the track's album page (the row is selected + flashed there).
+  const t = getTrack(s.trackId); if (!t) return;
+  openAlbum(t.albumId);
+  useUi.setState({ reveal: { trackId: t.id, at: Date.now() } });
 }
 
 export function openAlbum(albumId: number) {
   const a = useLibrary.getState().albums.get(albumId);
   useSettings.getState().set({ view: 'library' });
   useUi.setState({ library: { artist: a?.artist ?? null, albumId } });
+}
+
+/**
+ * First-run / settings: pick a folder with the native dialog and add it to the library roots.
+ * The backend restarts its watcher and starts an incremental scan by itself (set_library_roots).
+ */
+export async function addLibraryFolder() {
+  const folder = await api.pickFolder(); if (!folder) return;
+  const roots = useLibrary.getState().roots;
+  if (roots.some((r) => r.toLowerCase() === folder.toLowerCase())) { toast('Эта папка уже в библиотеке'); return; }
+  const next = [...roots, folder];
+  await api.setLibraryRoots(next);
+  useLibrary.setState({ roots: next });
+  toast('Папка добавлена — сканирую');
 }

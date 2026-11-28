@@ -1,26 +1,35 @@
 /**
  * Main → Библиотека (DESIGN_BRIEF §3.5): artists column (virtualized, hidden when main < 640px),
- * album grid virtualized by rows, album page with the shared track-list behaviour
- * (selection / menus / drag / keyboard from features/playlist/trackList.ts).
- * Navigation state: useUi().library = { artist, albumId }.
+ * album grid virtualized by rows (with an album filter, Ctrl+F), album page with the shared
+ * track-list behaviour (selection / menus / drag / keyboard from features/playlist/trackList.ts).
+ * Navigation state: useUi().library = { artist, albumId } (persisted as settings.libraryNav in main.tsx).
+ * Grid scroll is remembered per artist in settings.scroll['lib:<artist>'] (back from an album lands where you were).
+ * Empty library (first run / scanning) → LibraryEmpty.
  */
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Album, AlbumId } from '@/api/types';
-import { enqueue, playTracks } from '@/actions';
+import { enqueue, playTracks, startIndex } from '@/actions';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { beginTrackDrag, useMiddleAutoscroll } from '@/lib/dnd';
 import { plural, tracksWord } from '@/lib/format';
+import { matchesTokens, normalize, queryTokens } from '@/lib/search';
+import { useRowHeight } from '@/lib/theme';
+import { flipFrom } from '@/lib/motion';
 import { useLibrary } from '@/store/library';
+import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import { listMeta, metaLine } from '@/features/playlist/data';
 import { AlbumRow } from '@/features/playlist/rows';
-import { useTrackList } from '@/features/playlist/trackList';
+import { flashRow, markRevealHandled, revealPending, useTrackList } from '@/features/playlist/trackList';
+import { LibraryEmpty, useLibraryIsEmpty } from './LibraryEmpty';
 import '@/features/playlist/playlist.css';
 import './library.css';
 
 const setLib = (library: { artist: string | null; albumId: AlbumId | null }) => useUi.setState({ library });
+/** useUi().filter key of the album-grid filter (shared across artists, kept for the session). */
+export const LIB_FILTER = 'lib:albums';
 
 /** Element content width via ResizeObserver. `quant` rounds to reduce re-renders. */
 function useWidth(ref: React.RefObject<HTMLElement | null>, quant = 1): number {
@@ -42,10 +51,15 @@ export function LibraryView() {
   const w = useWidth(rootRef, 8);
   const { artist, albumId } = useUi((s) => s.library);
   const album = useLibrary((s) => (albumId != null ? s.albums.get(albumId) : undefined));
+  const empty = useLibraryIsEmpty();
   return (
     <div className="lib" ref={rootRef}>
-      {w >= 640 && <ArtistsColumn active={artist} />}
-      {album ? <AlbumPage key={album.id} album={album} artist={artist} /> : <AlbumGrid key={artist ?? ''} artist={artist} />}
+      {empty ? <LibraryEmpty /> : (
+        <>
+          {w >= 640 && <ArtistsColumn active={artist} />}
+          {album ? <AlbumPage key={album.id} album={album} artist={artist} /> : <AlbumGrid key={artist ?? ''} artist={artist} />}
+        </>
+      )}
     </div>
   );
 }
@@ -59,6 +73,11 @@ const ArtistsColumn = memo(function ArtistsColumn({ active }: { active: string |
   const ref = useRef<HTMLDivElement>(null);
   const v = useVirtualizer({ count: artists.length + 1, getScrollElement: () => ref.current, estimateSize: () => ARTIST_H, overscan: 10, paddingStart: 14 + 22, paddingEnd: 14 });
   useMiddleAutoscroll(ref);
+  // Keep the active artist visible when it is chosen from elsewhere (album page link, go-to-playing, palette).
+  useEffect(() => {
+    const i = active == null ? 0 : artists.findIndex((a) => a.name === active) + 1;
+    if (i > 0 || active == null) v.scrollToIndex(i, { align: 'auto' });
+  }, [active, artists, v]);
   return (
     <div className="lib-artists" ref={ref}
       onClick={(e) => {
@@ -88,15 +107,25 @@ const ArtistsColumn = memo(function ArtistsColumn({ active }: { active: string |
 
 const MIN_CARD = 164, COL_GAP = 18, ROW_GAP = 22, TEXT_H = 8 + 36;
 
+const albumHay = new WeakMap<Album, string>();
+const hayOf = (a: Album) => { let h = albumHay.get(a); if (h === undefined) { h = [normalize(a.artist), normalize(a.title), a.year ?? ''].join('\u0001'); albumHay.set(a, h); } return h; };
+
 function AlbumGrid({ artist }: { artist: string | null }) {
   const albumList = useLibrary((s) => s.albumList);
   const artists = useLibrary((s) => s.artists);
-  const albums = useMemo(() => {
+  const scrollKey = `lib:${artist ?? ''}`;
+  const [text, setText] = useState(() => useUi.getState().filter[LIB_FILTER] ?? '');
+  useEffect(() => { useUi.setState((s) => ({ filter: { ...s.filter, [LIB_FILTER]: text } })); }, [text]);
+  const scoped = useMemo(() => {
     if (!artist) return albumList;
     const ids = artists.find((a) => a.name === artist)?.albumIds ?? [];
     const m = useLibrary.getState().albums;
     return ids.map((id) => m.get(id)!).filter(Boolean);
   }, [albumList, artists, artist]);
+  const albums = useMemo(() => {
+    const toks = queryTokens(text);
+    return toks.length ? scoped.filter((a) => matchesTokens(hayOf(a), toks)) : scoped;
+  }, [scoped, text]);
   const trackCount = useMemo(() => albums.reduce((n, a) => n + a.trackIds.length, 0), [albums]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -118,9 +147,34 @@ function AlbumGrid({ artist }: { artist: string | null }) {
 
   const v = useVirtualizer({
     count: rows, getScrollElement: () => scrollRef.current, estimateSize: () => rowH, gap: ROW_GAP, overscan: 3, scrollMargin: headH,
+    initialOffset: () => useSettings.getState().scroll[scrollKey] ?? 0,
   });
   useLayoutEffect(() => { v.measure(); }, [rowH, cols, v]);
   useMiddleAutoscroll(scrollRef);
+
+  // ---- scroll memory per artist (restored once the grid has its real width / row height) ----
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    const el = scrollRef.current; if (!el || restored.current || !cw) return;
+    restored.current = true;
+    const saved = useSettings.getState().scroll[scrollKey];
+    if (saved) el.scrollTop = saved;
+  }, [cw, scrollKey]);
+  useEffect(() => {
+    const el = scrollRef.current; if (!el) return;
+    let t: ReturnType<typeof setTimeout> | undefined; let top = el.scrollTop;
+    const save = () => {
+      t = undefined; if (useUi.getState().filter[LIB_FILTER]) return; // filtered offsets mean nothing later
+      const s = useSettings.getState(); const y = Math.round(top);
+      if ((s.scroll[scrollKey] ?? 0) !== y) s.set({ scroll: { ...s.scroll, [scrollKey]: y } });
+    };
+    const onScroll = () => { top = el.scrollTop; clearTimeout(t); t = setTimeout(save, 180); };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => { el.removeEventListener('scroll', onScroll); if (t) { clearTimeout(t); save(); } };
+  }, [scrollKey]);
+  // New filter text → start from the top of the results.
+  const firstText = useRef(text);
+  useEffect(() => { if (text !== firstText.current) { firstText.current = text; if (scrollRef.current) scrollRef.current.scrollTop = 0; } }, [text]);
 
   const albumOf = (t: EventTarget | null) => {
     const el = t instanceof Element ? (t.closest('[data-aid]') as HTMLElement | null) : null;
@@ -129,16 +183,39 @@ function AlbumGrid({ artist }: { artist: string | null }) {
 
   return (
     <div className="lib-main" ref={scrollRef} data-dnd-scroll
-      onClick={(e) => { const a = albumOf(e.target); if (a) setLib({ artist, albumId: a.id }); }}
+      onClick={(e) => {
+        const a = albumOf(e.target); if (!a) return;
+        const art = (e.target as Element).closest('[data-aid]')?.querySelector('.cover');
+        cardOrigin = art ? { id: a.id, rect: art.getBoundingClientRect(), at: performance.now() } : null;
+        setLib({ artist, albumId: a.id });
+      }}
       onContextMenu={(e) => { const a = albumOf(e.target); if (!a) return; e.preventDefault(); useUi.setState({ menu: { kind: 'album', albumId: a.id, x: e.clientX, y: e.clientY } }); }}
       onPointerDown={(e) => { const a = albumOf(e.target); if (a) beginTrackDrag(e, { trackIds: a.trackIds }, { label: `${a.title} · ${tracksWord(a.trackIds.length)}` }); }}>
       <div ref={headRef} className="lib-head">
-        <div className="label">Библиотека</div>
-        <h1 className="h1 lib-h1">{artist ?? 'Все альбомы'}</h1>
-        <div className="lib-meta">{albums.length} {plural(albums.length, ['альбом', 'альбома', 'альбомов'])} · {tracksWord(trackCount)}</div>
+        <div className="lib-head-l">
+          <div className="label">Библиотека</div>
+          <h1 className="h1 lib-h1">{artist ?? 'Все альбомы'}</h1>
+          <div className="lib-meta">
+            {text ? `${albums.length} из ${scoped.length} · ` : ''}{albums.length} {plural(albums.length, ['альбом', 'альбома', 'альбомов'])} · {tracksWord(trackCount)}
+          </div>
+        </div>
+        <label className="field lib-filter">
+          <Icon name="filter" size={14} />
+          <input value={text} placeholder="Фильтр альбомов" spellCheck={false} data-lib-filter
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && text) { e.preventDefault(); e.stopPropagation(); setText(''); }
+              else if (e.key === 'Enter' && albums[0]) { e.preventDefault(); setLib({ artist, albumId: albums[0].id }); }
+            }} />
+          {text && <button className="pl-filter-x" title="Сбросить" onClick={() => setText('')}><Icon name="close" size={13} /></button>}
+        </label>
       </div>
       {albums.length === 0 ? (
-        <div className="tt-empty"><div className="tt-empty-t">Библиотека пуста</div><div className="tt-empty-s">Добавьте папку с музыкой в настройках.</div></div>
+        <div className="tt-empty">
+          <div className="tt-empty-t">Ничего не найдено</div>
+          <div className="tt-empty-s">Нет альбомов по запросу «{text}».</div>
+          <button className="btn btn-sm tt-empty-b" onClick={() => setText('')}>Сбросить фильтр</button>
+        </div>
       ) : (
         <div className="lib-grid" style={{ height: v.getTotalSize() }}>
           {v.getVirtualItems().map((it) => (
@@ -156,7 +233,7 @@ function AlbumGrid({ artist }: { artist: string | null }) {
 const AlbumCard = memo(function AlbumCard({ album: a, size }: { album: Album; size: number }) {
   return (
     <button className="lib-card" data-aid={a.id} title={`${a.artist} — ${a.title}`}>
-      <Cover coverKey={a.coverKey} size={size} artist={a.artist} album={a.title} year={a.year} fluid />
+      <span className="lib-card-art"><Cover coverKey={a.coverKey} size={size} artist={a.artist} album={a.title} year={a.year} fluid /></span>
       <span className="lib-card-t ellipsis">{a.title}</span>
       <span className="lib-card-s ellipsis">{a.artist}{a.year ? ` · ${a.year}` : ''}</span>
     </button>
@@ -165,21 +242,43 @@ const AlbumCard = memo(function AlbumCard({ album: a, size }: { album: Album; si
 
 // ───────────────────────────── album page ─────────────────────────────
 
+/** Where the clicked grid cover was — the album page cover grows from there (shared-element feel). */
+let cardOrigin: { id: AlbumId; rect: DOMRect; at: number } | null = null;
+
 function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const version = useLibrary((s) => s.version);
+  const rowH = useRowHeight();
   const meta = useMemo(() => metaLine(listMeta(a.trackIds)), [a.trackIds, version]);
   const base = a.trackIds;
   const order = useMemo(() => base.map((_, i) => i), [base]);
   const sourceId = `album:${a.id}`;
-  const { sel, handlers } = useTrackList({
+  const { sel, controller, handlers } = useTrackList({
     base, order, sourceId, sourceName: a.title,
     containerRef: listRef,
     scrollToIndex: (i) => listRef.current?.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest' }),
-    pageSize: () => Math.floor((scrollRef.current?.clientHeight ?? 400) / 38),
+    pageSize: () => Math.floor((scrollRef.current?.clientHeight ?? 400) / rowH),
   });
   useMiddleAutoscroll(scrollRef);
+
+  const coverRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const o = cardOrigin; cardOrigin = null;
+    if (o && o.id === a.id && performance.now() - o.at < 600) flipFrom(coverRef.current, o.rect);
+  }, [a.id]);
+
+  // Reveal (go-to-playing from an album / search context): select, centre and flash the row.
+  const reveal = useUi((s) => s.reveal);
+  useEffect(() => {
+    if (!revealPending(reveal)) return;
+    const i = base.indexOf(reveal.trackId); if (i < 0) return;
+    markRevealHandled(reveal);
+    controller.selectIndex(i);
+    listRef.current?.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ block: 'center' });
+    flashRow(listRef.current, i);
+    listRef.current?.focus({ preventScroll: true });
+  }, [reveal, base, controller]);
 
   const menuUnder = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -189,10 +288,10 @@ function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }
   return (
     <div className="lib-main" ref={scrollRef} data-dnd-scroll>
       <button className="btn btn-sm lib-back" onClick={() => setLib({ artist, albumId: null })} title="Назад (Backspace)">
-        <Icon name="chevronLeft" size={15} />Все альбомы
+        <Icon name="chevronLeft" size={15} />{artist ?? 'Все альбомы'}
       </button>
       <div className="alb-head">
-        <div className="alb-cover"
+        <div className="alb-cover" ref={coverRef}
           onPointerDown={(e) => beginTrackDrag(e, { trackIds: a.trackIds }, { label: `${a.title} · ${tracksWord(a.trackIds.length)}` })}>
           <Cover coverKey={a.coverKey} size={168} artist={a.artist} album={a.title} year={a.year} />
         </div>
@@ -203,7 +302,7 @@ function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }
             <button className="alb-artist" onClick={() => setLib({ artist: a.artist, albumId: null })}>{a.artist}</button> · {meta}
           </div>
           <div className="alb-actions">
-            <button className="btn btn-primary" onClick={() => void playTracks(a.trackIds, 0, sourceId, a.title)}><Icon name="playSmall" size={14} />Слушать</button>
+            <button className="btn btn-primary" onClick={() => void playTracks(a.trackIds, startIndex(a.trackIds.length), sourceId, a.title)}><Icon name="playSmall" size={14} />Слушать</button>
             <button className="btn" onClick={() => void enqueue(a.trackIds)}>В очередь</button>
             <button className="btn" onClick={menuUnder}>В плейлист…</button>
           </div>

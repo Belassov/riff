@@ -8,3 +8,4 @@ import '@/features/nowplaying/commands';
 import '@/features/transport/commands';
 import '@/features/overlays/commands';
 import '@/features/mini/commands';
+import '@/features/spotify/commands';

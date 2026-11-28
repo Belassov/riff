@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api';
-import type { AudioSettings, OutputDevice, ReplayGainMode } from '@/api/types';
+import type { AnalyzeProgress, AudioSettings, OutputDevice, ReplayGainMode, Track } from '@/api/types';
 import { Icon } from '@/components/Icon';
 import { allCommands, comboFromEvent, getCommand, keysFor, prettyCombo, type Command } from '@/commands/registry';
 import { formatTotal, isHiRes, plural, tracksWord } from '@/lib/format';
@@ -107,14 +107,26 @@ function SoundTab() {
       <section className="set-sec">
         <div className="label">ReplayGain</div>
         <Segment label="ReplayGain" value={audio.replayGain} options={RG} onChange={(replayGain) => update({ replayGain })} />
+        <div className="set-hint">
+          Выравнивает громкость треков по тегам ReplayGain (или по значениям, которые Riff вычислил сам — см. «Библиотека»).
+          «Авто» — по альбому, если альбом играет по порядку, при перемешивании — по треку.
+        </div>
         <div className={`set-line ${audio.replayGain === 'off' ? 'dim' : ''}`}>
           <span>Предусиление</span>
           <HSlider label="Предусиление ReplayGain" min={-12} max={12} step={0.5} value={audio.rgPreamp} onChange={(rgPreamp) => update({ rgPreamp }, true)} width={180}
-            format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`} />
-          <span className="mono set-val">{audio.rgPreamp > 0 ? '+' : audio.rgPreamp < 0 ? '−' : ''}{Math.abs(audio.rgPreamp).toFixed(1)} dB</span>
+            format={fmtDb} />
+          <span className="mono set-val">{fmtDb(audio.rgPreamp)}</span>
         </div>
+        <div className="set-hint">Добавляется к усилению ReplayGain у треков, где оно известно. На треки без данных ReplayGain не влияет.</div>
+        <div className={`set-line ${audio.replayGain === 'off' ? 'dim' : ''}`}>
+          <span>Без ReplayGain</span>
+          <HSlider label="Предусиление для треков без ReplayGain" min={-12} max={12} step={0.5} value={audio.rgPreampNoTags ?? 0} onChange={(rgPreampNoTags) => update({ rgPreampNoTags }, true)} width={180}
+            format={fmtDb} />
+          <span className="mono set-val">{fmtDb(audio.rgPreampNoTags ?? 0)}</span>
+        </div>
+        <div className="set-hint">Применяется к трекам без данных ReplayGain. Громкие современные мастеры обычно звучат ровнее с −6…−9 dB.</div>
         <ToggleRow label="Не допускать клиппинга" hint="Ограничить усиление по пиковому уровню трека" on={audio.rgPreventClip} onChange={(rgPreventClip) => update({ rgPreventClip })} disabled={audio.replayGain === 'off'} />
-        <div className="set-hint">«Авто» — по альбому, если играет альбом целиком, иначе по треку.</div>
+        <RgNow audio={audio} />
       </section>
 
       <section className="set-sec">
@@ -129,6 +141,43 @@ function SoundTab() {
         <div className="set-hint">Кроссфейд не применяется внутри альбома при включённом gapless.</div>
       </section>
     </>
+  );
+}
+
+const fmtDb = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)} dB`;
+
+/** What ReplayGain does to the playing track right now (mirrors riff-engine dsp::replaygain_gain). */
+export function rgApplied(audio: AudioSettings, t: Track, shuffle: boolean): { db: number; source: 'album' | 'track' | 'none'; clipped: boolean } | null {
+  if (audio.replayGain === 'off') return null;
+  const album = audio.replayGain === 'album' || (audio.replayGain === 'auto' && !shuffle);
+  const first = album ? t.rgAlbumGain : t.rgTrackGain, second = album ? t.rgTrackGain : t.rgAlbumGain;
+  const gain = first ?? second;
+  if (gain == null || !Number.isFinite(gain)) return { db: audio.rgPreampNoTags ?? 0, source: 'none', clipped: false };
+  const useAlbum = first != null ? album : !album;
+  let db = gain + audio.rgPreamp, clipped = false;
+  const peak = (useAlbum ? t.rgAlbumPeak : t.rgTrackPeak) ?? t.rgTrackPeak ?? t.rgAlbumPeak;
+  if (audio.rgPreventClip && peak && peak > 0) {
+    const lim = -20 * Math.log10(peak);
+    if (db > lim) { db = lim; clipped = true; }
+  }
+  return { db, source: useAlbum ? 'album' : 'track', clipped };
+}
+
+function RgNow({ audio }: { audio: AudioSettings }) {
+  const trackId = usePlayer((s) => s.trackId);
+  const shuffle = usePlayer((s) => s.shuffle);
+  const t = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
+  if (!t) return null;
+  const r = rgApplied(audio, t, shuffle);
+  const hasRg = t.rgTrackGain != null || t.rgAlbumGain != null;
+  let text: string;
+  if (!r) text = hasRg ? 'ReplayGain выключен — громкость трека не меняется' : 'ReplayGain выключен · у трека нет данных ReplayGain';
+  else if (r.source === 'none') text = `нет данных ReplayGain → ${fmtDb(r.db)} (предусиление для треков без RG)`;
+  else text = `${fmtDb(r.db)} (${r.source === 'album' ? 'альбом' : 'трек'}${audio.rgPreamp ? `, с предусилением ${fmtDb(audio.rgPreamp)}` : ''}${r.clipped ? ', ограничено по пику' : ''})`;
+  return (
+    <div className="set-status">
+      <div className="mono ellipsis" title={`${t.artist} — ${t.title}`}>Этот трек: {text}</div>
+    </div>
   );
 }
 
@@ -224,6 +273,8 @@ function LibraryTab() {
         )}
       </section>
 
+      <LoudnessSection />
+
       <section className="set-sec">
         <div className="label">Статистика</div>
         <div className="set-stats">
@@ -246,6 +297,50 @@ function LibraryTab() {
         </div>
       </section>
     </>
+  );
+}
+
+/** «Проанализировать громкость»: computes ReplayGain for files without RG tags (backend, in the background). */
+function LoudnessSection() {
+  const [p, setP] = useState<AnalyzeProgress | null>(null);
+  const version = useLibrary((s) => s.version);
+  const counts = useMemo(() => {
+    let tagged = 0, n = 0;
+    for (const t of useLibrary.getState().tracks.values()) { n++; if (t.rgTrackGain != null || t.rgAlbumGain != null) tagged++; }
+    return { tagged, n };
+  }, [version]);
+  useEffect(() => {
+    let live = true;
+    void api.getAnalyzeProgress().then((x) => live && setP((cur) => cur ?? x), () => {});
+    const un = api.on('library:analyze', (x) => setP(x));
+    return () => { live = false; un(); };
+  }, []);
+  const running = !!p?.running;
+  const pct = p && p.total ? Math.min(100, (p.done / p.total) * 100) : 0;
+  return (
+    <section className="set-sec">
+      <div className="label">Громкость (ReplayGain)</div>
+      <div className="set-hint">
+        {counts.tagged >= counts.n
+          ? `Данные ReplayGain есть у всех ${tracksWord(counts.n)}.`
+          : `Данные ReplayGain есть у ${counts.tagged.toLocaleString('ru-RU')} из ${tracksWord(counts.n)}. Riff может сам измерить громкость остальных в фоне — тогда выравнивание ReplayGain заработает для всей библиотеки.`}
+      </div>
+      <div className="set-btns">
+        <button className="btn btn-sm" disabled={running} onClick={() => void api.analyzeLoudness(false)}><Icon name="eq" size={14} />Проанализировать громкость</button>
+        <span style={{ flex: 1 }} />
+        <button className="btn btn-sm" disabled={running} title="Забыть вычисленные значения и измерить заново" onClick={() => void api.analyzeLoudness(true)}>Пересчитать всё</button>
+      </div>
+      {p && (running || p.total > 0) && (
+        <div className="set-scan">
+          <div className="set-scan-line mono">
+            <span>{running ? 'Анализ громкости' : 'Готово'}</span>
+            {p.total > 0 && <span>{p.done.toLocaleString('ru-RU')} / {p.total.toLocaleString('ru-RU')}</span>}
+          </div>
+          <div className="set-bar"><i style={{ width: `${running ? pct : 100}%` }} /></div>
+          {running && p.currentAlbum && <div className="set-hint mono ellipsis" title={p.currentAlbum}>{p.currentAlbum}</div>}
+        </div>
+      )}
+    </section>
   );
 }
 
