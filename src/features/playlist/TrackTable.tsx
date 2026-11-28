@@ -124,7 +124,7 @@ export const TrackTable = memo(function TrackTable(p: Props) {
     count: order.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowH,
-    overscan: 8,
+    overscan: 4,
     scrollMargin: headH,
     scrollPaddingStart: headH,
     initialOffset: () => useSettings.getState().scroll[p.playlistId] ?? 0,
@@ -397,7 +397,7 @@ export const TrackTable = memo(function TrackTable(p: Props) {
   return (
     <div className="tt-scroll" ref={scrollRef} tabIndex={0} data-dnd-scroll data-reorder={reorderable ? '' : undefined}
       role="grid" aria-label={t('playlist.table.gridLabel', { name: p.playlistName })} aria-rowcount={order.length + 1} aria-multiselectable
-      style={{ ['--cols' as string]: cols }}
+      style={{ ['--cols' as string]: cols, ['--row-h' as string]: `${rowH}px` }}
       onKeyDown={(e) => {
         // Esc in the table clears an active filter first (the global Esc only blurs).
         if (e.key === 'Escape' && (p.query || p.hits) && !e.ctrlKey && !e.altKey) { e.preventDefault(); p.onClearFilter(); }

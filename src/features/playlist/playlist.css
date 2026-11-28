@@ -59,8 +59,8 @@
 /* fold / unfold lines for the playlist header (IntersectionObserver targets, TrackTable) */
 .tt-sentinel{position:absolute;left:0;width:1px;height:1px;opacity:0;pointer-events:none}
 
-/* row (playlist table). line-height is explicit so rows look the same in every style's UI font. */
-.tt-row{position:absolute;left:0;top:0;right:0;display:grid;grid-template-columns:var(--cols);column-gap:14px;align-items:center;height:var(--row-h);padding:0 16px 0 20px;border-bottom:1px solid var(--line);font-size:13.5px;line-height:18px;color:var(--tx);contain:layout style}
+/* The virtualizer supplies --row-h. The clip margin leaves room for button outlines in compact rows. */
+.tt-row{position:absolute;left:0;top:0;right:0;display:grid;grid-template-columns:var(--cols);column-gap:14px;align-items:center;height:var(--row-h);padding:0 16px 0 20px;border-bottom:1px solid var(--line);font-size:13.5px;line-height:18px;color:var(--tx);contain:strict;overflow-clip-margin:2px}
 /* row (album page) */
 .al-row{display:grid;grid-template-columns:40px minmax(0,1fr) 60px 26px 26px;column-gap:14px;align-items:center;height:var(--row-h);padding:0 12px;border-bottom:1px solid var(--line);font-size:13.5px;line-height:18px;color:var(--tx)}
 

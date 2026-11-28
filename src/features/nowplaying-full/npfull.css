@@ -10,9 +10,10 @@
 
 /* ---- backdrop: blurred cover under a --bg wash (text keeps its contrast in dark and light) ---- */
 .npf-bg{position:absolute;inset:0;overflow:hidden;pointer-events:none}
-.npf-bg img,.npf-bg i{position:absolute;left:-16%;top:-16%;width:132%;height:132%;object-fit:cover;filter:blur(64px) saturate(1.2)}
+.npf-still{position:absolute;left:-16%;top:-16%;width:132%;height:132%}
+.npf-bg i{position:absolute;inset:0}
 .npf-bg .in{animation:riffFadeIn var(--dur-4) var(--ease-out) both}
-.npf-bg .out{animation:npfOut var(--dur-4) var(--ease-out) both}
+.npf-bg .out{opacity:0;animation:npfOut var(--dur-4) var(--ease-out) both}
 .npf-bg::after{content:"";position:absolute;inset:0;background:var(--bg);opacity:.77}
 :root[data-mode="light"] .npf-bg::after{opacity:.84}
 /* live gradient (LiveBackdrop.tsx): the shader does its own wash + vignette */
@@ -20,7 +21,7 @@
 .npf-live{position:absolute;inset:0;width:100%;height:100%;display:block;animation:npfLiveIn 600ms var(--ease-out) both}
 @keyframes npfLiveIn{from{opacity:0}to{opacity:1}}
 /* on the backdrop, secondary text leans towards --tx (the wash is not a flat surface) */
-.npf:has(.npf-bg img),.npf:has(.npf-bg.live){--npf-mu:color-mix(in srgb,var(--mu) 45%,var(--tx))}
+.npf:has(.npf-still[data-loaded]),.npf:has(.npf-bg.live){--npf-mu:color-mix(in srgb,var(--mu) 45%,var(--tx))}
 .npf:has(.npf-bg.live) .npf-title,.npf:has(.npf-bg.live) .npf-artist{text-shadow:0 1px 18px color-mix(in srgb,var(--bg) 55%,transparent)}
 @keyframes npfOut{from{opacity:1}to{opacity:0}}
 

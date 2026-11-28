@@ -6,6 +6,21 @@
  * completeness + contrast. --row-h / --head-h are overridden at runtime with
  * device-pixel-snapped values (lib/theme.ts applyTheme). Never hardcode colours in components — use var(--token). */
 
+/* Cover accent overrides interpolate on <html>, so descendants share one transition. */
+@property --acc{syntax:'<color>';inherits:true;initial-value:#e3242b}
+@property --acc-ink{syntax:'<color>';inherits:true;initial-value:#fff}
+@property --acc-fg{syntax:'<color>';inherits:true;initial-value:#ff4a50}
+@property --acc-gfx{syntax:'<color>';inherits:true;initial-value:#e3242b}
+@property --sel{syntax:'<color>';inherits:true;initial-value:#2a1718}
+
+@media (prefers-reduced-motion:no-preference){
+  :root:not(.theme-switch,[data-motion="off"]){
+    transition-property:--acc,--acc-ink,--acc-fg,--acc-gfx,--sel;
+    transition-duration:var(--dur-4);
+    transition-timing-function:var(--ease-out);
+  }
+}
+
 /* CJK fallback in every font stack (the bundled fonts have no CJK glyphs). Per language, so Japanese never gets
    Chinese glyph forms: <html lang> is set by src/i18n (setActive). */
 :root{--cjk:'Segoe UI'}

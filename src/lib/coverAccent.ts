@@ -3,20 +3,18 @@
  *
  *   cover thumbnail → 32×32 canvas → `dominantVivid()` (most "colourful" hue cluster) → `deriveAccent()`
  *   (src/lib/contrast.ts: contrast-safe --acc / --acc-ink / --acc-fg / --sel for the current palette)
- *   → inline custom properties on <html>, tweened over --dur-4 (JS tween on the shared ticker so canvases follow).
+ *   → inline custom properties on <html>, transitioned by tokens.css.
  *
  * Nothing else is touched: surfaces, text, meters, badges keep the theme colours. No cover, greyscale art,
  * a failed/tainted image load or the setting off → the override is removed and the theme accent returns.
- * `<html data-accent>` changes on every applied colour; lib/canvas.ts watches it to refresh its palette cache.
+ * lib/canvas.ts refreshes its palette at each target change (`data-accent`) and when CSS transitions settle.
  * The browser mock has no covers (`api.coverUrl` → '') → no-op there; `window.riffAccent` (dev) can feed a seed.
  */
 import { api } from '@/api';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
-import { addTick } from './canvas';
-import { deriveAccent, HEX, mix, rgbToHsl, toHex, type AccentSet, type Rgb } from './contrast';
-import { motionOn } from './motion';
+import { deriveAccent, HEX, rgbToHsl, toHex, type AccentSet, type Rgb } from './contrast';
 
 const SIZE = 32;
 const BUCKETS = 24;
@@ -88,54 +86,26 @@ async function seedFor(coverKey: string | null): Promise<string | null> {
   return seed;
 }
 
-// ---------------------------------------------------------------- applying (tweened)
+// ---------------------------------------------------------------- applying
 const PROPS: Array<[keyof AccentSet, string]> = [['acc', '--acc'], ['accInk', '--acc-ink'], ['accFg', '--acc-fg'], ['sel', '--sel']];
 const root = () => document.documentElement;
 
 let applied: AccentSet | null = null; // the target on <html> (inline), null = theme colours
-let shown: AccentSet | null = null; // what is written right now (mid-tween: the interpolated set)
 let seedNow: string | null = null;
-let stopTween: (() => void) | null = null;
 let rev = 0;
-
-/** The stylesheet's accent tokens (inline overrides lifted for the read). */
-function themeAccent(): AccentSet | null {
-  const st = root().style, saved = PROPS.map(([, p]) => st.getPropertyValue(p));
-  PROPS.forEach(([, p]) => st.removeProperty(p));
-  const cs = getComputedStyle(root());
-  const out = {} as AccentSet;
-  let ok = true;
-  for (const [k, p] of PROPS) { const v = cs.getPropertyValue(p).trim(); if (!HEX.test(v)) ok = false; out[k] = v; }
-  PROPS.forEach(([, p], i) => { if (saved[i]) st.setProperty(p, saved[i]); });
-  return ok ? out : null;
-}
 
 function write(set: AccentSet | null) {
   const el = root();
-  shown = set;
-  if (set) { for (const [k, p] of PROPS) el.style.setProperty(p, set[k]); el.style.setProperty('--acc-gfx', set.acc); /* derived fill already passes 3:1 on --s1 */ el.dataset.accent = `${set.acc}.${++rev}`; }
-  else { for (const [, p] of PROPS) el.style.removeProperty(p); el.style.removeProperty('--acc-gfx'); if (el.dataset.accent !== undefined) delete el.dataset.accent; }
-}
-
-function cssMs(name: string, fallback: number) { const v = parseFloat(getComputedStyle(root()).getPropertyValue(name)); return Number.isFinite(v) ? v : fallback; }
-
-/** Go to `target` (null = back to the theme accent). `instant` skips the tween (theme switch, motion off). */
-function goTo(target: AccentSet | null, instant: boolean) {
-  stopTween?.(); stopTween = null;
-  applied = target;
-  const base = themeAccent();
-  const from = shown ?? base, to = target ?? base;
-  const same = !!from && !!to && PROPS.every(([k]) => from[k].toLowerCase() === to[k].toLowerCase());
-  if (instant || same || !from || !to || !motionOn()) { write(target); return; }
-  const dur = cssMs('--dur-4', 260), t0 = performance.now();
-  const remove = addTick((now) => {
-    const t = Math.min(1, (now - t0) / dur), e = 1 - (1 - t) ** 3;
-    if (t >= 1) { remove(); stopTween = null; write(target); return; }
-    const cur = {} as AccentSet;
-    for (const [k] of PROPS) cur[k] = mix(from[k], to[k], e);
-    write(cur);
-  });
-  stopTween = remove;
+  if (set) {
+    for (const [k, p] of PROPS) el.style.setProperty(p, set[k]);
+    // The derived fill already passes 3:1 on --s1.
+    el.style.setProperty('--acc-gfx', set.acc);
+    el.dataset.accent = `${set.acc}.${++rev}`;
+  } else {
+    for (const [, p] of PROPS) el.style.removeProperty(p);
+    el.style.removeProperty('--acc-gfx');
+    delete el.dataset.accent;
+  }
 }
 
 function surfaces() {
@@ -144,11 +114,11 @@ function surfaces() {
   return { bg: v('--bg'), s1: v('--s1'), s3: v('--s3'), tx: v('--tx'), mode: useSettings.getState().mode };
 }
 
-function applySeed(seed: string | null, instant = false) {
+function applySeed(seed: string | null) {
   seedNow = seed;
-  const p = surfaces();
-  const set = seed && HEX.test(p.bg) && HEX.test(p.s1) && HEX.test(p.s3) && HEX.test(p.tx) ? deriveAccent(seed, p) : null;
-  goTo(set, instant);
+  const p = seed ? surfaces() : null;
+  applied = seed && p && HEX.test(p.bg) && HEX.test(p.s1) && HEX.test(p.s3) && HEX.test(p.tx) ? deriveAccent(seed, p) : null;
+  write(applied);
 }
 
 // ---------------------------------------------------------------- wiring
@@ -177,11 +147,16 @@ export function startCoverAccent() {
   useLibrary.subscribe((n, p) => { if (n.version !== p.version) { const k = currentCoverKey(); if (k !== lastKey) { lastKey = k; void refresh(); } } });
   useSettings.subscribe((n, p) => {
     if (n.accentFromCover !== p.accentFromCover) void refresh();
-    // New palette → same seed, new surfaces: re-derive right away (after applyTheme set data-style / data-mode).
-    else if ((n.style !== p.style || n.mode !== p.mode) && seedNow) queueMicrotask(() => applySeed(seedNow, true));
+    // Re-derive after applyTheme updates the surfaces and disables transitions on the root.
+    else if ((n.style !== p.style || n.mode !== p.mode) && seedNow) queueMicrotask(() => applySeed(seedNow));
   });
   void refresh();
   if (import.meta.env.DEV) {
-    Object.assign(window, { riffAccent: { applySeed, seedFromUrl, dominantVivid, state: () => ({ applied, shown, seedNow }) } });
+    function state() {
+      const cs = getComputedStyle(root());
+      const shown = applied && Object.fromEntries(PROPS.map(([k, p]) => [k, cs.getPropertyValue(p).trim()]));
+      return { applied, shown, seedNow };
+    }
+    Object.assign(window, { riffAccent: { applySeed, seedFromUrl, dominantVivid, state } });
   }
 }

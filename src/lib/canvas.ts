@@ -1,8 +1,8 @@
 /**
  * Helpers for 60fps canvas widgets (waveform, spectrum, VU, time text).
  *  - `addTick(fn)`   one shared requestAnimationFrame loop; runs only while something is registered.
- *  - `palette()`     theme colours read from CSS variables once per theme change (not per frame).
- *  - `onThemeChange` notify idle canvases to redraw after a style/mode switch.
+ *  - `palette()`     cached theme and cover accent colours from CSS variables.
+ *  - `onThemeChange` notify idle canvases to redraw after a palette change.
  *  - `fitCanvas`     ResizeObserver → backing store sized with devicePixelRatio.
  */
 
@@ -45,7 +45,7 @@ export interface Palette {
 let cached: Palette | null = null;
 const themeListeners = new Set<() => void>();
 
-/** Current theme colours (cached until <html data-style|data-mode|data-accent> changes; data-accent = «Акцент из обложки», lib/coverAccent.ts). */
+/** Cached until theme attributes change, a cover accent target changes, or its CSS transition settles. */
 export function palette(): Palette {
   if (cached) return cached;
   const cs = getComputedStyle(document.documentElement);
@@ -57,15 +57,27 @@ export function palette(): Palette {
   return cached;
 }
 
-/** Called (in a microtask, after the theme attributes are applied) whenever style/mode changes. */
+/** Called after a theme or cover accent update. */
 export function onThemeChange(fn: () => void): () => void {
   themeListeners.add(fn);
   return () => { themeListeners.delete(fn); };
 }
 
 if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
-  new MutationObserver(() => { cached = null; for (const f of themeListeners) f(); })
-    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-style', 'data-mode', 'data-accent'] });
+  const root = document.documentElement;
+  const invalidatePalette = () => { cached = null; for (const f of themeListeners) f(); };
+  new MutationObserver(invalidatePalette)
+    .observe(root, { attributes: true, attributeFilter: ['data-style', 'data-mode', 'data-accent'] });
+
+  // A target change can snapshot the start of a CSS transition. Redraw with the settled colours,
+  // including when motion is turned off mid-transition, without sampling CSS on every frame.
+  const accentSettled = (e: TransitionEvent) => {
+    if (e.target === root && (e.propertyName === '--acc' || e.propertyName === '--acc-fg' || e.propertyName === '--acc-gfx')) {
+      invalidatePalette();
+    }
+  };
+  root.addEventListener('transitionend', accentSettled);
+  root.addEventListener('transitioncancel', accentSettled);
 }
 
 // ---------------------------------------------------------------- sizing

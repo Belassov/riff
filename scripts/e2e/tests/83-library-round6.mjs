@@ -205,7 +205,10 @@ test('tracks dropped on the empty sidebar space make a new playlist', async ({ r
   await riff.eval(() => document.querySelector('.sb-drop').scrollIntoView({ block: 'end' }));
   await riff.eval(() => { document.querySelector('.tt-scroll').scrollTop = 0; });
   await riff.waitFor(() => !!document.querySelector('.tt-row[data-i="1"]'));
-  const row = await page.locator('.tt-row[data-i="1"] .c-title').boundingBox();
+  // back at the top the folded header opens again (a short FLIP): measure the row once it has stopped moving
+  const rowBox = () => page.locator('.tt-row[data-i="1"] .c-title').boundingBox();
+  let row = await rowBox();
+  await riff.poll(async () => { const b = await rowBox(); const same = b && row && b.y === row.y && b.x === row.x; row = b; return same; }, (v) => v, { what: 'the row settled', interval: 120 });
   const zone = await page.locator('.sb-drop').boundingBox();
   assert.ok(zone && zone.height >= 40, `drop zone is there: ${JSON.stringify(zone)}`);
   const before = await riff.eval(() => window.__riffTest.usePlaylists.getState().list.length);

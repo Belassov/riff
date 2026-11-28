@@ -20,17 +20,27 @@ export const TimeText = memo(function TimeText({ kind = 'position', className }:
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const el = ref.current!;
-    let last = '';
+    let lastSeconds = -1;
+    let lastRemaining = false;
     let removeTick: (() => void) | null = null;
     const ticking = () => kind === 'position' || isRemaining();
     const write = () => {
       const s = usePlayer.getState();
-      const pos = scrub.active ? scrub.time : getPosition();
-      let txt: string;
-      if (s.trackId == null) txt = '0:00';
-      else if (kind === 'position') txt = formatTime(pos);
-      else txt = isRemaining() ? `−${formatTime(Math.max(0, s.duration - pos))}` : formatTime(s.duration);
-      if (txt !== last) { el.textContent = txt; last = txt; }
+      const remaining = s.trackId != null && kind === 'duration' && isRemaining();
+      let time = 0;
+      if (s.trackId != null) {
+        time = s.duration;
+        if (kind === 'position' || remaining) {
+          const pos = scrub.active ? scrub.time : getPosition();
+          time = remaining ? s.duration - pos : pos;
+        }
+      }
+      // Use the displayed second: fractional duration and position can cross its boundary at different times.
+      const seconds = Number.isFinite(time) && time > 0 ? Math.floor(time) : 0;
+      if (seconds === lastSeconds && remaining === lastRemaining) return;
+      lastSeconds = seconds;
+      lastRemaining = remaining;
+      el.textContent = remaining ? `−${formatTime(seconds)}` : formatTime(seconds);
     };
     const tick = () => {
       write();

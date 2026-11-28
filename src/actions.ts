@@ -6,7 +6,7 @@ import { api } from '@/api';
 import type { PlaylistId, TrackId } from '@/api/types';
 import { getTrack, useLibrary } from '@/store/library';
 import { getPosition, usePlayer } from '@/store/player';
-import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
+import { resolvePlaylistIds, undoPlaylistEdit, usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
 import { useEq } from '@/store/eq';
 import { askConfirm, askInput, dismissToast, toast, useUi } from '@/store/ui';
@@ -17,6 +17,7 @@ import { computeOrder } from '@/lib/search';
 import { cancelScanFeedback, expectScanFeedback, scanFeedbackPending } from '@/features/header/scanFeedback';
 import { volumeBy as stepVolume } from '@/features/transport/volumeStep';
 import { notePlaylistUse } from '@/features/playlist/trackActions';
+import { goToPlayingSpotify } from '@/features/spotify/actions';
 
 /** Play `ids` starting at `index`; `sourceId` = playlist id / 'album:<id>' / 'search'. Applies Auto-EQ. */
 export async function playTracks(ids: TrackId[], index: number, sourceId: string, sourceName: string) {
@@ -88,7 +89,7 @@ export async function removeFromPlaylist(id: PlaylistId, indices: number[]) {
   const p = usePlaylists.getState().byId(id); if (!p || p.kind !== 'normal') return;
   const drop = new Set(indices);
   await usePlaylists.getState().edit(id, p.trackIds.filter((_, i) => !drop.has(i)), t('app.history.removeFrom', { name: p.name }));
-  toast(t('app.toast.removedMany', { n: indices.length, name: p.name }), { label: t('common.action.undo'), run: () => void import('@/store/playlists').then((m) => m.undoPlaylistEdit()) });
+  toast(t('app.toast.removedMany', { n: indices.length, name: p.name }), { label: t('common.action.undo'), run: () => void undoPlaylistEdit() });
 }
 
 export async function createPlaylist(ids: TrackId[] = []) {
@@ -128,7 +129,7 @@ export function revealTrack(trackId: TrackId, playlistId?: PlaylistId) {
 export function goToPlaying() {
   const s = usePlayer.getState(); if (!s.trackId) return;
   const src = s.context?.sourceId;
-  if (src?.startsWith('sp:')) { void import('@/features/spotify/actions').then((m) => m.goToPlayingSpotify(src, s.trackId!)); return; }
+  if (goToPlayingSpotify(src, s.trackId)) return;
   const pl = src ? usePlaylists.getState().byId(src) : undefined;
   if (pl) { revealTrack(s.trackId, pl.id); return; }
   // Album / search / dropped files → the track's album page (the row is selected + flashed there).

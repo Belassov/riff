@@ -1,4 +1,4 @@
-/** Boot: fonts → settings/theme → library/playlists/player → render. */
+/** Boot: fonts → settings and initial data in parallel → theme → render. */
 import { createRoot } from 'react-dom/client';
 import '@fontsource/oswald/cyrillic-600.css';
 import '@fontsource/oswald/latin-600.css';
@@ -77,15 +77,17 @@ import '@fontsource/jetbrains-mono/latin-600.css';
 import './styles/base.css';
 import { App } from './App';
 import { api } from './api';
-import { installHotkeys, setHotkeyOverrides } from './commands/registry';
+import * as commands from './commands/registry';
 import './commands';
 import { applyMotion, applyTheme, subscribeDpr } from './lib/theme';
+import { useEq } from './store/eq';
+import { useHeadphones } from './store/headphones';
 import { useLibrary } from './store/library';
 import { loadPlayer, usePlayer } from './store/player';
 import { relocalizePlaylists, usePlaylists } from './store/playlists';
 import { flushSettings, loadSettings, useSettings } from './store/settings';
 import { toast, useUi } from './store/ui';
-import { addToPlaylist, playTracks } from './actions';
+import * as actions from './actions';
 import { t } from './i18n';
 import { coverKeepStats } from './lib/coverKeep';
 import { initZoom } from './lib/zoom';
@@ -95,37 +97,38 @@ import { initLanguageEarly, switchLanguage } from './i18n/boot';
 import * as i18n from './i18n';
 
 async function boot() {
-  await loadSettings();
+  // These snapshots have no UI settings dependency. Join the requests so any rejection reaches showFatal.
+  const initialData = Promise.all([useLibrary.getState().load(), usePlaylists.getState().load(), loadPlayer()]);
+  await Promise.all([loadSettings(), initialData]);
   migrateTimeMode();
   initZoom();
   const s = useSettings.getState();
   applyTheme(s.style, s.mode, s.density);
   applyMotion(s.animations);
-  setHotkeyOverrides(s.hotkeys);
+  commands.setHotkeyOverrides(s.hotkeys);
   useSettings.subscribe((n, p) => {
     if (n.style !== p.style || n.mode !== p.mode || n.density !== p.density) applyTheme(n.style, n.mode, n.density);
-    if (n.hotkeys !== p.hotkeys) setHotkeyOverrides(n.hotkeys);
+    if (n.hotkeys !== p.hotkeys) commands.setHotkeyOverrides(n.hotkeys);
     if (n.animations !== p.animations) applyMotion(n.animations);
     if (n.customCovers !== p.customCovers) void api.setCustomCovers(n.customCovers);
     if (n.language !== p.language) void switchLanguage(n.language).then(relocalizePlaylists); // instant, no restart (src/i18n/boot.ts)
   });
   void api.setCustomCovers(s.customCovers); // backend keeps its own copy (cover keys); sync on boot
   subscribeDpr(() => { const c = useSettings.getState(); applyTheme(c.style, c.mode, c.density); });
-  await Promise.all([useLibrary.getState().load(), usePlaylists.getState().load(), loadPlayer()]);
   const last = s.lastPlaylistId;
   if (last && usePlaylists.getState().byId(last)) useUi.setState({ activePlaylistId: last });
   // Library navigation (artist + open album) survives restarts.
   const nav = s.libraryNav, lib = useLibrary.getState();
   useUi.setState({ library: { artist: nav.artist && lib.artists.some((a) => a.name === nav.artist) ? nav.artist : null, albumId: nav.albumId != null && lib.albums.has(nav.albumId) ? nav.albumId : null } });
   useUi.subscribe((n, p) => { if (n.library !== p.library) useSettings.getState().set({ libraryNav: n.library }); });
-  installHotkeys();
+  commands.installHotkeys();
   window.addEventListener('beforeunload', flushSettings);
   // Files dropped from Explorer: add to the open normal playlist, otherwise offer to play.
   api.on('files:dropped', ({ trackIds, play }) => {
     if (play || !trackIds.length) return;
     const pl = usePlaylists.getState().byId(useUi.getState().activePlaylistId);
-    if (pl?.kind === 'normal' && useSettings.getState().view === 'playlist') void addToPlaylist(pl.id, trackIds);
-    else toast(t('app.toast.filesAdded', { n: trackIds.length }), { label: t('common.action.play'), run: () => void playTracks(trackIds, 0, FILES_ADDED, t('app.toast.filesSource')) });
+    if (pl?.kind === 'normal' && useSettings.getState().view === 'playlist') void actions.addToPlaylist(pl.id, trackIds);
+    else toast(t('app.toast.filesAdded', { n: trackIds.length }), { label: t('common.action.play'), run: () => void actions.playTracks(trackIds, 0, FILES_ADDED, t('app.toast.filesSource')) });
   });
   // A scan could not read some folders / files (drive dropped, access denied): nothing was removed for them.
   api.on('library:scanIssues', () => toast(t('app.toast.scanIssues')));
@@ -135,7 +138,7 @@ async function boot() {
   // get the same handle as `window.riff` and `window.__riffTest` (+ the command registry and boot timing).
   const testMode = (window as { __RIFF_TEST_MODE__?: boolean }).__RIFF_TEST_MODE__ === true;
   if (import.meta.env.DEV || testMode) {
-    const handle = { api, useLibrary, usePlaylists, useSettings, useUi, usePlayer, useHeadphones: (await import('./store/headphones')).useHeadphones, useEq: (await import('./store/eq')).useEq, actions: await import('./actions'), commands: await import('./commands/registry'), i18n, coverKeepStats, bootMs: 0 };
+    const handle = { api, useLibrary, usePlaylists, useSettings, useUi, usePlayer, useHeadphones, useEq, actions, commands, i18n, coverKeepStats, bootMs: 0 };
     Object.assign(window, { riff: handle, __riffTest: handle });
   }
   createRoot(document.getElementById('root')!).render(<App />);

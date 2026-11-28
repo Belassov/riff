@@ -49,3 +49,31 @@ describe('shared ticker', () => {
     expect(frames).toBe(1);
   });
 });
+
+describe('canvas palette', () => {
+  it.each(['transitionend', 'transitioncancel'])('refreshes cached accent colors on root %s', async (type) => {
+    vi.resetModules();
+    const { palette, onThemeChange } = await import('./canvas');
+    const root = document.documentElement;
+    const redraw = vi.fn();
+    const unsubscribe = onThemeChange(redraw);
+    const transition = (propertyName: string) => Object.assign(new Event(type, { bubbles: true }), { propertyName });
+    try {
+      root.style.setProperty('--acc-gfx', '#123456');
+      expect(palette().accGfx).toBe('#123456');
+
+      root.style.setProperty('--acc-gfx', '#654321');
+      document.body.dispatchEvent(transition('--acc-gfx'));
+      root.dispatchEvent(transition('color'));
+      expect(palette().accGfx).toBe('#123456');
+      expect(redraw).not.toHaveBeenCalled();
+
+      root.dispatchEvent(transition('--acc-gfx'));
+      expect(palette().accGfx).toBe('#654321');
+      expect(redraw).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      root.style.removeProperty('--acc-gfx');
+    }
+  });
+});

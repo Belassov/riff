@@ -20,6 +20,7 @@ import { openAlbumEq, toast, useUi } from '@/store/ui';
 import { isSmartRule } from '@/features/smart/evaluate';
 import { openSmartBuilder } from '@/features/smart/open';
 import * as LA from '@/features/library/libActions';
+import { playRadio } from '@/features/listening/actions';
 import * as PA from '@/features/sidebar/playlistActions';
 import { copyTracks, stopsAfter, toggleStopAfter } from '@/features/playlist/trackActions';
 import { normalize, swapLayout } from '@/lib/searchIndex';
@@ -130,7 +131,7 @@ function trackEntries(req: MenuRequest): { title: string; entries: Entry[] } {
     { t: 'item', label: t('overlays.menu.playNext'), hint: 'Shift Q', run: () => void A.playNext(ids) },
     { t: 'item', label: t('overlays.menu.enqueue'), hint: 'Q', run: () => void A.enqueue(ids) },
     // «Радио по треку»: a mix of similar tracks starting with this one (features/listening)
-    ...(ids.length === 1 ? [{ t: 'item', label: t('overlays.menu.radio'), run: () => void import('@/features/listening/actions').then((m) => m.playRadio(ids[0])) } as Entry] : []),
+    ...(ids.length === 1 ? [{ t: 'item', label: t('overlays.menu.radio'), run: () => void playRadio(ids[0]) } as Entry] : []),
     addToPlaylistEntry(ids),
   ];
   if (from && from.kind === 'normal' && req.fromIndices?.length) {

@@ -7,6 +7,7 @@
 import { useT, type Key } from '@/i18n';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api';
+import { playTracks } from '@/actions';
 import type { TrackId } from '@/api/types';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
@@ -86,7 +87,7 @@ function useTable(key: string, ids: TrackId[], rootRef: React.RefObject<HTMLElem
 }
 
 function playTracksFrom(ids: TrackId[], index: number, key: string) {
-  void import('@/actions').then((A) => A.playTracks(ids, index, spSourceId(key), listTitle(key)));
+  void playTracks(ids, index, spSourceId(key), listTitle(key));
 }
 
 function ListPane({ listKey }: { listKey: string }) {

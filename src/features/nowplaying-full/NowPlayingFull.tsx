@@ -45,6 +45,7 @@ import '@/features/transport/transport.css';
 import { useContextName } from '@/features/nowplaying/contextName';
 import { nextNote, type NextNote } from '@/features/nowplaying/upNext';
 import { LiveBackdrop } from './LiveBackdrop';
+import { STILL_COVER_SIZE, stillCoverRaster } from './stillBackdrop';
 import { closeNpFull } from './store';
 import './npfull.css';
 
@@ -235,14 +236,51 @@ const BigCover = memo(function BigCover({ t: trk }: { t: Track | undefined }) {
 /** Blurred cover thumbnail under a `--bg` wash; crossfades with the track. Nothing when there is no cover image. */
 const Backdrop = memo(function Backdrop({ coverKey }: { coverKey: string | null }) {
   const { cur, prev, done } = useCrossfade(coverKey, (k) => k ?? '');
-  const [failed, setFailed] = useState<string | null>(null);
-  const img = (k: string | null, cls: string, onEnd?: () => void) => {
-    const src = k && k !== failed ? api.coverUrl(k, 96) : '';
-    return src ? <img key={`${cls}:${k}`} className={cls} src={src} alt="" decoding="async" draggable={false} onError={() => setFailed(k)} onAnimationEnd={onEnd} />
-      : <i key={`${cls}:none`} className={cls} onAnimationEnd={onEnd} />;
-  };
-  return <div className="npf-bg" aria-hidden>{prev !== null && img(prev, 'out')}{img(cur, 'in', done)}</div>;
+  const layer = (k: string | null, cls: string, onEnd?: () => void) => k
+    ? <StillCover key={`cover:${k}`} coverKey={k} className={cls} onAnimationEnd={onEnd} />
+    : <i key="none" className={cls} onAnimationEnd={onEnd} />;
+  return <div className="npf-bg" aria-hidden>{prev !== null && layer(prev, 'out')}{layer(cur, 'in', done)}</div>;
 });
+
+function StillCover({ coverKey, className, onAnimationEnd }: { coverKey: string; className: string; onAnimationEnd?: () => void }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext('2d');
+    const src = api.coverUrl(coverKey, STILL_COVER_SIZE);
+    if (!canvas || !ctx || !src) return;
+
+    const image = new Image();
+    image.decoding = 'async';
+    let w = 0, h = 0;
+    let loaded = false;
+    const draw = () => {
+      if (!loaded || !w || !h) return;
+      const { width, height, blur, sx, sy, sw, sh } = stillCoverRaster(w, h, image.naturalWidth, image.naturalHeight);
+      canvas.width = width;
+      canvas.height = height;
+      ctx.filter = `blur(${blur}px) saturate(1.2)`;
+      ctx.drawImage(image, sx, sy, sw, sh, 0, 0, width, height);
+      canvas.dataset.loaded = '';
+    };
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (w === width && h === height) return;
+      w = width;
+      h = height;
+      draw();
+    });
+    observer.observe(canvas);
+    image.onload = () => {
+      loaded = image.naturalWidth > 0 && image.naturalHeight > 0;
+      draw();
+    };
+    image.src = src;
+    return () => { observer.disconnect(); image.onload = null; };
+  }, [coverKey]);
+
+  return <canvas ref={ref} width={1} height={1} className={`npf-still ${className}`} onAnimationEnd={onAnimationEnd} />;
+}
 
 const Meta = memo(function Meta({ t: trk }: { t: Track }) {
   const t = useT();
