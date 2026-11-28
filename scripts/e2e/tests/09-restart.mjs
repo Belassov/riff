@@ -1,6 +1,6 @@
 // What must survive a restart: session (track, position, volume — always paused), UI settings, playlists.
 // Also the first-run state with an empty data dir, and a file that disappeared from disk.
-import { rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { E2E_DIR, isInside } from '../lib/paths.mjs';
 import { test } from '../lib/test.mjs';
@@ -103,6 +103,14 @@ test('a file that vanished from disk is flagged and skipped, playback goes on', 
         db.prepare('UPDATE tracks SET path = ?, path_key = ?, file_size = 12345, file_mtime = 1 WHERE id = ?').run(gone, gone.toLowerCase(), row.id);
         victim = { id: row.id, title: row.title, pl: pl.id };
       } finally { db.close(); }
+      // The copied session carries the live player's play mode: with shuffle on, «the next track» is not row 2
+      // (the steps below count rows). Start in playlist order; the shuffled case is checked at the end.
+      const af = join(dir, 'audio.json');
+      if (existsSync(af)) {
+        const a = JSON.parse(readFileSync(af, 'utf8'));
+        if (a.player) { a.player.shuffle = false; a.player.repeat = 'off'; }
+        writeFileSync(af, JSON.stringify(a));
+      }
     },
   });
   try {
@@ -131,6 +139,15 @@ test('a file that vanished from disk is flagged and skipped, playback goes on', 
     const first = await riff.poll(() => riff.player(), (s) => s.status === 'playing' && s.context?.index === 0 && s.duration > 0, { what: 'first track playing', timeout: 10_000 });
     await riff.eval((d) => window.__riffTest.api.seek(d - 3), first.duration);
     await riff.poll(() => riff.player(), (s) => s.status === 'playing' && s.context?.index === 2, { what: 'skipped over the missing track at the end of the previous one', timeout: 20_000 });
+
+    // shuffle on: double-click the missing track → it is skipped to another track of the shuffled order
+    await riff.eval(() => window.__riffTest.api.setShuffle(true));
+    await riff.page.locator('.tt-row[data-i="0"] .c-title').dblclick(); // a user play clears the last error
+    await riff.poll(() => riff.player(), (s) => s.shuffle === true && s.status === 'playing' && s.context?.index === 0 && s.lastErrorTrackId == null, { what: 'shuffle on, row 0 playing' });
+    await riff.page.locator('.tt-row[data-i="1"] .c-title').dblclick();
+    const sh = await riff.poll(() => riff.player(), (s) => s.status === 'playing' && !s.loading && s.trackId !== victim.id && s.context?.index !== 1 && s.lastErrorTrackId === victim.id,
+      { what: 'shuffle: the missing track skipped', timeout: 15_000 });
+    note('shuffle', `skipped to row ${sh.context.index}`);
     assert.deepEqual(await riff.takeErrors(), [], 'no page errors');
   } finally {
     await riff.close();

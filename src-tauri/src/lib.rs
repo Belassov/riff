@@ -184,6 +184,13 @@ pub fn run() {
         tauri::Builder::default().plugin(testmode::plugin())
     } else {
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            // `Riff.exe --quit` = orderly exit of the running instance (updates: closing the window may only hide it
+            // in the tray). Session and geometry are saved by the ExitRequested / Exit handlers, as with Ctrl+Q.
+            if args.iter().skip(1).any(|a| a == "--quit") {
+                log::info!("single-instance: --quit from a second instance");
+                app.exit(0);
+                return;
+            }
             window::focus_main(app);
             // relative paths are relative to the *second* instance's working directory
             let files: Vec<String> = args
@@ -205,6 +212,11 @@ pub fn run() {
         })
         .setup(move |app| {
             log::info!("startup: setup begins{}", if test { " [TEST MODE]" } else { "" });
+            // `--quit` with no instance running: nothing to close, do not start one.
+            if !test && std::env::args().skip(1).any(|a| a == "--quit") {
+                log::info!("startup: --quit and no running instance, exiting");
+                std::process::exit(0);
+            }
             let handle = app.handle().clone();
             recover::spawn_watchdog(&handle); // engine-thread panics → `engine:status` (recover.rs)
             spotify::init(&handle); // before the Player restores a session with Spotify tracks

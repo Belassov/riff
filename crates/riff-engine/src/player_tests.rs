@@ -1820,3 +1820,106 @@ fn reannouncing_while_the_next_track_is_being_spliced_does_not_stall() {
     r.wait_stopped();
     assert_eq!(r.errors(), 0, "{:?}", r.error_list());
 }
+
+// ---------------------------------------------------------------------------------------------
+// a file that vanished from disk in the middle of a context (E2E `09-restart.mjs`): reported as
+// «file not found», never started, playback goes on with what follows it — in playlist order and
+// shuffled, reached by a natural (gapless) track end, by `next`, by «Далее» and started directly
+
+/// Track 99 of `rig` points at a file that does not exist.
+const MISSING_CTX: [TrackId; 6] = [1, 2, 99, 3, 4, 5];
+
+fn not_found(r: &Rig, id: TrackId) -> usize {
+    r.error_list().iter().filter(|e| e.track_id == Some(id) && e.kind == riff_core::PlayerErrorKind::FileNotFound).count()
+}
+
+fn missing_rig(tag: &str, secs: f64, speed: f64, shuffle: bool) -> Rig {
+    let tracks: Vec<(TrackId, f64)> = (1..=5).map(|i| (i, secs)).collect();
+    let r = rig(tag, &tracks, NullConfig { speed, ..Default::default() });
+    r.p.set_shuffle(shuffle);
+    r
+}
+
+/// Natural track ends: the track after the current one is opened ahead of time for the gapless
+/// splice, so the missing file fails while the track before it still plays.
+fn missing_file_in_a_natural_run(shuffle: bool) {
+    let r = missing_rig(&format!("miss-run-{shuffle}"), 0.3, 10.0, shuffle);
+    r.p.play_context(ctx(&MISSING_CTX, 0));
+    r.wait_stopped();
+    let mut got = r.started();
+    got.sort();
+    assert_eq!(got, vec![1, 2, 3, 4, 5], "shuffle {shuffle}: every playable track once; started {:?}", r.started());
+    assert_eq!(not_found(&r, 99), 1, "shuffle {shuffle}: reported once: {:?}", r.error_list());
+    // Started directly on it (double-click on the ⚠ row): skipped to what follows it.
+    let n = r.started().len();
+    let rest: Vec<TrackId> = if shuffle { vec![1, 2, 3, 4, 5] } else { vec![3, 4, 5] };
+    r.p.play_context(ctx(&MISSING_CTX, 2));
+    r.wait("the tracks after the missing one", |r| r.started().len() >= n + rest.len() && r.p.state().status == S::Stopped);
+    let mut tail = r.started()[n..].to_vec();
+    if !shuffle {
+        assert_eq!(tail, rest, "in playlist order");
+    }
+    tail.sort();
+    assert_eq!(tail, rest, "shuffle {shuffle}: started {:?}", r.started());
+    assert_eq!(not_found(&r, 99), 2);
+    let s = r.p.state();
+    assert_eq!((s.last_error_kind, s.last_error_track_id), (Some(riff_core::PlayerErrorKind::FileNotFound), Some(99)));
+}
+
+/// `next` from the track just before the missing one (as «Далее» promised the order), with the
+/// missing file's open already attempted for the gapless splice (`preopen`: the track before it
+/// is within `PREOPEN_SECS` of its end) or not tried yet.
+fn missing_file_skipped_by_next(shuffle: bool, preopen: bool) {
+    let secs = if preopen { 6.0 } else { 60.0 };
+    let r = missing_rig(&format!("miss-next-{shuffle}-{preopen}"), secs, 1.0, shuffle);
+    let playing = |r: &Rig, t: TrackId| {
+        let s = r.p.state();
+        s.track_id == Some(t) && s.status == S::Playing && !s.loading
+    };
+    r.p.play_context(ctx(&MISSING_CTX, 0));
+    r.wait("the first track playing", |r| playing(r, 1));
+    let up = r.p.state().up_next;
+    assert_eq!(up.len(), 5, "{up:?}");
+    let k = up.iter().position(|&t| t == 99).expect("the missing track is in the order like any other");
+    let before = if k == 0 { 1 } else { up[k - 1] };
+    if k > 0 {
+        r.p.play_up_next(k - 1, before); // «Далее»: jump to the track just before the missing one
+        r.wait("the track before the missing one", |r| playing(r, before));
+    }
+    if preopen {
+        r.wait("the missing file tried ahead of time", |r| not_found(r, 99) >= 1);
+        assert!(playing(&r, before), "the current track plays on: {:?}", r.p.state());
+    } else {
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(not_found(&r, 99), 0, "not tried yet: {:?}", r.error_list());
+    }
+    r.p.next();
+    match up.get(k + 1) {
+        Some(&after) => {
+            r.wait("the track after the missing one", |r| playing(r, after));
+            let idx = MISSING_CTX.iter().position(|&t| t == after).unwrap();
+            assert_eq!(r.p.state().context.unwrap().index, idx);
+        }
+        // the missing track was the last of the context (repeat off): the end
+        None => r.wait("the end of the context", |r| r.p.state().status == S::Stopped),
+    }
+    assert!(not_found(&r, 99) >= 1, "{:?}", r.error_list());
+    assert!(!r.started().contains(&99), "{:?}", r.started());
+}
+
+#[test]
+fn missing_file_mid_context_is_skipped_in_order() {
+    missing_file_in_a_natural_run(false);
+    missing_file_skipped_by_next(false, true);
+    missing_file_skipped_by_next(false, false);
+}
+
+#[test]
+fn missing_file_mid_context_is_skipped_shuffled() {
+    // (the shuffled order differs per run: a few rounds put the missing track at various places)
+    for _ in 0..3 {
+        missing_file_in_a_natural_run(true);
+    }
+    missing_file_skipped_by_next(true, true);
+    missing_file_skipped_by_next(true, false);
+}

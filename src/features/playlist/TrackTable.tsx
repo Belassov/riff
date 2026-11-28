@@ -175,10 +175,14 @@ export const TrackTable = memo(function TrackTable(p: Props) {
       staggerIn(rows);
     });
   }, []); // mount only
-  useEffect(() => {
+  // A layout effect: its cleanup runs while the table is still in the document, so the offset it saves on unmount
+  // is the real one. The tracked `top` alone lags behind: a `scroll` event is only dispatched with the next
+  // rendered frame (rarely while the window is hidden), so a scroll + playlist switch within one frame used to
+  // save the offset from before that scroll (e.g. the boot reveal's, which then came back on the next visit).
+  useLayoutEffect(() => {
     const el = scrollRef.current; if (!el) return;
     let t: ReturnType<typeof setTimeout> | undefined;
-    // Track the offset ourselves: on unmount the element is already detached (scrollTop reads 0).
+    // Track the offset ourselves as a fallback: a detached element (or one hidden with display:none) reads 0.
     let top = el.scrollTop;
     const save = () => {
       t = undefined;
@@ -188,7 +192,13 @@ export const TrackTable = memo(function TrackTable(p: Props) {
     };
     const onScroll = () => { top = el.scrollTop; clearTimeout(t); t = setTimeout(save, 180); };
     el.addEventListener('scroll', onScroll, { passive: true });
-    return () => { el.removeEventListener('scroll', onScroll); if (t) { clearTimeout(t); save(); } };
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      const live = el.isConnected && el.clientHeight > 0 ? el.scrollTop : top;
+      const moved = Math.round(live) !== Math.round(top); // scrolled, but the event has not been dispatched yet
+      top = live;
+      if (t || moved) { clearTimeout(t); save(); }
+    };
   }, [p.playlistId]);
   const idsRef = useRef(ids); idsRef.current = ids;
   useEffect(() => {

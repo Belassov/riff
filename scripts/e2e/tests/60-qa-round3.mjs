@@ -136,8 +136,10 @@ test('«Что нового»: every item opens something real; Esc puts the car
   await page.locator('.wn').waitFor();
   const items = await riff.eval(() => [...document.querySelectorAll('.wn-item')].map((li) => ({ title: li.querySelector('.wn-item-t').textContent, open: !!li.querySelector('.wn-open') })));
   note('items', items.length);
-  assert.ok(items.length >= 9 && items.every((i) => i.open), `items without a working «Открыть»: ${items.filter((i) => !i.open).map((i) => i.title).join(', ') || '—'}`);
-  assert.ok(items.some((i) => /Радио/.test(i.title)) && items.some((i) => /Статистика/.test(i.title)) && items.some((i) => /Умные плейлисты/.test(i.title)), 'the big features of the release are listed');
+  // (the card shows the newest release only: 0.3.0 has 5 items — the count is not the point, the links are)
+  assert.ok(items.length >= 3, `${items.length} items`);
+  assert.ok(items.every((i) => i.open), `items without a working «Открыть»: ${items.filter((i) => !i.open).map((i) => i.title).join(', ') || '—'}`);
+  assert.ok(items.every((i) => i.title.trim().length > 0 && !/^whatsnew\./.test(i.title)), `every item has a translated title: ${items.map((i) => i.title).join(' | ')}`);
   await riff.press('Escape');
   await page.locator('.wn').waitFor({ state: 'detached' });
   assert.equal(await riff.eval(() => window.__riffTest.useSettings.getState().lastSeenVersion !== null), true, 'the release is remembered as seen');
