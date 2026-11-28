@@ -220,11 +220,132 @@ fn restore_is_paused_without_device_then_plays() {
     assert_eq!(s.queue, vec![1]);
     assert!((s.volume - 0.5).abs() < 1e-6);
     r.p.play();
-    r.wait("track 2 audible", |r| r.started().contains(&2));
+    r.wait("track 2 audible", |r| r.p.state().position > 0.75);
     let s = r.p.state();
     assert_eq!(s.status, S::Playing);
     assert!(s.position >= 0.69, "{}", s.position);
     assert!(s.output.is_some());
+    // Resuming a restored track mid-way is not a new play (the old session counted it).
+    assert!(r.started().is_empty(), "{:?}", r.started());
+    // The queued track that follows is.
+    r.wait("queued track 1", |r| r.started() == vec![1]);
+}
+
+#[test]
+fn restore_at_zero_counts_the_play() {
+    let r = rig("restore0", &[(1, 0.5)], fast());
+    r.p.restore(PlayerState { track_id: Some(1), position: 0.0, context: Some(ctx(&[1], 0)), ..Default::default() });
+    r.p.play();
+    r.wait_stopped();
+    assert_eq!(r.started(), vec![1]);
+}
+
+#[test]
+fn device_fault_pauses_then_resumes_without_recount() {
+    let dir = temp_dir("fault");
+    let fault = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut m = HashMap::new();
+    m.insert(1, track(&dir, 1, 3.0).1);
+    let cfg = NullConfig { speed: 1.0, fault: Some(fault.clone()), ..Default::default() };
+    let r = player_with(m, cfg, AudioSettings::default());
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("audible", |r| r.started() == vec![1] && r.p.state().position > 0.3);
+    fault.store(true, Ordering::Release);
+    r.wait("paused by fault", |r| r.p.state().status == S::Paused);
+    let s = r.p.state();
+    assert!(s.last_error.is_some());
+    let at = s.position;
+    assert!(at > 0.25, "{at}");
+    // Auto-resume (bounded retries) at the same position; the play is not counted twice.
+    r.wait("resumed", |r| r.p.state().status == S::Playing && r.p.state().output.is_some());
+    let p = r.p.state().position;
+    assert!(p >= at - 0.05 && p < at + 1.0, "resumed at {p}, faulted at {at}");
+    assert_eq!(r.started(), vec![1]);
+    // Pause during the retry window cancels the resume.
+    fault.store(true, Ordering::Release);
+    r.wait("paused by fault again", |r| r.p.state().status == S::Paused);
+    r.p.pause();
+    r.p.stop();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(r.p.state().status, S::Stopped);
+}
+
+#[test]
+fn empty_and_junk_tracks_are_skipped_gaplessly() {
+    let dir = temp_dir("odd-player");
+    let mut m = HashMap::new();
+    let z = write_test_wav(&dir, "zero.wav", RATE, 1, 0, |_, _| 0.0);
+    let junk = dir.join("junk.mp3");
+    std::fs::write(&junk, vec![0x55u8; 3000]).unwrap();
+    m.insert(1, TrackSource { path: z, ..Default::default() });
+    m.insert(2, TrackSource { path: junk, duration: 3.0, ..Default::default() });
+    m.insert(3, track(&dir, 3, 0.3).1);
+    let r = player_with(m, fast(), AudioSettings::default());
+    r.p.play_context(ctx(&[1, 2, 3], 0));
+    r.wait("track 3 heard", |r| r.started().contains(&3));
+    r.wait_stopped();
+    assert_eq!(r.started().last(), Some(&3));
+}
+
+#[test]
+fn last_error_clears_on_next_user_play() {
+    let r = rig("lasterr", &[(2, 0.3)], fast());
+    r.p.play_context(ctx(&[99, 2], 0));
+    r.wait_stopped();
+    assert!(r.p.state().last_error.is_some(), "missing file must be reported");
+    r.p.play();
+    r.p.sync();
+    assert_eq!(r.p.state().last_error, None);
+    r.wait("replayed", |r| r.started() == vec![2, 2]);
+}
+
+/// A next track shorter than the crossfade (or one that errors right away) must not stall the
+/// decoder: A finishes fading out, B and the track after it still play.
+#[test]
+fn crossfade_into_track_shorter_than_fade() {
+    let dir = temp_dir("xfade-short");
+    let a = write_test_wav(&dir, "a.wav", 8000, 1, 8000, |_, _| 0.3);
+    let b = write_test_wav(&dir, "b.wav", 8000, 1, 400, |_, _| 0.3); // 50 ms ≪ 250 ms fade
+    let c = write_test_wav(&dir, "c.wav", 8000, 1, 4000, |_, _| 0.3);
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: a, duration: 1.0, album_id: Some(1), ..Default::default() });
+    m.insert(2, TrackSource { path: b, duration: 0.05, album_id: Some(2), ..Default::default() });
+    m.insert(3, TrackSource { path: c, duration: 0.5, album_id: Some(3), ..Default::default() });
+    let cap = Arc::new(Mutex::new(Vec::new()));
+    let cfg = NullConfig { speed: 8.0, capture: Some(cap.clone()), ..Default::default() };
+    let r = player_with(m, cfg, AudioSettings { crossfade_ms: 250, ..Default::default() });
+    r.p.set_volume(1.0);
+    r.p.play_context(ctx(&[1, 2, 3], 0));
+    r.wait_stopped();
+    assert_eq!(r.started(), vec![1, 2, 3]);
+    // A's tail keeps fading (no full-level jump after B ended).
+    let left: Vec<f32> = cap.lock().iter().step_by(2).copied().collect();
+    let max = left.iter().fold(0f32, |a, b| a.max(b.abs()));
+    assert!(max < 0.45, "{max}");
+}
+
+/// ReplayGain settings act on the playing track at once (no wait for the next track), including
+/// the preamp for files without RG tags.
+#[test]
+fn rg_change_applies_to_playing_track() {
+    let dir = temp_dir("rg-live");
+    let a = write_test_wav(&dir, "a.wav", 8000, 1, 16000, |_, _| 0.4);
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: a, duration: 2.0, ..Default::default() }); // no RG tags
+    let cap = Arc::new(Mutex::new(Vec::new()));
+    let cfg = NullConfig { speed: 2.0, capture: Some(cap.clone()), ..Default::default() };
+    let audio = AudioSettings { replay_gain: riff_core::ReplayGainMode::Album, ..Default::default() };
+    let r = player_with(m, cfg, audio.clone());
+    r.p.set_volume(1.0);
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("audible", |r| r.p.state().position > 0.2);
+    r.p.set_audio_settings(AudioSettings { rg_preamp_no_tags: -6.0206, ..audio });
+    r.wait_stopped();
+    let left: Vec<f32> = cap.lock().iter().step_by(2).copied().collect();
+    let first = left.iter().position(|v| v.abs() > 1e-4).unwrap();
+    let last = left.iter().rposition(|v| v.abs() > 1e-4).unwrap();
+    assert!((left[first + 800] - 0.4).abs() < 1e-3, "{}", left[first + 800]);
+    assert!((left[last - 800] - 0.2).abs() < 1e-3, "{}", left[last - 800]);
 }
 
 /// Two halves of one continuous ramp played gaplessly must come out bit-identical and contiguous.
@@ -379,7 +500,7 @@ fn shared_resampling_gapless_length() {
     m.insert(1, TrackSource { path: a, duration: 0.5, ..Default::default() });
     m.insert(2, TrackSource { path: b, duration: 0.5, ..Default::default() });
     let cap = Arc::new(Mutex::new(Vec::new()));
-    let cfg = NullConfig { speed: 8.0, rate: Some(48000), capture: Some(cap.clone()) };
+    let cfg = NullConfig { speed: 8.0, rate: Some(48000), capture: Some(cap.clone()), ..Default::default() };
     let r = player_with(m, cfg, AudioSettings::default());
     r.p.set_volume(1.0);
     r.p.play_context(ctx(&[1, 2], 0));
@@ -407,7 +528,7 @@ fn crossfade_overlaps_tracks() {
     m.insert(1, TrackSource { path: a, duration: 1.0, album_id: Some(1), ..Default::default() });
     m.insert(2, TrackSource { path: b, duration: 1.0, album_id: Some(2), ..Default::default() });
     let cap = Arc::new(Mutex::new(Vec::new()));
-    let cfg = NullConfig { speed: 8.0, rate: None, capture: Some(cap.clone()) };
+    let cfg = NullConfig { speed: 8.0, rate: None, capture: Some(cap.clone()), ..Default::default() };
     let audio = AudioSettings { crossfade_ms: 250, ..Default::default() };
     let r = player_with(m, cfg, audio);
     r.p.set_volume(1.0);

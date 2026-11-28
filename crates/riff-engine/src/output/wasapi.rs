@@ -9,7 +9,7 @@
 //! The thread: COM init (MTA) → negotiate → report `OpenedFormat` → receive `Renderer` → prefill →
 //! `Start` → loop { wait event; GetBuffer; renderer.render; convert; ReleaseBuffer }.
 //! Device loss (`AUDCLNT_E_DEVICE_INVALIDATED`) or a stalled device ends the loop and is reported
-//! on the `faults` channel; the controller pauses and surfaces the error.
+//! on the `faults` channel; the controller pauses, surfaces the error and retries (see README).
 //!
 //! `DeviceWatcher` registers an `IMMNotificationClient` so the controller can follow default-device
 //! changes in shared mode.
@@ -265,6 +265,18 @@ fn setup(req: &OpenRequest) -> anyhow::Result<Setup> {
             let fp = &f as *const _ as *const WAVEFORMATEX;
             let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
             let mut r = unsafe { client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, flags, period, period, fp, None) };
+            // Re-opening right after closing (rate change between tracks) can briefly report the
+            // device as busy while the driver finishes releasing our previous stream.
+            for _ in 0..3 {
+                match &r {
+                    Err(e) if e.code() == E_IN_USE => {
+                        std::thread::sleep(std::time::Duration::from_millis(60));
+                        client = activate()?;
+                        r = unsafe { client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, flags, period, period, fp, None) };
+                    }
+                    _ => break,
+                }
+            }
             if let Err(e) = &r {
                 if e.code() == E_NOT_ALIGNED {
                     let frames = unsafe { client.GetBufferSize()? };

@@ -13,12 +13,14 @@
 //! - [`output`]     — device backends: WASAPI shared/exclusive (Windows) and a null sink (tests / benchmarks).
 //! - [`viz`]        — 60 Hz spectrum/level analysis of the post-DSP signal.
 //! - [`waveform`]   — fast seekbar peaks (`compute_peaks`).
+//! - [`loudness`]   — EBU R128 analysis → ReplayGain 2.0 values (`analyze_loudness`, `analyze_album`).
 //! - [`player`]     — `Player`: the thread-safe controller handle the Tauri glue talks to.
 //!
 //! The public surface the app needs is re-exported at the crate root.
 
 pub mod decode;
 pub mod dsp;
+pub mod loudness;
 pub mod output;
 pub mod player;
 pub mod resample;
@@ -29,7 +31,10 @@ mod decoder_thread;
 mod pipeline;
 mod render;
 
-pub use decode::{open_decoder, Decoder, SourceInfo};
+pub use decode::{open_decoder, register_decoder_scheme, Decoder, SchemeFactory, SourceInfo};
 pub use output::{list_output_devices, NullConfig, OutputBackend};
 pub use player::{EventSink, Player, PlayerEvent, PlayerOptions, TrackResolver, TrackSource};
+pub use loudness::{
+    analyze_album, analyze_album_with, analyze_loudness, analyze_loudness_with, AlbumLoudness, AnalyzeOpts, Loudness, LoudnessItem,
+};
 pub use waveform::compute_peaks;

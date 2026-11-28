@@ -19,6 +19,7 @@ pub(crate) fn open(
     cfg: &NullConfig,
     req: &OpenRequest,
     make: &mut dyn FnMut(&OpenedFormat) -> Renderer,
+    faults: Option<crossbeam_channel::Sender<String>>,
 ) -> anyhow::Result<Box<dyn OutputStream>> {
     let fmt = OpenedFormat {
         device_id: "null".into(),
@@ -34,6 +35,7 @@ pub(crate) fn open(
     let stop2 = stop.clone();
     let speed = cfg.speed;
     let capture = cfg.capture.clone();
+    let fault = cfg.fault.clone();
     let (rate, ch) = (fmt.rate, fmt.channels);
     let thread = std::thread::Builder::new().name("riff-null-out".into()).spawn(move || {
         let period = (rate / 100).max(64) as usize;
@@ -42,6 +44,12 @@ pub(crate) fn open(
         let mut frames_done: u64 = 0;
         let mut idle = 0u32;
         while !stop2.load(Ordering::Acquire) {
+            if fault.as_ref().is_some_and(|f| f.swap(false, Ordering::AcqRel)) {
+                if let Some(tx) = faults.as_ref() {
+                    let _ = tx.send("output device disconnected (simulated)".into());
+                }
+                return;
+            }
             let n = r.render(&mut buf, 0);
             if let Some(c) = capture.as_ref() {
                 c.lock().extend_from_slice(&buf);

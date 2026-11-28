@@ -21,10 +21,14 @@ crossfade, viz, waveform peaks. The Tauri glue talks only to `Player` (see `src/
   what comes next and announces it to the decoder (`SetNext`). Track changes, queue pops, context
   index and `TrackStarted` happen when a boundary is *heard* (renderer `Heard` event).
 - **Decoder thread** (`decoder_thread.rs`): owns decoders + `StreamProcessor` (channel map + rubato
-  sinc resampler). Produces samples already in device format.
+  resampler). Produces samples already in device format. Above-normal priority (survives library
+  scans / loudness analysis on all cores); sleeps on its command channel when there is no stream.
 - **Output thread** (`output/wasapi.rs`, `output/null.rs`) runs the `Renderer` (`render.rs`): no locks,
   no allocation, no IO. Pulls the ring, applies DSP, converts/dithers to the device format.
 - **Viz thread** (`viz.rs`): 60 Hz FFT/levels of what is being heard. Zero cost when disabled.
+- `TrackStarted` fires once per *play*: resuming a restored session mid-track, recovering from a
+  device fault or reopening the output does not count again (a play from 0 after a stop does).
+- `last_error` is cleared by the next user action that starts playback (play/next/prev/context).
 
 ## Buffers & markers (`pipeline.rs`)
 
@@ -48,23 +52,56 @@ The controller always pre-announces the next item. At the end of the current ran
 Crossfade (`crossfadeMs > 0`, tracks of different albums): last N ms mixed equal-power, split at
 the exact frame. The next decoder is pre-opened ~15 s before the end.
 
+## Device loss
+
+WASAPI `AUDCLNT_E_DEVICE_INVALIDATED` (unplug, format changed in Windows settings, exclusive grab
+by another app) or a stalled device → fault → paused at the heard position with `last_error`. If it
+was playing, the engine retries up to 3× with back-off (0.6 / 1.2 / 1.8 s); a default-device change
+(Windows picked a new default) retries after 0.4 s. Any transport command cancels the retry. Shared
+mode with `deviceId = None` also follows default-device changes while playing (reopen at position).
+Exclusive reopen retries `AUDCLNT_E_DEVICE_IN_USE` briefly (driver still releasing the last stream).
+
 ## DSP order (output thread, per frame)
 
 ReplayGain (track/album/auto, preamp, prevent-clip via peak) → 10-band EQ (RBJ peaking, Q 1.41,
 31 Hz–16 kHz, f64) + preamp → volume (cubic taper, 0.5 ≈ −18 dB) → soft limiter (only if boost is
 possible, transparent below −1 dBFS) → transport fade → f32 / int conversion (TPDF dither only for
-16-bit and only when processed). All parameter changes ramp over ~10 ms. When all stages are unity
-the chain is skipped → exclusive mode is bit-perfect (`OutputInfo.bitPerfect`).
+16-bit and only when processed; silence is never dithered). All parameter changes ramp over ~10 ms. When all stages are unity
+the chain is skipped → exclusive mode is bit-perfect (`OutputInfo.bitPerfect`; also requires the
+source to have ≤ 24 bits that fit the device container — the pipeline is f32).
+
+ReplayGain: tagged files get gain + `rgPreamp`; files without any gain tag get `rgPreampNoTags`
+(foobar's "preamp without RG info"); prevent-clip caps at 1/peak. Changes apply to the playing
+track immediately (10 ms ramp) and to the next one. Untagged files can be measured with
+`analyze_loudness` / `analyze_album` (`loudness.rs`: EBU R128 via `ebur128`, gated integrated
+loudness + true peak, RG 2.0 reference −18 LUFS, chunked in parallel on the 100 ms block grid —
+~80 ms for a 4-min 44.1 kHz FLAC; album gain gates the blocks of all tracks together).
+
+## Resampling (shared mode)
+
+The K11's shared mix format is 192 kHz float, so 44.1k sources are resampled. Rational ratios with a
+small reduced block (all real pairs) use rubato's synchronous FFT resampler (≈1176-tap
+Blackman-Harris² filter, even length so the delay trim is sample exact), others the async sinc
+(256 taps). 44.1k → 192k costs ≈ 0.15 % of one core (was ≈ 2.8 % with the sinc path).
 
 EQ presets/frequencies mirror `src/lib/eq.ts` (`src/dsp/eq.rs`).
 
 ## Decoding
 
 `decode::open_decoder(path, start, end)`: Symphonia (FLAC, ALAC/AAC/FLAC in MP4, MP3, WAV, AIFF,
-Vorbis, CAF, MKV) with sample-accurate seeking (lossy codecs pre-roll 4096 frames); `ffmpeg` pipe
+Vorbis, CAF, MKV) with sample-accurate seeking (lossy codecs pre-roll 4096 frames). MP4 extras
+(`decode/mp4.rs`, reads only `moov`): AAC encoder delay/padding from `iTunSMPB` or the edit list is
+trimmed (sample-identical to ffmpeg, gapless AAC albums), fragmented MP4 (Tidal) gets its length
+from `mvex/mehd` (pre-open/crossfade timing, parallel waveform); `ffmpeg` pipe
 fallback for WavPack, DSD (→ 176.4 kHz PCM), APE, WMA, TTA, Musepack, Opus… (`ffmpeg` searched in
 `$RIFF_FFMPEG_DIR`, `<exe>/ffmpeg/`, `<exe>/`, `C:\ffmpeg\bin`, `PATH`). A non-file source (e.g. a
 future librespot backend) only has to implement the `Decoder` trait.
+
+## Waveform peaks
+
+`compute_peaks`: Symphonia formats decode in parallel slices; DSF is read natively (density of ones
+in ~5 kHz windows, no DSD→PCM), ~0.1 s for a 280 MB DSD128 file; other ffmpeg formats use parallel
+`ffmpeg -ac 1 -ar 8000` slices, WavPack length read from its block header (no ffprobe).
 
 ## CLI
 
@@ -80,3 +117,4 @@ cargo run -p riff-engine --release --bin riff-play -- --list-devices
 controller behaviour (queue, shuffle, repeat, prev, stop-after-current, skip on error, restore,
 sample-exact gapless + CUE continuation, exclusive rate change, crossfade, viz) on the null output.
 Real-file seek check: `RIFF_TEST_FILE=<path> cargo test -p riff-engine --release real_file_ -- --ignored --nocapture`.
+Also `RIFF_TEST_AAC=<m4a> … real_aac_ --ignored` (gapless trim vs ffmpeg) and `RIFF_TEST_FILE=<path> … real_loudness --ignored` (LUFS/peak + timing).

@@ -122,6 +122,7 @@ pub(crate) fn spawn(rx: Receiver<DecCmd>, msgs: Sender<DecMsg>) -> std::thread::
     std::thread::Builder::new()
         .name("riff-decoder".into())
         .spawn(move || {
+            raise_priority();
             let mut st = St {
                 msgs,
                 out: None,
@@ -142,6 +143,16 @@ pub(crate) fn spawn(rx: Receiver<DecCmd>, msgs: Sender<DecMsg>) -> std::thread::
         .expect("spawn decoder thread")
 }
 
+/// The producer must keep a 1 s ring filled while the library scans / analyzes loudness on every
+/// core: run slightly above normal priority (the output thread itself is MMCSS "Pro Audio").
+fn raise_priority() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+}
+
 fn is_continuation(a: &Item, b: &Item) -> bool {
     a.path == b.path && a.end.is_some_and(|e| (b.start - e).abs() < 1e-3)
 }
@@ -149,14 +160,17 @@ fn is_continuation(a: &Item, b: &Item) -> bool {
 impl St {
     fn run(&mut self, rx: Receiver<DecCmd>) {
         loop {
-            let wait = if self.has_work() { Duration::ZERO } else { Duration::from_millis(5) };
-            let first = if wait.is_zero() {
+            let first = if self.has_work() {
                 rx.try_recv().map_err(|e| match e {
                     crossbeam_channel::TryRecvError::Empty => RecvTimeoutError::Timeout,
                     crossbeam_channel::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
                 })
+            } else if self.idle() {
+                // Nothing to produce until the controller says so: sleep (no idle wake-ups).
+                rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
             } else {
-                rx.recv_timeout(wait)
+                // Ring full (or waiting for `SetNext`): the ring holds ~1 s; 10 ms polls cost nothing.
+                rx.recv_timeout(Duration::from_millis(10))
             };
             match first {
                 Ok(c) => {
@@ -177,6 +191,14 @@ impl St {
             }
             self.step();
             self.pump();
+        }
+    }
+
+    /// No stream to feed: only a command can create work.
+    fn idle(&self) -> bool {
+        match self.out.as_ref() {
+            None => true,
+            Some(o) => self.cur.is_none() && self.xfade.is_none() && self.pending_len() == 0 && o.pend_markers.is_empty(),
         }
     }
 
@@ -603,8 +625,9 @@ impl St {
         let ch = self.out.as_ref().map_or(2, |o| o.fmt.channels);
         let mut x = self.xfade.take().unwrap();
         let cur = self.cur.as_mut().unwrap();
-        // Keep both accumulators fed.
-        if !cur.eof && x.xa.len() <= x.xb.len() {
+        // Keep both accumulators fed (only A once B has ended — B shorter than the fade or a
+        // decode error in B — otherwise nothing would make progress).
+        if !cur.eof && (x.xa.len() <= x.xb.len() || x.b.eof) {
             self.read_buf.clear();
             match cur.dec.read(&mut self.read_buf) {
                 Ok(true) => {
@@ -650,8 +673,15 @@ impl St {
             return;
         }
         if a_done && x.b.eof && !x.xa.is_empty() {
-            // B shorter than the fade: flush A's remainder faded out.
-            self.pending.append(&mut x.xa);
+            // B shorter than the fade: flush A's remainder, still fading out.
+            let frames = x.xa.len() / ch;
+            for f in 0..frames {
+                let t = ((x.done + f as u64) as f64 / x.total as f64).min(1.0);
+                let ga = (t * std::f64::consts::FRAC_PI_2).cos() as f32;
+                self.pending.extend(x.xa[f * ch..(f + 1) * ch].iter().map(|v| v * ga));
+            }
+            x.done += frames as u64;
+            x.xa.clear();
         }
         self.xfade = Some(x);
     }

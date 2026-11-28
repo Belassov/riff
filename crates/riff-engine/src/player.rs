@@ -15,7 +15,10 @@
 //!   splice it seamlessly. Track change, play counting (`TrackStarted`) and queue/context advance
 //!   happen when the boundary is *heard* (renderer `Heard` event), not when it is decoded.
 //! - Errors: an undecodable track is skipped and reported via `Error` + `last_error`.
-//! - Device loss: output closed, status paused at the heard position; next play reopens.
+//! - Device loss: output closed, status paused at the heard position; if it was playing, resume is
+//!   retried (3× with back-off, sooner on a default-device change); any play reopens.
+//! - `TrackStarted` once per play: resuming mid-track (restore, device fault, output reopen) does
+//!   not count again. `last_error` clears on the next user action that starts playback.
 //! - `restore(state)`: loads the session paused at its position without opening the device
 //!   (exclusive mode would grab the DAC); the device opens on `play`.
 //!
@@ -209,6 +212,8 @@ impl Player {
                     next_seq: 1,
                     rng: (now_ms() as u64) | 1,
                     reopen_at: None,
+                    resume_at: None,
+                    fault_retries: 0,
                     fail_streak: 0,
                 };
                 ctl.publish();
@@ -387,6 +392,9 @@ struct Ctl {
     next_seq: u64,
     rng: u64,
     reopen_at: Option<Instant>,
+    /// Playback was interrupted by a device fault: try to resume at this time (bounded retries).
+    resume_at: Option<Instant>,
+    fault_retries: u32,
     fail_streak: u32,
 }
 
@@ -400,10 +408,11 @@ impl Ctl {
         dev: Receiver<()>,
     ) {
         loop {
-            let timeout = self
-                .reopen_at
-                .map(|t| t.saturating_duration_since(Instant::now()))
-                .unwrap_or(Duration::from_secs(3600));
+            let next_timer = match (self.reopen_at, self.resume_at) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let timeout = next_timer.map_or(Duration::from_secs(3600), |t| t.saturating_duration_since(Instant::now()));
             select! {
                 recv(rx) -> m => match m {
                     Ok(Cmd::Shutdown) | Err(_) => break,
@@ -412,19 +421,40 @@ impl Ctl {
                 recv(audio) -> m => if let Ok(e) = m { self.audio_event(e) },
                 recv(dmsg) -> m => if let Ok(m) = m { self.dec_msg(m) },
                 recv(faults) -> m => if let Ok(f) = m { self.fault(f) },
-                recv(dev) -> m => if m.is_ok() && self.follows_default() {
-                    self.reopen_at = Some(Instant::now() + Duration::from_millis(400));
-                },
-                default(timeout) => {
-                    if self.reopen_at.take().is_some() && self.follows_default() {
-                        self.reopen_output();
+                recv(dev) -> m => if m.is_ok() {
+                    if self.follows_default() {
+                        self.reopen_at = Some(Instant::now() + Duration::from_millis(400));
+                    } else if self.resume_at.is_some() && self.audio.device_id.is_none() {
+                        // Lost the device, Windows picked a new default: resume there soon.
+                        self.resume_at = Some(Instant::now() + Duration::from_millis(400));
                     }
-                }
+                },
+                default(timeout) => self.timers(),
             }
         }
         self.close_output();
         let _ = self.dec_tx.send(DecCmd::Shutdown);
         let _ = self.viz_tx.send(VizCmd::Shutdown);
+    }
+
+    fn timers(&mut self) {
+        let now = Instant::now();
+        if self.reopen_at.is_some_and(|t| t <= now) {
+            self.reopen_at = None;
+            if self.follows_default() {
+                self.reopen_output();
+            }
+        }
+        if self.resume_at.is_some_and(|t| t <= now) {
+            self.resume_at = None;
+            let resumable = self.st.status == PlaybackStatus::Paused && self.pending_start.is_some() && self.out.is_none();
+            if let (true, Some(c)) = (resumable, self.cur.clone()) {
+                log::info!("player: resuming after device fault (attempt {})", self.fault_retries);
+                self.st.last_error = None; // a failed attempt reports a fresh one
+                let pos = self.pending_start.unwrap_or(0.0);
+                self.start(c.track_id, c.origin, pos, true, false, 0);
+            }
+        }
     }
 
     // ---- helpers -------------------------------------------------------------------------
@@ -476,7 +506,14 @@ impl Ctl {
             track_peak: src.rg_track_peak,
             album_peak: src.rg_album_peak,
         };
-        replaygain_gain(self.audio.replay_gain, self.audio.rg_preamp, self.audio.rg_prevent_clip, &rg, self.st.shuffle)
+        replaygain_gain(
+            self.audio.replay_gain,
+            self.audio.rg_preamp,
+            self.audio.rg_preamp_no_tags,
+            self.audio.rg_prevent_clip,
+            &rg,
+            self.st.shuffle,
+        )
     }
 
     fn item(&self, e: &Entry) -> Item {
@@ -498,6 +535,9 @@ impl Ctl {
                     && info.exact
                     && info.sample_rate == o.fmt.rate
                     && info.channels <= o.fmt.channels
+                    // The pipeline is f32 (exact for ≤ 24-bit integers) and the device container
+                    // must hold every source bit.
+                    && info.bits.is_none_or(|b| b <= o.fmt.sample.valid_bits().min(24))
                     && !self.eq_effective()
                     && self.rg_gain(&c.src) == 1.0
                     && volume_gain(self.st.volume, self.st.muted) == 1.0
@@ -547,6 +587,22 @@ impl Ctl {
     // ---- order / next computation ----------------------------------------------------------
 
     fn rebuild_order(&mut self) {
+        let old = std::mem::take(&mut self.order);
+        self.build_order();
+        // Items already handed to the decoder keep pointing at the same context track.
+        let remap = |o: &mut Origin, order: &[usize]| {
+            if let Origin::Context(p) = *o {
+                if let Some(np) = old.get(p).and_then(|ci| order.iter().position(|x| x == ci)) {
+                    *o = Origin::Context(np);
+                }
+            }
+        };
+        for e in self.spliced.iter_mut().chain(self.upcoming.as_mut()) {
+            remap(&mut e.origin, &self.order);
+        }
+    }
+
+    fn build_order(&mut self) {
         let Some(ctx) = self.st.context.as_ref() else {
             self.order.clear();
             self.order_pos = 0;
@@ -769,6 +825,10 @@ impl Ctl {
             self.error(format!("Трек {track} не найден в библиотеке"));
             return self.skip_failed(track, origin, play, attempts);
         };
+        let pos = if src.duration > 0.0 { pos.clamp(0.0, (src.duration - 0.05).max(0.0)) } else { pos.max(0.0) };
+        // Resuming the current track mid-way (restored session, device lost, output reopened):
+        // it was already counted as played — don't fire `TrackStarted` again.
+        let resumed = pos > 0.0 && self.cur.as_ref().is_some_and(|c| c.track_id == track && c.started);
         self.spliced.clear();
         self.upcoming = None;
         if advance {
@@ -780,7 +840,7 @@ impl Ctl {
             let _ = self.dec_tx.send(DecCmd::Stop { epoch: self.epoch });
             self.next_seq += 1;
             self.st.duration = src.duration;
-            self.cur = Some(Entry { seq: self.next_seq, track_id: track, origin, src, info: None, started: false });
+            self.cur = Some(Entry { seq: self.next_seq, track_id: track, origin, src, info: None, started: resumed });
             self.pending_start = Some(pos);
             self.st.track_id = Some(track);
             self.st.position = pos;
@@ -799,7 +859,7 @@ impl Ctl {
         if let Err(e) = self.ensure_output(&info) {
             self.error(format!("Вывод звука недоступен: {e:#}"));
             self.next_seq += 1;
-            self.cur = Some(Entry { seq: self.next_seq, track_id: track, origin, src, info: None, started: false });
+            self.cur = Some(Entry { seq: self.next_seq, track_id: track, origin, src, info: None, started: resumed });
             self.pending_start = Some(pos);
             self.st.track_id = Some(track);
             self.st.position = pos;
@@ -810,7 +870,7 @@ impl Ctl {
         self.epoch += 1;
         self.next_seq += 1;
         let duration = if src.duration > 0.0 { src.duration } else { info.duration.unwrap_or(0.0) };
-        let entry = Entry { seq: self.next_seq, track_id: track, origin, src, info: Some(info), started: false };
+        let entry = Entry { seq: self.next_seq, track_id: track, origin, src, info: Some(info), started: resumed };
         let item = self.item(&entry);
         let epoch = self.epoch;
         self.out_cmd(OutCmd::Flush(epoch));
@@ -854,6 +914,7 @@ impl Ctl {
         self.st.position = 0.0;
         if let Some(c) = self.cur.as_mut() {
             c.info = None;
+            c.started = false; // playing it again after a stop is a new play
         }
         self.emit_state();
     }
@@ -866,6 +927,7 @@ impl Ctl {
                 if epoch != self.epoch {
                     return;
                 }
+                self.fault_retries = 0;
                 if self.cur.as_ref().is_some_and(|c| c.seq == seq) {
                     let c = self.cur.as_mut().unwrap();
                     if !c.started {
@@ -893,6 +955,9 @@ impl Ctl {
                     self.st.position = 0.0;
                     let t = e.track_id;
                     self.cur = Some(e);
+                    // Its Start marker carried the RG computed at splice time; settings may have
+                    // changed since (preamp slider) → re-send the current value.
+                    self.refresh_rg();
                     self.emit(PlayerEvent::TrackStarted(t));
                     self.emit_state();
                 }
@@ -971,8 +1036,15 @@ impl Ctl {
 
     fn fault(&mut self, msg: String) {
         let pos = self.heard_position();
+        let was_playing = self.st.status == PlaybackStatus::Playing;
         self.close_output();
         self.error(format!("Ошибка устройства вывода: {msg}"));
+        // Device invalidated (unplugged, format changed in Windows settings, exclusive grab by
+        // another app…): retry a few times with back-off; a default-device change retries sooner.
+        if was_playing && self.cur.is_some() && self.fault_retries < 3 {
+            self.fault_retries += 1;
+            self.resume_at = Some(Instant::now() + Duration::from_millis(600 * self.fault_retries as u64));
+        }
         if self.cur.is_some() && self.st.status != PlaybackStatus::Stopped {
             self.pending_start = Some(pos);
             self.st.position = pos;
@@ -984,6 +1056,15 @@ impl Ctl {
     // ---- commands ------------------------------------------------------------------------------
 
     fn command(&mut self, c: Cmd) {
+        // A user action that (re)starts playback starts with a clean error slate.
+        if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Next | Cmd::Prev)
+            || matches!(&c, Cmd::Toggle if self.st.status != PlaybackStatus::Playing)
+        {
+            self.st.last_error = None;
+        }
+        if matches!(c, Cmd::PlayContext(_) | Cmd::Play | Cmd::Pause | Cmd::Stop | Cmd::Toggle | Cmd::Next | Cmd::Prev | Cmd::Restore(_)) {
+            self.resume_at = None;
+        }
         match c {
             Cmd::Shutdown => {}
             Cmd::Sync(tx) => {
@@ -1135,7 +1216,13 @@ impl Ctl {
                         self.reopen_output();
                         return;
                     }
-                } else if old.replay_gain != s.replay_gain || old.rg_preamp != s.rg_preamp || old.rg_prevent_clip != s.rg_prevent_clip {
+                } else if old.replay_gain != s.replay_gain
+                    || old.rg_preamp != s.rg_preamp
+                    || old.rg_preamp_no_tags != s.rg_preamp_no_tags
+                    || old.rg_prevent_clip != s.rg_prevent_clip
+                {
+                    // Applies to the playing track right away (ramped in the renderer) and to the
+                    // announced next one; spliced-but-unheard tracks are refreshed when heard.
                     self.refresh_rg();
                     self.announce_next();
                 }
@@ -1164,7 +1251,12 @@ impl Ctl {
                             .as_ref()
                             .is_some_and(|c| c.track_ids.get(c.index) == Some(&t));
                         let origin = if in_ctx { Origin::Context(self.order_pos) } else { Origin::Single };
-                        self.start(t, origin, s.position.max(0.0), false, false, 0);
+                        let pos = if s.position.is_finite() { s.position.max(0.0) } else { 0.0 };
+                        self.start(t, origin, pos, false, false, 0);
+                        // Restored mid-track: the previous session already counted this play.
+                        if let Some(c) = self.cur.as_mut().filter(|c| c.track_id == t) {
+                            c.started = self.st.position > 0.0;
+                        }
                     }
                     None => self.emit_state(),
                 }

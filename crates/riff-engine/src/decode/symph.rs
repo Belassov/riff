@@ -5,6 +5,12 @@
 //! frames before the exact target are discarded, so seeks and CUE starts are sample-accurate.
 //! Decoded frames beyond the range end stay buffered (`buf`) so `set_end` can extend the range
 //! later without losing anything (seamless CUE continuation).
+//!
+//! AAC in MP4 (gapless): Symphonia neither trims the encoder delay nor the padding. `mp4.rs` reads
+//! them from `iTunSMPB` or the edit list; the internal timeline is then the *decoded* timeline
+//! (`delay` frames ahead of the presented one): every range/seek position is shifted by `delay`
+//! and the file end is clamped to `delay + valid`. Fragmented MP4 (Tidal) gets its length from
+//! `mvex/mehd`.
 
 use super::{sec_to_frames, Decoder, SourceInfo};
 use anyhow::{anyhow, Context};
@@ -17,7 +23,12 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::units::{Time, TimeBase, Timestamp};
+use symphonia::core::units::{Duration as SymDuration, Time, TimeBase, Timestamp};
+
+#[path = "mp4.rs"]
+mod mp4;
+
+const MP4_EXTS: &[&str] = &["m4a", "mp4", "m4b", "m4p", "m4v", "mov", "3gp", "3g2"];
 
 pub struct SymphoniaDecoder {
     reader: Box<dyn FormatReader>,
@@ -28,10 +39,14 @@ pub struct SymphoniaDecoder {
     rate: u32,
     ch: usize,
     start_abs: f64,
-    /// Exclusive end frame (file timeline).
+    /// Exclusive end frame (decoded timeline).
     end: Option<u64>,
-    /// Total valid frames in the file, if known.
+    /// End of the presented audio when the container signals padding (decoded timeline).
+    file_end: Option<u64>,
+    /// Total frames up to the end of the presented audio, if known (decoded timeline).
     total: Option<u64>,
+    /// Encoder delay: decoded frames before presented frame 0 (AAC in MP4).
+    delay: u64,
     /// Decoded-but-not-yet-returned frames (interleaved).
     buf: Vec<f32>,
     /// File frame index of `buf[0]`.
@@ -72,9 +87,32 @@ fn alac_bit_depth(cookie: &[u8]) -> Option<u32> {
 impl SymphoniaDecoder {
     pub fn open(path: &Path, start: f64, end: Option<f64>) -> anyhow::Result<Self> {
         let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let mp4 = if MP4_EXTS.contains(&ext.to_ascii_lowercase().as_str()) { mp4::probe(path) } else { None };
+        Self::open_inner(Box::new(file), ext, start, end, mp4)
+    }
+
+    /// Open any seekable byte source (used by non-file sources, e.g. riff-spotify's decrypted
+    /// stream). `ext` is a format hint ("ogg", "mp3", "flac" …).
+    pub fn open_source(
+        source: Box<dyn symphonia::core::io::MediaSource>,
+        ext: &str,
+        start: f64,
+        end: Option<f64>,
+    ) -> anyhow::Result<Self> {
+        Self::open_inner(source, ext, start, end, None)
+    }
+
+    fn open_inner(
+        source: Box<dyn symphonia::core::io::MediaSource>,
+        ext: &str,
+        start: f64,
+        end: Option<f64>,
+        mp4: Option<mp4::Mp4Probe>,
+    ) -> anyhow::Result<Self> {
+        let mss = MediaSourceStream::new(source, Default::default());
         let mut hint = Hint::new();
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if !ext.is_empty() {
             hint.with_extension(ext);
         }
         let reader = symphonia::default::get_probe()
@@ -101,10 +139,29 @@ impl SymphoniaDecoder {
         let dec = symphonia::default::get_codecs()
             .make_audio_decoder(&params, &AudioDecoderOptions::default())
             .map_err(|e| anyhow!("codec: {e}"))?;
-        let rate = params.sample_rate.ok_or_else(|| anyhow!("unknown sample rate"))?;
+        let rate = params.sample_rate.filter(|&r| r > 0).ok_or_else(|| anyhow!("unknown sample rate"))?;
         let ch = params.channels.as_ref().map(|c| c.count()).unwrap_or(2).max(1);
         let (mut codec, lossless) = codec_name(params.codec);
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        // MP4 facts in decoder frames.
+        let (mut delay, mut file_end, mut total) = (0u64, None, total);
+        if let Some(m) = mp4.filter(|m| m.timescale > 0) {
+            let to_frames = |units: u64| (units as u128 * rate as u128 / m.timescale as u128) as u64;
+            if params.codec == CODEC_ID_AAC && m.priming > 0 && m.priming < m.timescale as u64 {
+                delay = to_frames(m.priming);
+            }
+            if params.codec == CODEC_ID_AAC {
+                if let Some(v) = m.valid.filter(|&v| v > 0) {
+                    file_end = Some(delay + to_frames(v));
+                }
+            }
+            if total.is_none() {
+                total = m.fragmented_secs.map(|s| sec_to_frames(s, rate) + delay);
+            }
+        }
+        if let Some(fe) = file_end {
+            total = Some(total.map_or(fe, |t| t.min(fe)));
+        }
+        let ext = ext.to_ascii_lowercase();
         if codec == "PCM" {
             codec = match ext.as_str() {
                 "aif" | "aiff" | "aifc" => "AIFF",
@@ -121,8 +178,8 @@ impl SymphoniaDecoder {
         } else {
             None
         };
-        let end_f = end.map(|e| sec_to_frames(e, rate));
-        let start_f = sec_to_frames(start, rate);
+        let end_f = end.map(|e| sec_to_frames(e, rate) + delay).or(file_end);
+        let start_f = sec_to_frames(start, rate) + delay;
         let range_end = end_f.or(total);
         let duration = range_end.map(|e| e.saturating_sub(start_f) as f64 / rate as f64);
         let info = SourceInfo {
@@ -144,7 +201,9 @@ impl SymphoniaDecoder {
             ch,
             start_abs: start.max(0.0),
             end: end_f,
+            file_end,
             total,
+            delay,
             buf: Vec::with_capacity(16384),
             buf_start: 0,
             buf_off: 0,
@@ -153,8 +212,10 @@ impl SymphoniaDecoder {
             resync: false,
             at_eof: false,
         };
-        if start_f > 0 {
+        if start_f > delay {
             d.seek(0.0)?;
+        } else if delay > 0 {
+            d.skip_to = Some(delay); // drop the encoder delay at the file start
         }
         Ok(d)
     }
@@ -166,6 +227,13 @@ impl SymphoniaDecoder {
                 None => ts.get(),
             },
             None => ts.get(),
+        }
+    }
+
+    fn dur_to_frames(&self, d: SymDuration) -> u64 {
+        match self.tb.and_then(|tb| tb.calc_duration(d)) {
+            Some(t) => (t.as_secs_f64() * self.rate as f64).round() as u64,
+            None => d.get(),
         }
     }
 
@@ -197,7 +265,13 @@ impl SymphoniaDecoder {
             let buf = match self.dec.decode(&packet) {
                 Ok(b) => b,
                 Err(SymError::DecodeError(m)) => {
+                    // Keep the timeline (range end, CUE boundaries) right: the lost packet still
+                    // occupied its duration.
                     log::warn!("decode error (packet skipped): {m}");
+                    if let Some(p) = pts_pos {
+                        self.next_pos = p;
+                    }
+                    self.next_pos += self.dur_to_frames(packet.block_dur());
                     continue;
                 }
                 Err(SymError::ResetRequired) => return Ok(false),
@@ -276,14 +350,14 @@ impl Decoder for SymphoniaDecoder {
 
     fn seek(&mut self, sec: f64) -> anyhow::Result<()> {
         let abs = self.start_abs + sec.max(0.0);
-        let target = sec_to_frames(abs, self.rate);
+        let target = sec_to_frames(abs, self.rate) + self.delay;
         self.buf.clear();
         self.buf_off = 0;
         self.at_eof = false;
         // Lossy codecs (MDCT overlap, MP3 bit reservoir) need pre-roll: decode from ~4096 frames
         // earlier and discard up to the exact target, so the first audible samples are correct.
-        let preroll = if self.info.lossless { 0.0 } else { 4096.0 / self.rate as f64 };
-        let seek_to = (abs - preroll).max(0.0);
+        let preroll = if self.info.lossless { 0 } else { 4096 };
+        let seek_to = target.saturating_sub(preroll) as f64 / self.rate as f64;
         let time = Time::try_from_secs_f64(seek_to).ok_or_else(|| anyhow!("bad seek time"))?;
         let seeked = self
             .reader
@@ -298,8 +372,8 @@ impl Decoder for SymphoniaDecoder {
     }
 
     fn set_end(&mut self, end_abs: Option<f64>) {
-        self.end = end_abs.map(|e| sec_to_frames(e, self.rate));
-        let start_f = sec_to_frames(self.start_abs, self.rate);
+        self.end = end_abs.map(|e| sec_to_frames(e, self.rate) + self.delay).or(self.file_end);
+        let start_f = sec_to_frames(self.start_abs, self.rate) + self.delay;
         let range_end = self.end.or(self.total);
         self.info.duration = range_end.map(|e| e.saturating_sub(start_f) as f64 / self.rate as f64);
     }
@@ -312,5 +386,92 @@ impl Decoder for SymphoniaDecoder {
         let end = self.end.or(self.total)?;
         let cur = self.buf_start + self.buf_off as u64;
         Some(end.saturating_sub(cur.max(self.skip_to.unwrap_or(0))))
+    }
+}
+
+/// Manual check on a real AAC-in-MP4 file against ffmpeg (which applies iTunSMPB/edit lists):
+/// `RIFF_TEST_AAC=<file.m4a> cargo test -p riff-engine --release real_aac_ -- --ignored --nocapture`
+#[cfg(test)]
+mod real_file_tests {
+    use super::*;
+    use crate::decode::Decoder;
+
+    #[test]
+    #[ignore]
+    fn real_aac_gapless_matches_ffmpeg() {
+        let Ok(p) = std::env::var("RIFF_TEST_AAC") else { return };
+        let path = Path::new(&p);
+        let mut d = SymphoniaDecoder::open(path, 0.0, None).unwrap();
+        let ch = d.info().channels;
+        let mut ours = Vec::new();
+        while d.read(&mut ours).unwrap() {}
+        let ff = crate::decode::ffmpeg::ffmpeg_path().expect("ffmpeg");
+        let out = std::process::Command::new(ff)
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args(["-map", "0:a:0", "-f", "f32le", "-"])
+            .output()
+            .unwrap();
+        let theirs: Vec<f32> = out.stdout.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        eprintln!("ours {} frames, ffmpeg {} frames", ours.len() / ch, theirs.len() / ch);
+        // Best alignment lag over ±3000 frames on a 2 s window from 10 s.
+        let rate = d.info().sample_rate as usize;
+        let (a0, n) = (10 * rate, 2 * rate);
+        let err = |lag: i64| -> f64 {
+            (0..n)
+                .map(|i| {
+                    let x = ours[(a0 + i) * ch] as f64;
+                    let y = theirs[((a0 + i) as i64 + lag) as usize * ch] as f64;
+                    (x - y) * (x - y)
+                })
+                .sum::<f64>()
+        };
+        let best = (-3000..=3000).min_by(|&a, &b| err(a).total_cmp(&err(b))).unwrap();
+        eprintln!("best lag {best} frames, residual {:.3e}", err(best) / n as f64);
+        assert_eq!(best, 0);
+        assert!((ours.len() as i64 - theirs.len() as i64).abs() / ch as i64 <= 1024);
+    }
+}
+
+#[cfg(test)]
+mod odd_file_tests {
+    use crate::decode::tests::{temp_dir, write_test_wav};
+    use crate::decode::open_decoder;
+
+    /// Garbage, empty and truncated files must fail cleanly or decode to nothing — never panic.
+    #[test]
+    fn odd_files_never_panic() {
+        let dir = temp_dir("odd");
+        let mut cases = vec![
+            ("empty.flac", Vec::new()),
+            ("junk.flac", (0..5000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect()),
+            ("junk.m4a", b"\0\0\0\x08ftyp\0\0\0\x10moov\0\0\0\x08trak".to_vec()),
+            ("short.wav", b"RIFF\x24\0\0\0WAVEfmt ".to_vec()),
+        ];
+        let ok = write_test_wav(&dir, "ok.wav", 8000, 1, 800, |_, _| 0.1);
+        let mut truncated = std::fs::read(&ok).unwrap();
+        truncated.truncate(44 + 301); // header + half a sample
+        cases.push(("truncated.wav", truncated));
+        for (name, bytes) in cases {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            if let Ok(mut d) = open_decoder(&p, 0.0, None) {
+                let mut out = Vec::new();
+                let mut n = 0;
+                while let Ok(true) = d.read(&mut out) {
+                    n += 1;
+                    assert!(n < 10_000, "{name}: endless read");
+                }
+                let _ = d.seek(5.0);
+                let _ = d.read(&mut out);
+            }
+        }
+        // A valid header with zero frames decodes to nothing.
+        let z = write_test_wav(&dir, "zero.wav", 8000, 2, 0, |_, _| 0.0);
+        if let Ok(mut d) = open_decoder(&z, 0.0, None) {
+            let mut out = Vec::new();
+            assert!(!d.read(&mut out).unwrap_or(false));
+            assert!(out.is_empty());
+        }
     }
 }

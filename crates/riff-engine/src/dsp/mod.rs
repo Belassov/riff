@@ -47,9 +47,17 @@ pub struct RgInfo {
 ///
 /// - `Track` uses track gain (falls back to album), `Album` the reverse, `Auto` = track gain while
 ///   shuffling, album gain otherwise.
-/// - The preamp applies only to tagged files (untagged files play at 0 dB — bit-perfect friendly).
+/// - `preamp_db` applies to tagged files; files without any gain tag get `no_tags_preamp_db`
+///   instead (foobar2000's "preamp without RG info"; 0 dB = untouched, bit-perfect friendly).
 /// - `prevent_clip` caps the gain at 1/peak so the loudest sample never exceeds full scale.
-pub fn replaygain_gain(mode: ReplayGainMode, preamp_db: f32, prevent_clip: bool, rg: &RgInfo, shuffle: bool) -> f32 {
+pub fn replaygain_gain(
+    mode: ReplayGainMode,
+    preamp_db: f32,
+    no_tags_preamp_db: f32,
+    prevent_clip: bool,
+    rg: &RgInfo,
+    shuffle: bool,
+) -> f32 {
     let use_album = match mode {
         ReplayGainMode::Off => return 1.0,
         ReplayGainMode::Track => false,
@@ -61,10 +69,18 @@ pub fn replaygain_gain(mode: ReplayGainMode, preamp_db: f32, prevent_clip: bool,
     } else {
         (rg.track_gain.or(rg.album_gain), if rg.track_gain.is_some() { rg.track_peak } else { rg.album_peak })
     };
-    let Some(gain) = gain else { return 1.0 };
-    let mut lin = db_to_lin(gain + preamp_db);
+    let db = match gain {
+        Some(g) if g.is_finite() => g + preamp_db,
+        _ => no_tags_preamp_db,
+    };
+    if db == 0.0 {
+        return 1.0;
+    }
+    let mut lin = db_to_lin(db.clamp(-60.0, 24.0));
     if prevent_clip {
-        if let Some(p) = peak.filter(|p| *p > 0.0) {
+        // Untagged files rarely carry a peak; with none known the soft limiter guards a boost.
+        let peak = peak.or(rg.track_peak).or(rg.album_peak);
+        if let Some(p) = peak.filter(|p| p.is_finite() && *p > 0.0) {
             lin = lin.min(1.0 / p);
         }
     }
@@ -96,21 +112,40 @@ mod tests {
     fn rg_math() {
         let rg = RgInfo { track_gain: Some(-8.0), album_gain: Some(-6.0), track_peak: Some(0.9), album_peak: Some(1.0) };
         let db = |x: f32| 20.0 * x.log10();
-        assert_eq!(replaygain_gain(ReplayGainMode::Off, 0.0, true, &rg, false), 1.0);
-        assert!((db(replaygain_gain(ReplayGainMode::Track, 0.0, true, &rg, false)) + 8.0).abs() < 1e-3);
-        assert!((db(replaygain_gain(ReplayGainMode::Album, 0.0, true, &rg, false)) + 6.0).abs() < 1e-3);
-        assert!((db(replaygain_gain(ReplayGainMode::Auto, 0.0, true, &rg, true)) + 8.0).abs() < 1e-3);
-        assert!((db(replaygain_gain(ReplayGainMode::Auto, 0.0, true, &rg, false)) + 6.0).abs() < 1e-3);
+        let g = |m, pre, clip, rg: &RgInfo, sh| replaygain_gain(m, pre, 0.0, clip, rg, sh);
+        assert_eq!(g(ReplayGainMode::Off, 0.0, true, &rg, false), 1.0);
+        assert!((db(g(ReplayGainMode::Track, 0.0, true, &rg, false)) + 8.0).abs() < 1e-3);
+        assert!((db(g(ReplayGainMode::Album, 0.0, true, &rg, false)) + 6.0).abs() < 1e-3);
+        assert!((db(g(ReplayGainMode::Auto, 0.0, true, &rg, true)) + 8.0).abs() < 1e-3);
+        assert!((db(g(ReplayGainMode::Auto, 0.0, true, &rg, false)) + 6.0).abs() < 1e-3);
         // Preamp +10 on album (-6) = +4 dB, but peak 1.0 → clamp to 0 dB.
-        assert!((replaygain_gain(ReplayGainMode::Album, 10.0, true, &rg, false) - 1.0).abs() < 1e-6);
+        assert!((g(ReplayGainMode::Album, 10.0, true, &rg, false) - 1.0).abs() < 1e-6);
         // Without prevent-clip the boost goes through.
-        assert!((db(replaygain_gain(ReplayGainMode::Album, 10.0, false, &rg, false)) - 4.0).abs() < 1e-3);
+        assert!((db(g(ReplayGainMode::Album, 10.0, false, &rg, false)) - 4.0).abs() < 1e-3);
         // Track +10 dB preamp → +2 dB wanted, peak 0.9 caps at 1/0.9 (+0.915 dB).
-        assert!((replaygain_gain(ReplayGainMode::Track, 10.0, true, &rg, false) - 1.0 / 0.9).abs() < 1e-5);
+        assert!((g(ReplayGainMode::Track, 10.0, true, &rg, false) - 1.0 / 0.9).abs() < 1e-5);
         // Fallback: album mode with only track tags.
         let t = RgInfo { track_gain: Some(-3.0), ..Default::default() };
-        assert!((db(replaygain_gain(ReplayGainMode::Album, 0.0, true, &t, false)) + 3.0).abs() < 1e-3);
-        // Untagged → unity regardless of preamp.
-        assert_eq!(replaygain_gain(ReplayGainMode::Album, 6.0, true, &RgInfo::default(), false), 1.0);
+        assert!((db(g(ReplayGainMode::Album, 0.0, true, &t, false)) + 3.0).abs() < 1e-3);
+        // Untagged → the tagged-file preamp does not apply.
+        assert_eq!(g(ReplayGainMode::Album, 6.0, true, &RgInfo::default(), false), 1.0);
+    }
+
+    #[test]
+    fn rg_preamp_for_untagged_files() {
+        let none = RgInfo::default();
+        let db = |x: f32| 20.0 * x.log10();
+        // −6 dB for files without RG info; tagged files ignore it.
+        assert!((db(replaygain_gain(ReplayGainMode::Album, 0.0, -6.0, true, &none, false)) + 6.0).abs() < 1e-3);
+        let tagged = RgInfo { album_gain: Some(-3.0), ..Default::default() };
+        assert!((db(replaygain_gain(ReplayGainMode::Album, 0.0, -6.0, true, &tagged, false)) + 3.0).abs() < 1e-3);
+        // RG off → never applied.
+        assert_eq!(replaygain_gain(ReplayGainMode::Off, 0.0, -6.0, true, &none, false), 1.0);
+        // A boost for untagged files still honours a known peak.
+        let peak_only = RgInfo { track_peak: Some(0.5), ..Default::default() };
+        assert!((replaygain_gain(ReplayGainMode::Track, 0.0, 12.0, true, &peak_only, false) - 2.0).abs() < 1e-5);
+        // 0 dB is exact unity (bit-perfect friendly), NaN gains are ignored.
+        let nan = RgInfo { track_gain: Some(f32::NAN), ..Default::default() };
+        assert_eq!(replaygain_gain(ReplayGainMode::Track, 3.0, 0.0, true, &nan, false), 1.0);
     }
 }

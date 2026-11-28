@@ -19,6 +19,7 @@ pub mod ffmpeg;
 pub mod symph;
 
 use std::path::Path;
+use std::sync::{Arc, RwLock};
 
 /// Static description of what a decoder produces.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,9 +63,31 @@ const FFMPEG_EXTS: &[&str] = &[
     "wv", "dsf", "dff", "ape", "wma", "tta", "mpc", "opus", "tak", "ac3", "dts", "mka", "ofr",
 ];
 
+/// Factory for a non-file source: `(uri, start_abs_sec, end_abs_sec)` → decoder.
+pub type SchemeFactory = Arc<dyn Fn(&str, f64, Option<f64>) -> anyhow::Result<Box<dyn Decoder>> + Send + Sync>;
+
+static SCHEMES: RwLock<Vec<(&'static str, SchemeFactory)>> = RwLock::new(Vec::new());
+
+/// Route paths starting with `prefix` (e.g. `"spotify:"`) to `f` instead of the file decoders.
+/// Registering the same prefix again replaces the factory.
+pub fn register_decoder_scheme(prefix: &'static str, f: SchemeFactory) {
+    let mut s = SCHEMES.write().unwrap_or_else(|e| e.into_inner());
+    s.retain(|(p, _)| *p != prefix);
+    s.push((prefix, f));
+}
+
+fn scheme_factory(path: &Path) -> Option<(String, SchemeFactory)> {
+    let s = path.to_str()?;
+    let schemes = SCHEMES.read().unwrap_or_else(|e| e.into_inner());
+    schemes.iter().find(|(p, _)| s.starts_with(p)).map(|(_, f)| (s.to_string(), f.clone()))
+}
+
 /// Open `path` for the range `[start, end)` (absolute seconds; `end = None` → file end).
-/// Tries Symphonia first, then ffmpeg.
+/// Registered schemes (see [`register_decoder_scheme`]) first, then Symphonia, then ffmpeg.
 pub fn open_decoder(path: &Path, start: f64, end: Option<f64>) -> anyhow::Result<Box<dyn Decoder>> {
+    if let Some((uri, f)) = scheme_factory(path) {
+        return f(&uri, start, end);
+    }
     if !path.exists() {
         anyhow::bail!("file not found: {}", path.display());
     }

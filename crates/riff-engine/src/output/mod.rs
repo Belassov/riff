@@ -42,6 +42,9 @@ pub struct NullConfig {
     pub rate: Option<u32>,
     /// Optional capture of everything rendered (post-DSP, interleaved) — tests only.
     pub capture: Option<Arc<Mutex<Vec<f32>>>>,
+    /// Test hook: store `true` to make the running stream fail like an unplugged device
+    /// (reported on the fault channel; the flag resets so a reopened stream works).
+    pub fault: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 pub(crate) struct OpenRequest {
@@ -81,11 +84,8 @@ pub(crate) fn open(
         #[cfg(windows)]
         OutputBackend::Wasapi => wasapi::open(req, make, faults),
         #[cfg(not(windows))]
-        OutputBackend::Wasapi => null::open(&NullConfig { speed: 1.0, ..Default::default() }, req, make),
-        OutputBackend::Null(cfg) => {
-            let _ = faults;
-            null::open(cfg, req, make)
-        }
+        OutputBackend::Wasapi => null::open(&NullConfig { speed: 1.0, ..Default::default() }, req, make, Some(faults)),
+        OutputBackend::Null(cfg) => null::open(cfg, req, make, Some(faults)),
     }
 }
 

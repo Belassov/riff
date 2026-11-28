@@ -1,24 +1,65 @@
 //! Source → device format adaptation: channel mapping + sample-rate conversion.
 //!
 //! `StreamProcessor` runs in the decoder thread (never in the audio thread). It maps channels first
-//! (mono → L/R, 5.1 → stereo downmix, extra device channels silent), then resamples with rubato's
-//! high-quality asynchronous sinc resampler (256 taps, Blackman-Harris², cubic interpolation) when
-//! source and device rates differ. The resampler's startup delay is trimmed and its tail flushed at
-//! end of stream, so output length = input length × ratio and gapless splicing stays aligned.
+//! (mono → L/R, 5.1 → stereo downmix, extra device channels silent), then resamples when source
+//! and device rates differ:
+//! - rational ratios with a small reduced input block (every real pair: 44.1k→192k = 147:640,
+//!   48k→44.1k, 176.4k→192k …) use rubato's synchronous FFT resampler — ≈1176-tap Blackman-Harris²
+//!   anti-alias filter (passband to ≈ 0.98 × Nyquist), several times cheaper than the sinc path;
+//! - anything else falls back to the asynchronous sinc resampler (256 taps, cubic interpolation).
+//!
+//! The resampler's startup delay is trimmed and its tail flushed at end of stream, so output
+//! length = input length × ratio and gapless splicing stays aligned.
 //! For gapless transitions between tracks of the same rate the *same* processor keeps running, so
 //! the filter state carries across the boundary with no discontinuity.
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, WindowFunction};
+use rubato::{Async, FixedAsync, FixedSync, Fft, Indexing, Resampler, SincInterpolationParameters, WindowFunction};
 
 const CHUNK: usize = 1024;
+/// Target FFT sub-chunk (input frames); longer = steeper anti-alias filter.
+const FFT_SUB: usize = 1024;
+/// Largest reduced input block (src / gcd) the FFT path accepts.
+const FFT_MAX_BLOCK: usize = 1024;
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+fn make_resampler(src: u32, dst: u32, ch: usize) -> anyhow::Result<Box<dyn Resampler<f32>>> {
+    let block = (src / gcd(src, dst).max(1)) as usize;
+    if block <= FFT_MAX_BLOCK {
+        // An even FFT length keeps the filter centre on an integer input frame, so the reported
+        // delay (fft_size_out / 2) is exact — odd lengths would shift the output by ½ input frame.
+        let sub = FFT_SUB.div_ceil(2 * block) * 2 * block;
+        match Fft::<f32>::new_custom(
+            src as usize,
+            dst as usize,
+            sub * 2,
+            2,
+            ch,
+            WindowFunction::BlackmanHarris2,
+            FixedSync::Input,
+        ) {
+            Ok(r) => return Ok(Box::new(r)),
+            Err(e) => log::warn!("fft resampler {src}→{dst}: {e}; using sinc"),
+        }
+    }
+    let params = SincInterpolationParameters::new(256, WindowFunction::BlackmanHarris2);
+    let r = Async::<f32>::new_sinc(dst as f64 / src as f64, 1.1, &params, CHUNK, ch, FixedAsync::Input)
+        .map_err(|e| anyhow::anyhow!("resampler: {e}"))?;
+    Ok(Box::new(r))
+}
 
 pub struct StreamProcessor {
     pub src_rate: u32,
     pub src_ch: usize,
     pub dst_rate: u32,
     pub dst_ch: usize,
-    rs: Option<Box<Async<f32>>>,
+    rs: Option<Box<dyn Resampler<f32>>>,
     inbuf: Vec<f32>,
     outbuf: Vec<f32>,
     mapped: Vec<f32>,
@@ -30,21 +71,8 @@ pub struct StreamProcessor {
 
 impl StreamProcessor {
     pub fn new(src_rate: u32, src_ch: usize, dst_rate: u32, dst_ch: usize) -> anyhow::Result<Self> {
-        let rs = if src_rate != dst_rate {
-            let params = SincInterpolationParameters::new(256, WindowFunction::BlackmanHarris2);
-            let r = Async::<f32>::new_sinc(
-                dst_rate as f64 / src_rate as f64,
-                1.1,
-                &params,
-                CHUNK,
-                dst_ch,
-                FixedAsync::Input,
-            )
-            .map_err(|e| anyhow::anyhow!("resampler: {e}"))?;
-            Some(Box::new(r))
-        } else {
-            None
-        };
+        anyhow::ensure!(src_rate > 0 && dst_rate > 0, "invalid sample rate {src_rate} → {dst_rate}");
+        let rs = if src_rate != dst_rate { Some(make_resampler(src_rate, dst_rate, dst_ch.max(1))?) } else { None };
         let mut p = StreamProcessor {
             src_rate,
             src_ch: src_ch.max(1),
@@ -237,6 +265,37 @@ mod tests {
         let ideal = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 48000.0).sin() * 0.5;
         // Within one output sample of the ideal phase (max slope 0.065/sample).
         assert!((out[2 * i] - ideal).abs() < 0.05, "{} vs {ideal}", out[2 * i]);
+    }
+
+    /// Length exact, amplitude kept, phase aligned (delay trimmed) for FFT and sinc paths.
+    fn check_pair(src: u32, dst: u32, hz: f32, tol: f32) {
+        let mut p = StreamProcessor::new(src, 2, dst, 2).unwrap();
+        let n = src as usize; // 1 s
+        let input: Vec<f32> =
+            (0..n).flat_map(|i| [(2.0 * std::f32::consts::PI * hz * i as f32 / src as f32).sin() * 0.5; 2]).collect();
+        let mut out = Vec::new();
+        for c in input.chunks(2 * 1111) {
+            p.process(c, &mut out);
+        }
+        p.flush(&mut out);
+        assert_eq!(out.len() / 2, dst as usize, "{src}→{dst}");
+        let mid = &out[2 * (dst as usize / 4)..2 * (dst as usize * 3 / 4)];
+        let peak = mid.iter().fold(0f32, |a, b| a.max(b.abs()));
+        assert!((peak - 0.5).abs() < 0.01, "{src}→{dst}: peak {peak}");
+        let max_err = (dst as usize / 4..dst as usize * 3 / 4)
+            .map(|i| (out[2 * i] - (2.0 * std::f32::consts::PI * hz * i as f32 / dst as f32).sin() * 0.5).abs())
+            .fold(0f32, f32::max);
+        assert!(max_err < tol, "{src}→{dst}: max error vs ideal {max_err}");
+    }
+
+    #[test]
+    fn resampler_paths_are_exact_length_and_aligned() {
+        // FFT path: sample-aligned and clean (< −54 dB error vs the ideal sine).
+        check_pair(44100, 192000, 1000.0, 2e-3); // shared mode on the K11
+        check_pair(192000, 44100, 3000.0, 2e-3); // downsampling
+        check_pair(176400, 192000, 5000.0, 2e-3); // DSD→PCM at a 192k mix
+        // Sinc fallback (gcd 1): within one output frame of the ideal phase.
+        check_pair(44100, 44101, 1000.0, 0.08);
     }
 
     #[test]

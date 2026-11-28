@@ -261,7 +261,8 @@ impl Renderer {
         let played = self.written_frames.saturating_sub(queued as u64);
         let heard = self.heard_audio(played);
         let audio_start = self.audio_frames;
-        let mut exact = self.tgain == 1.0;
+        // Silence and untouched audio are exact (no dither); DSP or a fade in progress is not.
+        let mut exact = true;
         let mut i = 0;
         while i < out.len() {
             if let Some(e) = self.pending_flush {
