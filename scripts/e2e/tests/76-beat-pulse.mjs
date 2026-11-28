@@ -17,7 +17,7 @@ test('viz frames carry onsets; the shared beat state finds the beat and the wave
   await riff.eval(() => window.__riffTest.api.seek(30));
   await riff.sleep(1000);
   const r = await riff.eval(() => new Promise((done) => {
-    const rec = { frames: 0, withOnset: 0, maxGap: 0, beats: 0, envMax: 0, kickMax: 0, kickFrames: 0, ticks: 0, levelMax: 0, levelJump: 0, last: 0 };
+    const rec = { frames: 0, withOnset: 0, maxGap: 0, beats: 0, envMax: 0, kickMax: 0, kickFrames: 0, kickFalls: [], ticks: 0, levelMax: 0, levelJump: 0, last: 0 };
     const prevLv = new Float32Array(36);
     const un = window.__riffTest.api.on('player:viz', (f) => {
       const now = performance.now();
@@ -26,12 +26,16 @@ test('viz frames carry onsets; the shared beat state finds the beat and the wave
       if (typeof f.onset === 'number' && Number.isFinite(f.onset)) rec.withOnset++;
     });
     let b0 = -1;
+    let prevKick = 0, riseAt = 0;
     const t0 = performance.now();
     const tick = (now) => {
       const b = window.riffBeat.beatState(now);
       if (b0 < 0) b0 = b.beats;
       rec.beats = b.beats - b0; rec.envMax = Math.max(rec.envMax, b.env);
       rec.ticks++; rec.kickMax = Math.max(rec.kickMax, b.kick); if (b.kick > 0) rec.kickFrames++;
+      // how long one kick stays up: from its rise (a beat) to zero, unless the next beat comes first
+      if (b.kick > prevKick) riseAt = now; else if (prevKick > 0 && b.kick === 0) rec.kickFalls.push(now - riseAt);
+      prevKick = b.kick;
       rec.levelMax = Math.max(rec.levelMax, b.level);
       // the fast band levels follow the music like the spectrum bars: biggest one-frame rise of any band
       for (let i = 0; i < 36; i++) { if (rec.ticks > 1) rec.levelJump = Math.max(rec.levelJump, b.levels[i] - prevLv[i]); prevLv[i] = b.levels[i]; }
@@ -39,7 +43,7 @@ test('viz frames carry onsets; the shared beat state finds the beat and the wave
     };
     requestAnimationFrame(tick);
   }));
-  note('6 s of playback', r);
+  note('6 s of playback', { ...r, kickFalls: r.kickFalls.length });
   assert.ok(r.frames > 300, `viz frames at ~60 Hz (${r.frames} in 6 s)`);
   assert.equal(r.withOnset, r.frames, 'every frame carries the engine onset strength');
   assert.ok(r.maxGap < 120, `no long gaps in the viz stream (max ${r.maxGap.toFixed(0)} ms)`);
@@ -48,7 +52,11 @@ test('viz frames carry onsets; the shared beat state finds the beat and the wave
   assert.ok(r.envMax > 0.4, `the envelope rose on beats (max ${r.envMax.toFixed(2)})`);
   // the kick is short: full strength on the beat, gone in ≈0.15 s → up on well under half of the frames
   assert.ok(r.kickMax > 0.4, `the kick rose on beats (max ${r.kickMax.toFixed(2)})`);
-  assert.ok(r.kickFrames < 0.5 * r.ticks, `the kick is short (${r.kickFrames} of ${r.ticks} frames)`);
+  // (a share of frames depends on the tempo — a fast track with 3–4 beats a second keeps it up half the time)
+  const falls = r.kickFalls.slice().sort((a, b) => a - b);
+  const fall = falls.length ? falls[falls.length >> 1] : Infinity;
+  assert.ok(falls.length >= 3 && fall < 260, `the kick is short (median ${fall.toFixed(0)} ms from a beat to zero, ${falls.length} falls)`);
+  assert.ok(r.kickFrames < 0.85 * r.ticks, `the kick is not up all the time (${r.kickFrames} of ${r.ticks} frames)`);
   assert.ok(r.levelMax > 0.2, `fast band levels present (max mean ${r.levelMax.toFixed(2)})`);
   assert.ok(r.levelJump > 0.1, `fast band levels snap up (max one-frame rise ${r.levelJump.toFixed(2)})`);
   // the waveform repaints with the pulse while playing
