@@ -1,0 +1,20 @@
+/* Sidebar «Плейлисты» — DESIGN_BRIEF §3.2 */
+.sb{flex:1;min-height:0;display:flex;flex-direction:column}
+.sb-head{display:flex;align-items:center;justify-content:space-between;padding:14px 10px 8px 16px;flex:none}
+.sb-add{width:28px;height:28px;border:1px solid var(--line2);color:var(--tx);border-radius:var(--r);display:flex;align-items:center;justify-content:center}
+.sb-add:hover{background:var(--acc);color:var(--acc-ink);border-color:var(--btn-bd)}
+.sb-list{flex:1;min-height:0;overflow-y:auto;padding:0 8px 12px;display:flex;flex-direction:column;gap:2px;position:relative}
+.sb-item{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:var(--r);color:var(--tx);text-align:left;width:100%;flex:none}
+.sb-item:hover{box-shadow:inset 0 0 0 1px var(--line2)}
+.sb-item.on{background:var(--acc);color:var(--acc-ink)}
+.sb-item[data-drop-over]{box-shadow:inset 0 0 0 2px var(--tx)}
+.sb-item:focus-visible{outline:2px solid var(--acc-fg);outline-offset:-2px}
+.sb-thumb{width:34px;height:34px;flex:none;border-radius:var(--r);overflow:hidden}
+.sb-ph{display:flex;align-items:flex-end;padding:3px 4px;font-size:12px;line-height:1;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+.sb-mosaic{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
+.sb-mosaic .cover{width:17px;height:17px;border-radius:0}
+.sb-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.sb-name{font-weight:600;font-size:13.5px}
+.sb-meta{font-size:11.5px;opacity:.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb-item .bars{flex:none}
+.sb-line{display:none;position:absolute;left:8px;right:8px;top:0;height:2px;background:var(--tx);pointer-events:none;z-index:2}

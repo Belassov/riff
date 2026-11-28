@@ -1,3 +1,131 @@
-import { Placeholder } from '../placeholder';
+/**
+ * Sidebar «Плейлисты» (DESIGN_BRIEF §3.2): list of playlists with mosaic / initials thumb, meta,
+ * playing indicator. Click → open, double-click / F2 → rename, right-click → playlist menu,
+ * Delete (sidebar focused) → delete. Normal playlists are drop targets for dragged tracks;
+ * playlists themselves can be dragged to reorder («Все треки» stays first).
+ */
+import { memo, useMemo, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { api } from '@/api';
+import type { PlaylistId, TrackId } from '@/api/types';
+import { addToPlaylist, createPlaylist, openPlaylist, renamePlaylist } from '@/actions';
+import { Cover } from '@/components/Cover';
+import { Icon } from '@/components/Icon';
+import { beginDrag, useDropTarget } from '@/lib/dnd';
+import { coverSlot, initials, tracksWord } from '@/lib/format';
+import { useLibrary } from '@/store/library';
+import { usePlayer } from '@/store/player';
+import { usePlaylists } from '@/store/playlists';
+import { useSettings } from '@/store/settings';
+import { useUi } from '@/store/ui';
+import { firstAlbums, usePlaylistIds } from '@/features/playlist/data';
+import { moveIndices } from '@/features/playlist/selection';
+import { Bars } from '@/features/playlist/rows';
+import './sidebar.css';
 
-export function Sidebar() { return <Placeholder name="sidebar" style={{ flex: 1 }} />; }
+const FIXED_FIRST = 'all';
+
+export function Sidebar() {
+  const ids = usePlaylists(useShallow((s) => s.list.map((p) => p.id)));
+  const listRef = useRef<HTMLDivElement>(null);
+  const lineRef = useRef<HTMLDivElement>(null);
+  const insert = useRef(-1);
+
+  const items = () => [...(listRef.current?.querySelectorAll<HTMLElement>('[data-pid]') ?? [])];
+  const hideLine = () => { if (lineRef.current) lineRef.current.style.display = 'none'; insert.current = -1; };
+
+  // Reorder playlists by dragging them inside the list.
+  useDropTarget(listRef, {
+    accepts: (d) => d.kind === 'playlist',
+    onOver: (_d, pt) => {
+      const els = items(); if (!els.length) return;
+      let idx = els.length;
+      for (let i = 0; i < els.length; i++) { const r = els[i].getBoundingClientRect(); if (pt.y < r.top + r.height / 2) { idx = i; break; } }
+      if (els[0]?.dataset.pid === FIXED_FIRST) idx = Math.max(1, idx);
+      insert.current = idx;
+      const line = lineRef.current!;
+      const top = idx < els.length ? els[idx].offsetTop - 2 : els[els.length - 1].offsetTop + els[els.length - 1].offsetHeight;
+      line.style.display = 'block'; line.style.transform = `translateY(${top}px)`;
+    },
+    onLeave: hideLine,
+    onDrop: (d) => {
+      const at = insert.current; hideLine();
+      if (d.kind !== 'playlist' || at < 0) return;
+      const list = usePlaylists.getState().list;
+      const from = list.findIndex((p) => p.id === d.playlistId); if (from < 0) return;
+      const next = moveIndices(list, [from], at).list;
+      if (next.every((p, i) => p === list[i])) return;
+      usePlaylists.setState({ list: next });
+      void api.setPlaylistOrder(next.map((p) => p.id));
+    },
+  });
+
+  const pidOf = (t: EventTarget | null) => (t instanceof Element ? (t.closest('[data-pid]') as HTMLElement | null)?.dataset.pid : undefined);
+
+  return (
+    <div className="sb">
+      <div className="sb-head">
+        <span className="label">Плейлисты</span>
+        <button className="sb-add" title="Новый плейлист (Ctrl N)" onClick={() => void createPlaylist()}><Icon name="plus" size={14} /></button>
+      </div>
+      <div className="sb-list" ref={listRef} data-dnd-scroll
+        onPointerDown={(e) => {
+          const id = pidOf(e.target); if (!id || id === FIXED_FIRST) return;
+          const name = usePlaylists.getState().byId(id)?.name ?? '';
+          beginDrag(e, { kind: 'playlist', playlistId: id }, { label: name });
+        }}
+        onClick={(e) => { const id = pidOf(e.target); if (id) openPlaylist(id); }}
+        onDoubleClick={(e) => { const id = pidOf(e.target); if (id) void renamePlaylist(id); }}
+        onContextMenu={(e) => {
+          const id = pidOf(e.target); if (!id) return;
+          e.preventDefault();
+          useUi.setState({ menu: { kind: 'playlist', playlistId: id, x: e.clientX, y: e.clientY } });
+        }}>
+        {ids.map((id) => <SidebarItem key={id} id={id} />)}
+        <div className="sb-line" ref={lineRef} />
+      </div>
+    </div>
+  );
+}
+
+const SidebarItem = memo(function SidebarItem({ id }: { id: PlaylistId }) {
+  const p = usePlaylists((s) => s.list.find((x) => x.id === id));
+  const ids = usePlaylistIds(p);
+  const isActive = useUi((s) => s.activePlaylistId === id);
+  const inPlaylists = useSettings((s) => s.view === 'playlist');
+  const active = isActive && inPlaylists;
+  const playing = usePlayer((s) => (s.context?.sourceId === id && s.status !== 'stopped' ? (s.status === 'playing' ? 2 : 1) : 0));
+  const ref = useRef<HTMLButtonElement>(null);
+  const normal = p?.kind === 'normal';
+  useDropTarget(ref, {
+    accepts: (d) => normal && d.kind === 'tracks',
+    onDrop: (d) => { if (d.kind === 'tracks') void addToPlaylist(id, d.trackIds); },
+  });
+  if (!p) return null;
+  return (
+    <button ref={ref} className={active ? 'sb-item on' : 'sb-item'} data-pid={id} title={p.name}>
+      <PlaylistThumb ids={ids} name={p.name} />
+      <span className="sb-text">
+        <span className="sb-name ellipsis">{p.name}</span>
+        <span className="sb-meta">{tracksWord(ids.length)}{normal ? '' : ' · авто'}</span>
+      </span>
+      {playing ? <Bars paused={playing === 1} /> : null}
+    </button>
+  );
+});
+
+/** 34×34: 2×2 mosaic of the first 4 albums with covers, one cover, or the initials placeholder. */
+const PlaylistThumb = memo(function PlaylistThumb({ ids, name }: { ids: TrackId[]; name: string }) {
+  const version = useLibrary((s) => s.version);
+  const covers = useMemo(() => firstAlbums(ids, 4).filter((a) => a.coverKey), [ids, version]);
+  if (covers.length >= 4) {
+    return (
+      <span className="sb-thumb sb-mosaic">
+        {covers.slice(0, 4).map((a) => <Cover key={a.id} coverKey={a.coverKey} size={17} album={a.title} artist={a.artist} />)}
+      </span>
+    );
+  }
+  if (covers.length) { const a = covers[0]; return <Cover className="sb-thumb" coverKey={a.coverKey} size={34} album={a.title} artist={a.artist} />; }
+  const slot = coverSlot(name);
+  return <span className="sb-thumb sb-ph display" style={{ background: `var(--cv${slot})`, color: `var(--cv${slot}i)` }}>{initials(name)}</span>;
+});
