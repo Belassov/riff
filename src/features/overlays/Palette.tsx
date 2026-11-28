@@ -1,0 +1,224 @@
+/**
+ * Command palette (Ctrl+K) — DESIGN_BRIEF §3.8. Fuzzy search over tracks/albums/artists/playlists/commands
+ * via pre-built indexes (src/lib/searchIndex.ts). Enter = open/jump, Shift+Enter = play, Ctrl+Enter = queue.
+ */
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type { TrackId } from '@/api/types';
+import * as A from '@/actions';
+import { Cover } from '@/components/Cover';
+import { Icon, type IconName } from '@/components/Icon';
+import { getCommand, keysFor, prettyCombo, runCommand, type Command } from '@/commands/registry';
+import { formatTime, plural, tracksWord } from '@/lib/format';
+import { useLibrary } from '@/store/library';
+import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
+import { normalize } from '@/lib/searchIndex';
+import { useSettings } from '@/store/settings';
+import { closeOverlay, useUi } from '@/store/ui';
+import { commandIndex, libraryIndexes, playlistIndex } from './searchData';
+import { OverlayFrame } from './shared';
+
+type Mods = { shift: boolean; ctrl: boolean };
+
+interface Item {
+  key: string;
+  primary: string;
+  secondary: string;
+  right: string;
+  thumb: { kind: 'cover'; coverKey: string | null; artist: string; album: string } | { kind: 'icon'; icon: IconName } | { kind: 'glyph'; text: string };
+  run: (m: Mods) => void;
+}
+interface Group { name: string; items: Item[] }
+
+const GROUP_ICON: Record<Command['group'], IconName> = {
+  'Воспроизведение': 'play', 'Навигация': 'search', 'Плейлист': 'music', 'Вид': 'layout', 'Звук': 'eq', 'Библиотека': 'folder', 'Приложение': 'settings',
+};
+/** Commands shown with an empty query (brief §3.8). */
+const DEFAULT_COMMANDS = ['view.eq', 'view.mini', 'view.layout', 'view.toggleMode', 'view.styleKinetic', 'view.styleRiso', 'view.styleAcid', 'view.library', 'view.settings', 'view.hotkeys'];
+
+const close = () => closeOverlay();
+
+function playlistFor(trackId: TrackId) {
+  const { activePlaylistId } = useUi.getState();
+  const pls = usePlaylists.getState();
+  const active = pls.byId(activePlaylistId);
+  if (active && resolvePlaylistIds(active).includes(trackId)) return active;
+  return pls.byId('all') ?? pls.list.find((p) => p.kind === 'auto' && p.rule === 'all');
+}
+
+function trackItem(id: TrackId): Item | null {
+  const t = useLibrary.getState().tracks.get(id); if (!t) return null;
+  return {
+    key: `t${id}`, primary: t.title, secondary: `${t.artist} — ${t.album}`, right: formatTime(t.duration),
+    thumb: { kind: 'cover', coverKey: t.coverKey, artist: t.artist, album: t.album },
+    run: ({ shift, ctrl }) => {
+      close();
+      if (ctrl) { void A.enqueue([id]); return; }
+      const pl = playlistFor(id);
+      if (shift) {
+        if (pl) { const ids = resolvePlaylistIds(pl); void A.playTracks(ids, ids.indexOf(id), pl.id, pl.name); }
+        else { const a = useLibrary.getState().albums.get(t.albumId); if (a) void A.playTracks(a.trackIds, a.trackIds.indexOf(id), `album:${a.id}`, a.title); }
+        return;
+      }
+      A.revealTrack(id, pl?.id);
+    },
+  };
+}
+
+function commandItem(c: Command): Item {
+  const k = keysFor(c)[0];
+  return {
+    key: `c:${c.id}`, primary: c.title, secondary: c.group, right: k ? prettyCombo(k) : '',
+    thumb: { kind: 'icon', icon: GROUP_ICON[c.group] ?? 'settings' },
+    run: () => { close(); runCommand(c.id); },
+  };
+}
+
+function buildGroups(query: string): Group[] {
+  const lib = useLibrary.getState();
+  const q = query.trim();
+  if (!q) {
+    const recent: Array<{ id: TrackId; at: number }> = [];
+    for (const t of lib.tracks.values()) {
+      if (!t.lastPlayed) continue;
+      if (recent.length < 4 || t.lastPlayed > recent[recent.length - 1].at) {
+        recent.push({ id: t.id, at: t.lastPlayed }); recent.sort((a, b) => b.at - a.at); if (recent.length > 4) recent.pop();
+      }
+    }
+    const cmds = DEFAULT_COMMANDS.map(getCommand).filter((c): c is Command => !!c && !c.hidden && (c.enabled?.() ?? true));
+    if (useSettings.getState().view === 'library') { const i = cmds.findIndex((c) => c.id === 'view.library'); if (i >= 0) cmds.splice(i, 1, getCommand('view.playlists') ?? cmds[i]); }
+    return [
+      { name: 'Недавние', items: recent.map((r) => trackItem(r.id)).filter((x): x is Item => !!x) },
+      { name: 'Команды', items: cmds.map(commandItem) },
+    ].filter((g) => g.items.length);
+  }
+  const ix = libraryIndexes();
+  const tracks = ix.tracks.search(q, 6).map((h) => trackItem(h.item.id)).filter((x): x is Item => !!x);
+  const albums: Item[] = ix.albums.search(q, 4).map(({ item: a }) => ({
+    key: `a${a.id}`, primary: a.title, secondary: `Альбом · ${a.artist}${a.year ? ` · ${a.year}` : ''}`, right: tracksWord(a.trackIds.length),
+    thumb: { kind: 'cover', coverKey: a.coverKey, artist: a.artist, album: a.title },
+    run: ({ shift, ctrl }) => {
+      close();
+      if (ctrl) void A.enqueue(a.trackIds);
+      else if (shift) void A.playTracks(a.trackIds, 0, `album:${a.id}`, a.title);
+      else A.openAlbum(a.id);
+    },
+  }));
+  const artists: Item[] = ix.artists.search(q, 3).map(({ item: ar }) => ({
+    key: `r:${ar.name}`, primary: ar.name, secondary: 'Исполнитель', right: `${ar.albumIds.length} ${plural(ar.albumIds.length, ['альбом', 'альбома', 'альбомов'])}`,
+    thumb: { kind: 'glyph', text: ar.name.slice(0, 1) },
+    run: ({ shift, ctrl }) => {
+      close();
+      const ids = ar.albumIds.flatMap((id) => useLibrary.getState().albums.get(id)?.trackIds ?? []);
+      if (ctrl) void A.enqueue(ids);
+      else if (shift) void A.playTracks(ids, 0, `artist:${ar.name}`, ar.name);
+      else { useSettings.getState().set({ view: 'library' }); useUi.setState({ library: { artist: ar.name, albumId: null } }); }
+    },
+  }));
+  const playlists: Item[] = playlistIndex().search(q, 4).map(({ item: p }) => ({
+    key: `p:${p.id}`, primary: p.name, secondary: p.kind === 'auto' ? 'Умный плейлист' : 'Плейлист', right: tracksWord(resolvePlaylistIds(p).length),
+    thumb: { kind: 'cover', coverKey: null, artist: '', album: p.name },
+    run: ({ shift, ctrl }) => {
+      close();
+      if (ctrl) void A.enqueue(resolvePlaylistIds(p));
+      else if (shift) void A.playPlaylist(p.id);
+      else A.openPlaylist(p.id);
+    },
+  }));
+  const commands = commandIndex().search(q, 5).map((h) => h.item).filter((c) => c.enabled?.() ?? true).map(commandItem);
+  const groups = [
+    { name: 'Треки', items: tracks }, { name: 'Альбомы', items: albums }, { name: 'Исполнители', items: artists },
+    { name: 'Плейлисты', items: playlists }, { name: 'Команды', items: commands },
+  ].filter((g) => g.items.length);
+  // A whole artist/album/playlist name typed exactly («кино») → that group goes first; otherwise fixed order.
+  const nq = normalize(q);
+  const exact = groups.findIndex((g) => g.name !== 'Треки' && g.name !== 'Команды' && normalize(g.items[0].primary) === nq);
+  if (exact > 0) groups.unshift(...groups.splice(exact, 1));
+  return groups;
+}
+
+export function Palette() {
+  const [q, setQ] = useState('');
+  const [active, setActive] = useState(0);
+  const version = useLibrary((s) => s.version);
+  const plList = usePlaylists((s) => s.list);
+  const groups = useMemo(() => buildGroups(q), [q, version, plList]);
+  const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+  const sel = Math.min(active, Math.max(0, flat.length - 1));
+  const listRef = useRef<HTMLDivElement>(null);
+  const keyNav = useRef(false);
+
+  useEffect(() => {
+    if (!keyNav.current) return;
+    keyNav.current = false;
+    listRef.current?.querySelector<HTMLElement>(`[data-i="${sel}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [sel]);
+
+  const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const n = flat.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); e.stopPropagation();
+      if (!n) return;
+      keyNav.current = true;
+      setActive((sel + (e.key === 'ArrowDown' ? 1 : -1) + n) % n);
+    } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+      e.preventDefault(); e.stopPropagation(); if (!n) return; keyNav.current = true;
+      setActive(e.key === 'PageDown' ? Math.min(n - 1, sel + 6) : Math.max(0, sel - 6));
+    } else if (e.key === 'Enter') {
+      e.preventDefault(); e.stopPropagation();
+      flat[sel]?.run({ shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey });
+    }
+  };
+
+  let i = 0;
+  return (
+    <OverlayFrame align="top" width={640} className="pal" label="Поиск и команды">
+      <div className="pal-head">
+        <Icon name="search" size={18} style={{ color: 'var(--mu)' }} />
+        <input
+          data-autofocus className="pal-input" value={q} spellCheck={false} autoComplete="off"
+          placeholder="Трек, альбом, исполнитель или команда"
+          onChange={(e) => { setQ(e.target.value); setActive(0); listRef.current?.scrollTo(0, 0); }}
+          onKeyDown={onKey}
+          aria-controls="pal-list" aria-activedescendant={flat[sel] ? `pal-${sel}` : undefined}
+        />
+        <span className="kbd">Esc</span>
+      </div>
+      <div className="pal-list" id="pal-list" role="listbox" ref={listRef}>
+        {groups.map((g) => (
+          <div key={g.name} role="group" aria-label={g.name}>
+            <div className="pal-group label">{g.name}</div>
+            {g.items.map((it) => {
+              const idx = i++;
+              return <Row key={it.key} item={it} idx={idx} active={idx === sel} onHover={setActive} />;
+            })}
+          </div>
+        ))}
+        {q.trim() && !flat.length && <div className="pal-empty">Ничего не найдено по запросу «{q.trim()}»</div>}
+      </div>
+      <div className="pal-foot mono">
+        <span>↑↓ выбор</span><span>Enter открыть</span><span>Shift+Enter играть</span><span>Ctrl+Enter в очередь</span><span>Esc закрыть</span>
+      </div>
+    </OverlayFrame>
+  );
+}
+
+const Row = memo(function Row({ item, idx, active, onHover }: { item: Item; idx: number; active: boolean; onHover: (i: number) => void }) {
+  const th = item.thumb;
+  return (
+    <div
+      id={`pal-${idx}`} data-i={idx} role="option" aria-selected={active}
+      className={`pal-row ${active ? 'on' : ''}`}
+      onMouseMove={() => { if (!active) onHover(idx); }}
+      onClick={(e) => item.run({ shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey })}
+    >
+      {th.kind === 'cover' ? <Cover coverKey={th.coverKey} size={30} artist={th.artist} album={th.album} className="pal-thumb" />
+        : th.kind === 'icon' ? <span className="pal-thumb pal-glyph"><Icon name={th.icon} size={15} /></span>
+          : <span className="pal-thumb pal-glyph display">{th.text}</span>}
+      <div className="pal-text">
+        <div className="pal-primary ellipsis">{item.primary}</div>
+        <div className="pal-secondary ellipsis">{item.secondary}</div>
+      </div>
+      {item.right && <span className="pal-right mono">{item.right}</span>}
+    </div>
+  );
+});

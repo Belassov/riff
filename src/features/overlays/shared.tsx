@@ -1,0 +1,149 @@
+/**
+ * Shared building blocks for overlay layers: backdrop + focus trap + focus return, toggles, segments, sliders.
+ * Motion rule (DESIGN_BRIEF §4.5 + task): overlays appear with a 120 ms opacity fade only.
+ */
+import { useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react';
+import { Icon } from '@/components/Icon';
+import { closeOverlay } from '@/store/ui';
+
+const FOCUSABLE = 'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),a[href]';
+
+/**
+ * Focus trap + focus return for a modal surface. Focuses `[data-autofocus]` (or the surface) on mount,
+ * restores the previously focused element on unmount.
+ */
+export function useFocusTrap(ref: React.RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    const el = ref.current;
+    if (el) {
+      const auto = el.querySelector<HTMLElement>('[data-autofocus]');
+      (auto ?? el).focus({ preventScroll: true });
+      if (auto instanceof HTMLInputElement) auto.select();
+    }
+    return () => { if (prev && prev.isConnected) prev.focus({ preventScroll: true }); };
+  }, [ref]);
+}
+
+/** Keyboard handling shared by modal surfaces: Tab cycles inside; keys aimed at controls don't leak to global hotkeys. */
+export function trapKeys(e: RKeyboardEvent<HTMLElement>) {
+  if (e.key === 'Tab') {
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null || x === document.activeElement);
+    if (!items.length) { e.preventDefault(); return; }
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.shiftKey ? (i <= 0 ? items.length - 1 : i - 1) : (i === -1 || i === items.length - 1 ? 0 : i + 1);
+    e.preventDefault(); items[next].focus();
+    return;
+  }
+  const t = e.target as HTMLElement;
+  const onControl = t !== e.currentTarget && t.matches('button,[role="slider"],[role="tab"],[role="option"],input,select,textarea,a');
+  // Space/Enter/arrows on a focused control act on that control only (not play/pause, seek …).
+  if (onControl && (e.key === ' ' || e.key === 'Enter' || e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End' || e.key === 'PageUp' || e.key === 'PageDown' || e.key === 'Backspace' || e.key === 'Delete')) e.stopPropagation();
+}
+
+interface FrameProps {
+  /** 'center' (EQ, settings…), 'top' (palette, 11vh), 'right' (drawer). */
+  align: 'center' | 'top' | 'right';
+  width: number;
+  className?: string;
+  label: string;
+  children: ReactNode;
+  onClose?: () => void;
+  z?: number;
+  style?: CSSProperties;
+}
+
+/** Backdrop (`--ov`) + surface. Click on the backdrop closes. */
+export function OverlayFrame({ align, width, className, label, children, onClose = closeOverlay, z, style }: FrameProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const downOnBackdrop = useRef(false);
+  useFocusTrap(ref);
+  return (
+    <div
+      className={`ov-backdrop ov-${align}`}
+      style={z ? { zIndex: z } : undefined}
+      onPointerDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }}
+      onClick={(e) => { if (e.target === e.currentTarget && downOnBackdrop.current) onClose(); }}
+    >
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        className={`ov-surface ${className ?? ''}`}
+        style={{ width: `min(${width}px, 100%)`, ...style }}
+        onKeyDown={trapKeys}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function CloseButton({ onClick = closeOverlay, size = 32 }: { onClick?: () => void; size?: number }) {
+  return (
+    <button className="icon-btn" style={{ width: size, height: size }} title="Закрыть (Esc)" aria-label="Закрыть" onClick={onClick}>
+      <Icon name="close" size={16} />
+    </button>
+  );
+}
+
+/** 36×20 switch (DESIGN_BRIEF toggles; knob slides 150 ms). */
+export function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled}
+      className={`ov-switch ${on ? 'on' : ''}`} onClick={() => onChange(!on)} />
+  );
+}
+
+/** Full-width settings row: label (+hint) on the left, switch on the right; whole row clickable. */
+export function ToggleRow({ label, hint, on, onChange, disabled }: { label: string; hint?: ReactNode; on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} className="ov-toggle-row" disabled={disabled} onClick={() => onChange(!on)}>
+      <span className="ov-toggle-text">
+        <span className="ellipsis">{label}</span>
+        {hint && <span className="ov-toggle-hint">{hint}</span>}
+      </span>
+      <span className={`ov-switch ${on ? 'on' : ''}`} aria-hidden />
+    </button>
+  );
+}
+
+/** Segmented control (Тёмная / Светлая, Компактно / Средне …). */
+export function Segment<T extends string>({ value, options, onChange, label }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label?: string }) {
+  return (
+    <div className="ov-seg" role="radiogroup" aria-label={label}>
+      {options.map(([k, l]) => (
+        <button key={k} type="button" role="radio" aria-checked={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+/** Horizontal slider (volume-style: 4px track, `--tx` fill, 12px knob). Keyboard: ←→ step, PgUp/PgDn ×5. */
+export function HSlider({ value, min, max, step, onChange, label, format, width }: {
+  value: number; min: number; max: number; step: number; onChange: (v: number) => void; label: string; format?: (v: number) => string; width?: number | string;
+}) {
+  const rectRef = useRef<DOMRect | null>(null);
+  const clamp = (v: number) => Math.max(min, Math.min(max, Math.round(v / step) * step));
+  const fromX = (x: number) => { const r = rectRef.current!; return clamp(min + ((x - r.left) / r.width) * (max - min)); };
+  const pct = ((value - min) / (max - min)) * 100;
+  return (
+    <div
+      className="ov-hslider" role="slider" tabIndex={0} aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
+      aria-valuetext={format ? format(value) : String(value)} style={{ width }}
+      onPointerDown={(e) => { rectRef.current = e.currentTarget.getBoundingClientRect(); e.currentTarget.setPointerCapture(e.pointerId); onChange(fromX(e.clientX)); }}
+      onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) onChange(fromX(e.clientX)); }}
+      onKeyDown={(e) => {
+        const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? step : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -step : e.key === 'PageUp' ? step * 5 : e.key === 'PageDown' ? -step * 5 : 0;
+        if (d) { e.preventDefault(); onChange(clamp(value + d)); }
+        else if (e.key === 'Home') { e.preventDefault(); onChange(min); } else if (e.key === 'End') { e.preventDefault(); onChange(max); }
+      }}
+    >
+      <div className="ov-hslider-track" />
+      <div className="ov-hslider-fill" style={{ width: `${pct}%` }} />
+      <div className="ov-hslider-knob" style={{ left: `${pct}%` }} />
+    </div>
+  );
+}

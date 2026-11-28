@@ -1,0 +1,45 @@
+/**
+ * Search indexes for the palette, rebuilt lazily once per library `version` (tracks/albums/artists)
+ * and per playlists list identity. Warm them on idle after boot so the first Ctrl+K is instant.
+ */
+import type { Album, Playlist, Track } from '@/api/types';
+import { SearchIndex } from '@/lib/searchIndex';
+import { useLibrary, type ArtistEntry } from '@/store/library';
+import { usePlaylists } from '@/store/playlists';
+import { allCommands, type Command } from '@/commands/registry';
+
+let libCache: { version: number; tracks: SearchIndex<Track>; albums: SearchIndex<Album>; artists: SearchIndex<ArtistEntry> } | null = null;
+let plCache: { list: Playlist[]; index: SearchIndex<Playlist> } | null = null;
+let cmdCache: { n: number; index: SearchIndex<Command> } | null = null;
+
+export function libraryIndexes() {
+  const s = useLibrary.getState();
+  if (!libCache || libCache.version !== s.version) {
+    const tracks = s.allIds.map((id) => s.tracks.get(id)!).filter(Boolean);
+    libCache = {
+      version: s.version,
+      tracks: new SearchIndex(tracks, (t) => [t.title, t.artist, t.album, t.albumArtist !== t.artist ? t.albumArtist : ''], [1, 0.85, 0.7, 0.6]),
+      albums: new SearchIndex(s.albumList, (a) => [a.title, a.artist, a.year ? String(a.year) : ''], [1, 0.8, 0.5]),
+      artists: new SearchIndex(s.artists, (a) => [a.name]),
+    };
+  }
+  return libCache;
+}
+
+export function playlistIndex() {
+  const list = usePlaylists.getState().list;
+  if (!plCache || plCache.list !== list) plCache = { list, index: new SearchIndex(list, (p) => [p.name]) };
+  return plCache.index;
+}
+
+export function commandIndex() {
+  const cmds = allCommands().filter((c) => !c.hidden);
+  if (!cmdCache || cmdCache.n !== cmds.length) cmdCache = { n: cmds.length, index: new SearchIndex(cmds, (c) => [c.title, c.keywords ?? '', c.group], [1, 0.7, 0.4]) };
+  return cmdCache.index;
+}
+
+/** Build indexes in idle time (call after library load and on every library change). */
+export function warmSearch() {
+  const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 200));
+  idle(() => { libraryIndexes(); playlistIndex(); commandIndex(); });
+}
