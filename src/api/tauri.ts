@@ -5,7 +5,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Backend, BackendEvents, PlayerState, TrackId } from './types';
+import type { Backend, BackendEvents, PlayerState, TrackId, VizBatch, VizFrame } from './types';
 
 const call = <T = void>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
 
@@ -164,6 +164,16 @@ export function createTauriBackend(): Backend {
             if (e.payload.phase === 'done' && libraryPulls.size) await Promise.race([Promise.allSettled([...libraryPulls]), new Promise((r) => setTimeout(r, 10_000))]);
             if (!dead) deliver(e.payload);
           }).catch((err) => console.warn('library:scan listener failed', err));
+        }).then((u) => { if (dead) u(); else un = u; });
+        return () => { dead = true; un?.(); };
+      }
+      if (event === 'player:viz') {
+        const deliver = cb as (frame: VizFrame) => void;
+        listen<VizBatch>('player:viz', ({ payload }) => {
+          for (const frame of payload) {
+            if (dead) break;
+            deliver(frame);
+          }
         }).then((u) => { if (dead) u(); else un = u; });
         return () => { dead = true; un?.(); };
       }

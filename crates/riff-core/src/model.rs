@@ -255,7 +255,11 @@ impl Default for PlayerState {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct VizFrame {
+    /// Monotonic milliseconds at the heard-clock sample used for this frame (not the delivery time).
+    #[serde(default)]
+    pub heard_at_ms: u64,
     /// 36 log bands 31 Hz – 16 kHz, 0..1.
+    #[serde(serialize_with = "serialize_viz_bands")]
     pub bands: Vec<f32>,
     pub peak_l: f32,
     pub peak_r: f32,
@@ -268,6 +272,15 @@ pub struct VizFrame {
     /// Same over the kick region (40–150 Hz).
     #[serde(default)]
     pub onset_low: f32,
+}
+
+/// Native `player:viz` payload: frames in capture order, normally two 60 Hz frames per event.
+pub type VizBatch = Vec<VizFrame>;
+
+/// The display needs less than a pixel of precision. Keep full precision in the analyzer and
+/// write at most three decimal places per band when serializing the frame for the web view.
+fn serialize_viz_bands<S: serde::Serializer>(bands: &[f32], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(bands.iter().map(|b| (b * 1000.0).round() / 1000.0))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

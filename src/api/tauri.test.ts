@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import type { PlayerState } from './types';
-import { inflateState } from './tauri';
+import { afterEach, describe, expect, it } from 'vitest';
+import { emit } from '@tauri-apps/api/event';
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import type { PlayerState, VizBatch, VizFrame } from './types';
+import { createTauriBackend, inflateState } from './tauri';
 
 const base = { status: 'playing', trackId: 2, volume: 0.5 } as unknown as PlayerState;
 const wire = (ids: number[], index: number, rev: number, same = false) =>
@@ -31,5 +33,25 @@ describe('player:state wire format (id list once per revision)', () => {
   it('no context → as is', () => {
     const s = inflateState({ ...base, context: null });
     expect(s!.context).toBeNull();
+  });
+});
+
+describe('player:viz wire format', () => {
+  afterEach(clearMocks);
+
+  it('delivers every frame with its own clock, bands, meters and onsets, including a partial final batch', async () => {
+    mockIPC(() => {}, { shouldMockEvents: true });
+    const received: VizFrame[] = [];
+    const off = createTauriBackend().on('player:viz', (frame) => received.push(frame));
+    const frames: VizFrame[] = [9120, 9137, 9153, 9170].map((heardAtMs, i) => ({
+      heardAtMs, bands: [0.241 + i / 10], rmsL: 0.212, rmsR: 0.373,
+      peakL: 0.524, peakR: 0.861, onset: i === 1 ? 4.2 : 0, onsetLow: i / 3,
+    }));
+    await emit<VizBatch>('player:viz', frames.slice(0, 3));
+    await emit<VizBatch>('player:viz', frames.slice(3));
+    expect(received).toEqual(frames);
+    off();
+    await emit<VizBatch>('player:viz', frames);
+    expect(received).toHaveLength(4);
   });
 });

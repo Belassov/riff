@@ -1,7 +1,7 @@
 /**
  * Volume steps (↑ / ↓ in fullscreen, Ctrl+↑ / ↓, the wheel over the transport / mini / fullscreen, the slider's
  * keys). The store's `volume` only changes when `player:state` comes back, and the engine sends volume states at
- * most every 50 ms — a step computed from the store would start from the same old value as the one before it and
+ * most every 100 ms — a step computed from the store would start from the same old value as the one before it and
  * the steps would collapse (4 × ↑ from 50 % gave 60 %). So every UI write goes through here and remembers the value
  * it asked for; the next step starts from that until the engine's state has caught up with it (or `HOLD_MS`
  * passed: something else — the sleep-timer fade, another window — moved the volume meanwhile).

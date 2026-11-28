@@ -1,6 +1,6 @@
 /**
- * Shared music-reactive state: ONE beat detector + smoothed band levels fed by EVERY `player:viz` frame (queued
- * between animation frames, so a frame that arrives in a burst with the next one is never skipped). Consumers —
+ * Shared music-reactive state: ONE beat detector + smoothed band levels fed by EVERY `player:viz` frame
+ * on receipt, using its engine clock even when multiple frames arrive together. Consumers —
  * the waveform pulse, the fullscreen «Сейчас играет» backdrop — call `beatState(now)` from their rAF tick.
  *
  * - Works whenever the viz stream is on: the caller keeps it on with `useVizStream(true)` (features/nowplaying/
@@ -9,11 +9,10 @@
  * - Returns one shared object, mutated in place (no allocation per frame): read it right away, don't keep it.
  *
  * Timing: the engine analyzes what is being heard (the device queue is accounted for, see viz.rs «Timing»), each
- * frame carries the strongest onset since the previous one, and a beat lands ≈10 ms after the hit + IPC + one frame.
+ * frame carries the strongest onset since the previous one. Pairing can hold the first frame for one engine tick.
  */
 import { api } from '@/api';
-import type { VizFrame } from '@/api/types';
-import { usePlayer } from '@/store/player';
+import { usePlayer, vizFrameAt, vizRef } from '@/store/player';
 import { createLevels, stepLevels } from '@/features/nowplaying/vizMath';
 import { audioJumped, PulseDetector } from './wavePulse';
 
@@ -51,78 +50,56 @@ const state: BeatState = {
   beats: 0, sinceBeat: 1e9, strength: 0, live: false,
 };
 const detector = new PulseDetector();
-/** Target of the fast levels: the newest frame's bands, the per-band max over a batch that arrived together (a
- *  transient in a bunched frame is not lost); kept between batches like the spectrum's `vizRef.frame`. */
-const raw = new Float32Array(BANDS);
-let rawLive = false;
-const rawTarget = (i: number) => (rawLive ? raw[i] : 0);
-const queue: VizFrame[] = [];
-const QUEUE_MAX = 30; // ½ s of frames: more means nobody is consuming
-let lastArrival = 0, lastNow = 0;
-/** Arrival time of the previous frame fed to the detector (detects real gaps vs. IPC bunching). */
-let lastFed = 0;
+let displayBands: number[] | undefined;
+const rawTarget = (i: number) => displayBands?.[i] ?? 0;
+let lastNow = 0;
+let lastHeardAt: number | null = null;
 /** A seek / another track since the last frame: the viz stream flows on through it, but the cut in the signal
  *  reads as a huge onset — re-warm before the next frame (a stream gap > 0.5 s does it as well). */
 let jumped = false;
 usePlayer.subscribe((n, p) => { if (audioJumped(p, n)) jumped = true; });
 
-api.on('player:viz', (f) => {
-  if (queue.length >= QUEUE_MAX) queue.shift();
-  queue.push(f);
-  lastArrival = performance.now();
-});
-
 const ATTACK = 0.03, RELEASE = 0.12;
-const smooth = (v: number, to: number, dt: number) => v + (to - v) * (1 - Math.exp(-dt / (to > v ? ATTACK : RELEASE)));
+const smooth = (v: number, to: number, attack: number, release: number) => v + (to - v) * (to > v ? attack : release);
 
-function feed(f: VizFrame, arrivedGap: number) {
-  // Frames are 1/60 s of audio apart; arrival gaps are IPC jitter unless the stream really paused.
-  const dt = arrivedGap > 0.05 ? Math.min(0.1, arrivedGap) : 1 / 60;
-  if (arrivedGap > 0.5 || jumped) { detector.rewarm(); jumped = false; }
+api.on('player:viz', (f) => {
+  const gap = lastHeardAt === null ? 1 / 60 : (f.heardAtMs - lastHeardAt) / 1000;
+  lastHeardAt = f.heardAtMs;
+  if (gap > 0.5 || gap < 0 || jumped) { detector.rewarm(); jumped = false; }
+  const dt = gap < 0 ? 1 / 60 : Math.min(0.1, gap);
   detector.frame(f, dt);
+  // With only the meters open, let old kicks fall instead of saving one until the waveform mounts.
+  if (!lastNow || performance.now() - lastNow > 250) detector.step(dt, true);
+  const attack = 1 - Math.exp(-dt / ATTACK), release = 1 - Math.exp(-dt / RELEASE);
   const b = f.bands, s = state.spectrum, n = Math.min(b.length, s.length);
   let lo = 0, mi = 0, hi = 0;
   for (let i = 0; i < n; i++) {
-    s[i] = smooth(s[i], b[i], dt);
+    s[i] = smooth(s[i], b[i], attack, release);
     if (i < 10) lo += b[i]; else if (i < 25) mi += b[i]; else hi += b[i];
   }
-  state.bass = smooth(state.bass, lo / 10, dt);
-  state.mid = smooth(state.mid, mi / 15, dt);
-  state.high = smooth(state.high, hi / Math.max(1, n - 25), dt);
-}
+  state.bass = smooth(state.bass, lo / 10, attack, release);
+  state.mid = smooth(state.mid, mi / 15, attack, release);
+  state.high = smooth(state.high, hi / Math.max(1, n - 25), attack, release);
+});
 
 /** The shared beat state at animation time `now` (a rAF timestamp / `performance.now()`). */
 export function beatState(now: number): BeatState {
   if (now === lastNow) return state;
   const dt = lastNow ? Math.max(0, Math.min(0.1, (now - lastNow) / 1000)) : 1 / 60;
-  const idle = lastNow ? now - lastNow > 250 : true;
   lastNow = now;
-  if (idle && queue.length > 1) queue.splice(0, queue.length - 1); // nobody looked for a while: stale beats
-  // Each queued frame gets the arrival gap of the whole batch spread over it (bunched frames → 1/60 each).
-  const k = queue.length;
-  if (k) {
-    const gap = lastFed ? (lastArrival - lastFed) / 1000 / k : 1 / 60;
-    raw.fill(0);
-    for (const f of queue) {
-      feed(f, gap);
-      const b = f.bands, n = Math.min(b.length, BANDS);
-      for (let i = 0; i < n; i++) if (b[i] > raw[i]) raw[i] = b[i];
-    }
-    queue.length = 0;
-    lastFed = lastArrival;
-  }
-  const live = usePlayer.getState().status === 'playing' && performance.now() - lastArrival < 250;
+  const wallNow = performance.now();
+  const live = usePlayer.getState().status === 'playing' && wallNow - vizRef.at < 250;
   detector.step(dt, live);
-  rawLive = live;
+  displayBands = live ? vizFrameAt(wallNow)?.bands : undefined;
   stepLevels(fast, rawTarget, now / 1000, dt);
   let sum = 0;
   for (let i = 0; i < BANDS; i++) sum += fast.lv[i];
   state.level = sum / BANDS;
   state.kick = detector.kick;
   if (!live) {
-    const s = state.spectrum;
-    for (let i = 0; i < s.length; i++) s[i] = smooth(s[i], 0, dt);
-    state.bass = smooth(state.bass, 0, dt); state.mid = smooth(state.mid, 0, dt); state.high = smooth(state.high, 0, dt);
+    const s = state.spectrum, decay = Math.exp(-dt / RELEASE);
+    for (let i = 0; i < s.length; i++) s[i] *= decay;
+    state.bass *= decay; state.mid *= decay; state.high *= decay;
   }
   state.env = detector.env;
   state.breathe = detector.breathe;

@@ -167,6 +167,8 @@ export type PlayerErrorKind = 'fileNotFound' | 'unsupported' | 'decode' | 'devic
 
 /** 60 Hz while playing and subscribed. */
 export interface VizFrame {
+  /** Monotonic milliseconds when the engine sampled the heard clock. Compare times within one stream. */
+  heardAtMs: number;
   /** 36 log bands, 31 Hz – 16 kHz, 0..1 (already smoothed is NOT required — UI applies attack/decay). */
   bands: number[];
   peakL: number;
@@ -179,6 +181,9 @@ export interface VizFrame {
   /** Same over the kick region (40–150 Hz). */
   onsetLow?: number;
 }
+
+/** Native `player:viz` payload, oldest frame first. Band values are rounded to three decimals on the wire. */
+export type VizBatch = VizFrame[];
 
 export interface EqState {
   enabled: boolean;
@@ -511,6 +516,7 @@ export interface BackendEvents {
   'startup:error': StartupError;
   'library:scanIssues': ScanIssues;
   'player:state': PlayerState;
+  /** The adapter delivers each frame of the native batch separately, in order. */
   'player:viz': VizFrame;
   /** Structural change (scan, roots, covers setting …). The Tauri backend sends a tiny
    *  invalidation and src/api/tauri.ts re-fetches getLibrary() — listeners still get the snapshot. */

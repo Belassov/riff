@@ -10,6 +10,7 @@ import type {
   OutputDevice, PlayContext, Playlist, PlayerState, Track, TrackId, VizFrame,
 } from './types';
 import { UP_NEXT_LEN, UP_NEXT_QUEUE_MAX } from './types';
+import { addTick } from '@/lib/canvas';
 import { EQ_PRESETS as PRESETS } from '@/lib/eq';
 import { MOCK_DT770, MOCK_INDEX } from './mockHeadphones';
 import { fakeSimilar, radioName } from './mockSimilar';
@@ -199,7 +200,7 @@ export function createMockBackend(): Backend {
   };
   const upNext = () => upNextWalk().map(([id]) => id);
   const pos = () => (st.status === 'playing' ? st.position + (Date.now() - st.positionAt) / 1000 : st.position);
-  const push = () => { st.positionAt = Date.now(); st.upNext = upNext(); emit('player:state', structuredClone(st)); };
+  const push = () => { st.positionAt = Date.now(); st.upNext = upNext(); syncViz(); emit('player:state', structuredClone(st)); };
   const load = (id: TrackId | null, play = true) => {
     // Like the real backend: a play counts when ≥ 50 % or ≥ 4 min was heard (not at track start).
     const prev = st.trackId ? byId.get(st.trackId) : undefined;
@@ -232,27 +233,44 @@ export function createMockBackend(): Backend {
   // synthetic viz shaped like the real engine output (auto-gained bands ≈0.45 mean with beat-driven motion,
   // 50 ms RMS ≈0.6 that pumps on kicks, sample peak a few dB above): kick on beats, snare on 2/4, hats on 8ths.
   let vizOn = false;
-  const viz = () => {
-    if (vizOn && st.status === 'playing') {
-      const t = performance.now() / 1000, bpm = 124, beat = (t * bpm) / 60;
-      const ph = beat % 1, bar = Math.floor(beat) % 4, eighth = (beat * 2) % 1;
-      const kick = Math.exp(-ph * 7), snare = bar % 2 === 1 ? Math.exp(-ph * 9) : 0, hat = Math.exp(-eighth * 14);
-      const gain = st.muted ? 0 : 1; const bands: number[] = [];
-      for (let i = 0; i < 36; i++) {
-        const f = i / 35, eqg = eq.enabled ? eq.bands[Math.min(9, Math.floor(f * 10))] / 40 : 0;
-        const body = 0.3 + 0.12 * Math.sin(t * (0.7 + i * 0.05) + i * 0.9) * Math.sin(t * 0.31 + i);
-        const hit = kick * Math.max(0, 1 - f * 3.2) * 0.62 + snare * Math.exp(-((f - 0.5) ** 2) / 0.03) * 0.5 + hat * Math.max(0, f - 0.62) * 1.25;
-        bands.push(Math.max(0, Math.min(1, (body + hit + eqg + (Math.random() - 0.5) * 0.16) * gain)));
-      }
-      const env = 0.5 + 0.18 * kick + 0.08 * snare + 0.04 * Math.sin(t * 0.4);
-      const vol = gain * (0.55 + 0.45 * st.volume);
-      const l = Math.min(1, (env + (Math.random() - 0.5) * 0.06) * vol), r = Math.min(1, (env + 0.02 * Math.sin(t * 3.1) + (Math.random() - 0.5) * 0.06) * vol);
-      const frame: VizFrame = { bands, peakL: Math.min(1, l + 0.16 + 0.12 * kick), peakR: Math.min(1, r + 0.16 + 0.12 * kick), rmsL: l, rmsR: r };
-      emit('player:viz', frame);
+  let stopViz: (() => void) | undefined;
+  let pendingFrame: VizFrame | undefined;
+  const viz = (now: number) => {
+    const t = now / 1000, bpm = 124, beat = (t * bpm) / 60;
+    const ph = beat % 1, bar = Math.floor(beat) % 4, eighth = (beat * 2) % 1;
+    const kick = Math.exp(-ph * 7), snare = bar % 2 === 1 ? Math.exp(-ph * 9) : 0, hat = Math.exp(-eighth * 14);
+    const gain = st.muted ? 0 : 1; const bands: number[] = [];
+    for (let i = 0; i < 36; i++) {
+      const f = i / 35, eqg = eq.enabled ? eq.bands[Math.min(9, Math.floor(f * 10))] / 40 : 0;
+      const body = 0.3 + 0.12 * Math.sin(t * (0.7 + i * 0.05) + i * 0.9) * Math.sin(t * 0.31 + i);
+      const hit = kick * Math.max(0, 1 - f * 3.2) * 0.62 + snare * Math.exp(-((f - 0.5) ** 2) / 0.03) * 0.5 + hat * Math.max(0, f - 0.62) * 1.25;
+      const band = Math.max(0, Math.min(1, (body + hit + eqg + (Math.random() - 0.5) * 0.16) * gain));
+      bands.push(Math.round(band * 1000) / 1000);
     }
-    requestAnimationFrame(viz);
+    const env = 0.5 + 0.18 * kick + 0.08 * snare + 0.04 * Math.sin(t * 0.4);
+    const vol = gain * (0.55 + 0.45 * st.volume);
+    const l = Math.min(1, (env + (Math.random() - 0.5) * 0.06) * vol), r = Math.min(1, (env + 0.02 * Math.sin(t * 3.1) + (Math.random() - 0.5) * 0.06) * vol);
+    const frame: VizFrame = { heardAtMs: Math.round(now), bands, peakL: Math.min(1, l + 0.16 + 0.12 * kick), peakR: Math.min(1, r + 0.16 + 0.12 * kick), rmsL: l, rmsR: r };
+    if (pendingFrame) {
+      const first = pendingFrame;
+      pendingFrame = undefined;
+      emit('player:viz', first);
+      emit('player:viz', frame);
+    } else {
+      pendingFrame = frame;
+    }
   };
-  requestAnimationFrame(viz);
+  function syncViz() {
+    if (vizOn && st.status === 'playing') {
+      stopViz ??= addTick(viz);
+    } else {
+      stopViz?.();
+      stopViz = undefined;
+      const tail = pendingFrame;
+      pendingFrame = undefined;
+      if (tail) emit('player:viz', tail);
+    }
+  }
 
   const ok = async () => { };
   const spectraTotal = full.tracks.length;
@@ -360,7 +378,7 @@ export function createMockBackend(): Backend {
       st.position = pos(); push();
     },
     listOutputDevices: async () => structuredClone(devices),
-    setVizEnabled: async (on) => { vizOn = on; },
+    setVizEnabled: async (on) => { vizOn = on; syncViz(); },
     similarTracks: async (seedIds, n, exclude) => fakeSimilar(lib.tracks, seedIds, n, exclude),
 
     getHeadphoneSettings: async () => structuredClone(hp),

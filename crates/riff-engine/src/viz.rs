@@ -44,7 +44,7 @@
 use crate::pipeline::{Shared, VizClock};
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 use realfft::{RealFftPlanner, RealToComplex};
-use riff_core::VizFrame;
+use riff_core::{VizBatch, VizFrame};
 use rtrb::Consumer;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -385,6 +385,13 @@ impl Analyzer {
 
     /// Analyze the window ending `delay` frames before the newest sample.
     pub fn frame(&mut self, delay: usize) -> VizFrame {
+        // Offline analysis: use the heard point in the sample stream as the clock.
+        let end = self.pushed.saturating_sub(delay.min(HIST - FFT_N) as u64);
+        let heard = end.saturating_sub((LOOKAHEAD_S * self.rate as f32) as u64);
+        self.frame_at(delay, heard * 1000 / u64::from(self.rate))
+    }
+
+    fn frame_at(&mut self, delay: usize, heard_at_ms: u64) -> VizFrame {
         let dt = (self.fresh as f32 / self.rate as f32).min(0.1);
         self.fresh = 0;
         let delay = delay.min(HIST - FFT_N);
@@ -478,6 +485,7 @@ impl Analyzer {
             rv[c] = if rms[c] < SILENCE_DB { 0.0 } else { meter(rms[c] + lift) };
         }
         VizFrame {
+            heard_at_ms,
             bands,
             peak_l: meter(db_amp(pl)).max(rv[0]),
             peak_r: meter(db_amp(pr)).max(rv[1]),
@@ -489,10 +497,23 @@ impl Analyzer {
     }
 }
 
+/// A pair is ready on its second tick. A gap or stream boundary finishes the last partial pair.
+fn next_batch(pending: &mut Option<VizFrame>, next: Option<VizFrame>) -> Option<VizBatch> {
+    if let Some(first) = pending.take() {
+        Some(match next {
+            Some(second) => vec![first, second],
+            None => vec![first],
+        })
+    } else {
+        *pending = next;
+        None
+    }
+}
+
 pub(crate) fn spawn(
     shared: Arc<Shared>,
     rx: Receiver<VizCmd>,
-    sink: Arc<dyn Fn(VizFrame) + Send + Sync>,
+    sink: Arc<dyn Fn(VizBatch) + Send + Sync>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("riff-viz".into())
@@ -505,21 +526,31 @@ pub(crate) fn spawn(
             let mut idle_ticks = 0u32;
             // Frames drained from the current ring (the renderer counts what it fed the same way).
             let mut drained = 0u64;
+            let mut pending = None;
+            let mut deliver = |frame| {
+                if let Some(batch) = next_batch(&mut pending, frame) {
+                    if let Err(p) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(batch))) {
+                        log::error!("viz sink: recovered from a panic: {}", crate::opener::panic_text(p.as_ref()));
+                    }
+                }
+            };
             loop {
                 let cmd = if enabled && ring.is_some() {
                     let now = Instant::now();
                     match rx.recv_timeout(next.saturating_duration_since(now)) {
                         Ok(c) => Some(c),
                         Err(RecvTimeoutError::Timeout) => None,
-                        Err(RecvTimeoutError::Disconnected) => return,
+                        Err(RecvTimeoutError::Disconnected) => break,
                     }
                 } else {
                     match rx.recv() {
                         Ok(c) => Some(c),
-                        Err(_) => return,
+                        Err(_) => break,
                     }
                 };
                 if let Some(c) = cmd {
+                    // Never carry a frame over to a newly attached ring or the next enable.
+                    deliver(None);
                     match c {
                         VizCmd::Shutdown => return,
                         VizCmd::Attach { ring: r, rate } => {
@@ -542,8 +573,8 @@ pub(crate) fn spawn(
                     next = Instant::now() + tick;
                 }
                 let (Some(r), Some(a)) = (ring.as_mut(), an.as_mut()) else { continue };
-                // A panic in the analysis or in the app's sink must not end the visualisation
-                // for the rest of the session: drop this frame, start with a fresh analyzer.
+                // A panic in the analysis must not end the visualisation for the rest of the
+                // session: drop this frame, start with a fresh analyzer.
                 let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let pairs = r.slots() / 2;
                     let mut sound = false;
@@ -567,7 +598,10 @@ pub(crate) fn spawn(
                     idle_ticks = if sound { 0 } else { idle_ticks.saturating_add(1) };
                     // Keep emitting briefly after the signal stops so the UI decays to zero, then go quiet.
                     if idle_ticks < IDLE_TICKS {
-                        sink(a.frame(heard_delay(&shared, drained, a.rate())));
+                        let (delay, at_ms) = heard_window(&shared, drained, a.rate());
+                        deliver(Some(a.frame_at(delay, at_ms)));
+                    } else {
+                        deliver(None);
                     }
                 }));
                 if let Err(p) = frame {
@@ -576,18 +610,21 @@ pub(crate) fn spawn(
                     an = Some(Analyzer::new(rate));
                 }
             }
+            deliver(None);
         })
         .expect("spawn viz thread")
 }
 
-/// How many of the newest drained frames lie past the end of the window to analyze: the frame
-/// heard right now (renderer clock, extrapolated) + `LOOKAHEAD_S`, never past what was drained.
-fn heard_delay(shared: &Shared, drained: u64, rate: u32) -> usize {
+/// Window delay at the heard-clock sample, and its monotonic timestamp in milliseconds. The window
+/// ends at the extrapolated heard point + `LOOKAHEAD_S`, never past what was drained.
+fn heard_window(shared: &Shared, drained: u64, rate: u32) -> (usize, u64) {
     let word = shared.viz_clock.load(Ordering::Acquire);
-    match VizClock::heard_at(word, VizClock::ticks(), rate) {
+    let ticks = VizClock::ticks();
+    let delay = match VizClock::heard_at(word, ticks, rate) {
         Some(h) => drained.saturating_sub(h + (LOOKAHEAD_S * rate as f32) as u64) as usize,
         None => 0,
-    }
+    };
+    (delay, ticks / 100)
 }
 
 #[cfg(test)]
@@ -595,6 +632,34 @@ mod tests {
     use super::*;
 
     const RATE: u32 = 48000;
+
+    #[test]
+    fn batches_keep_frame_order_heard_times_and_partial_tails() {
+        let mut pending = None;
+        let mut received = Vec::new();
+        let mut sizes = Vec::new();
+        let times = [1_017, 1_033, 1_050, 9_900, 9_916];
+        for at in [Some(times[0]), Some(times[1]), Some(times[2]), None, None, Some(times[3]), Some(times[4]), None] {
+            let frame = at.map(|heard_at_ms| VizFrame {
+                heard_at_ms,
+                bands: vec![0.123_456, 0.999_876],
+                onset: heard_at_ms as f32 / 77.0,
+                ..Default::default()
+            });
+            if let Some(batch) = next_batch(&mut pending, frame) {
+                let json = serde_json::to_vec(&batch).unwrap();
+                let frames: VizBatch = serde_json::from_slice(&json).unwrap();
+                sizes.push(frames.len());
+                received.extend(frames);
+            }
+        }
+        assert_eq!(sizes, [2, 1, 2]);
+        assert_eq!(received.iter().map(|f| f.heard_at_ms).collect::<Vec<_>>(), times);
+        for f in received {
+            assert_eq!(f.bands, [0.123, 1.0]);
+            assert_eq!(f.onset, f.heard_at_ms as f32 / 77.0);
+        }
+    }
 
     fn feed(a: &mut Analyzer, secs: f32, f: impl Fn(usize) -> (f32, f32)) -> Vec<VizFrame> {
         let step = RATE as usize / 60;
@@ -753,16 +818,16 @@ mod tests {
         assert!(tail.iter().all(|x| x.onset < 0.3), "{:?}", tail.iter().map(|x| x.onset).collect::<Vec<_>>());
     }
 
-    /// The window follows the renderer's clock: `heard_delay` = frames drained past (heard + lookahead).
+    /// The window follows the renderer's clock: delay = frames drained past (heard + lookahead).
     #[test]
     fn analysis_follows_the_heard_point() {
         let sh = Shared::new();
-        assert_eq!(heard_delay(&sh, 10_000, RATE), 0, "no clock yet: the newest frames");
+        assert_eq!(heard_window(&sh, 10_000, RATE).0, 0, "no clock yet: the newest frames");
         sh.viz_clock.store(VizClock::pack(5_000, VizClock::ticks()), Ordering::Release);
         let la = (LOOKAHEAD_S * RATE as f32) as usize;
-        let d = heard_delay(&sh, 10_000, RATE);
+        let (d, _) = heard_window(&sh, 10_000, RATE);
         assert!(d <= 10_000 - 5_000 - la && d + 200 >= 10_000 - 5_000 - la, "{d}");
         // never past what was drained
-        assert_eq!(heard_delay(&sh, 4_000, RATE), 0);
+        assert_eq!(heard_window(&sh, 4_000, RATE).0, 0);
     }
 }

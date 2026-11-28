@@ -1,5 +1,5 @@
 // Volume steps (docs/audit/round5-code.md M1, L1, L3): quick ↑ / ↓ and wheel notches in fullscreen add up even
-// though the engine sends volume states at most every 50 ms; a step while muted keeps the mute and says so; Esc in
+// though the engine coalesces volume states; a step while muted keeps the mute and says so; Esc in
 // a narrow fullscreen closes the volume popover first; «Далее» says when playback stops after this track.
 import { test } from '../lib/test.mjs';
 

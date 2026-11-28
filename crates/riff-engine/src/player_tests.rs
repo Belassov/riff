@@ -558,6 +558,13 @@ fn crossfade_overlaps_tracks() {
     assert!((v - 0.424).abs() < 0.02, "{v}");
 }
 
+fn viz_frame_count(r: &Rig) -> usize {
+    r.ev.lock().iter().map(|e| match e {
+        PlayerEvent::Viz(batch) => batch.len(),
+        _ => 0,
+    }).sum()
+}
+
 #[test]
 fn viz_frames_flow_when_enabled() {
     // No fixed sleeps as deadlines (this test used to flake under machine load): a track long
@@ -567,25 +574,28 @@ fn viz_frames_flow_when_enabled() {
     let mut m = HashMap::new();
     m.insert(1, TrackSource { path: a, duration: 60.0, ..Default::default() });
     let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, AudioSettings::default());
-    let count = |r: &Rig| r.ev.lock().iter().filter(|e| matches!(e, PlayerEvent::Viz(_))).count();
     r.p.set_volume(1.0);
     r.p.play_context(ctx(&[1], 0));
     r.wait("audible", |r| r.p.state().position > 0.2);
-    assert_eq!(count(&r), 0, "no viz while disabled");
+    assert_eq!(viz_frame_count(&r), 0, "no viz while disabled");
     r.p.set_viz_enabled(true);
-    r.wait("viz frames", |r| count(r) >= 10);
+    r.wait("viz frames", |r| viz_frame_count(r) >= 10);
     // … and they show the signal (the first frames may still be the analyzer warming up)
-    r.wait("a frame with the signal's level", |r| {
-        r.ev.lock().iter().rev().take(5).any(|e| matches!(e, PlayerEvent::Viz(f) if f.bands.len() == 36 && f.peak_l > 0.5 && f.rms_r > 0.3))
+    r.wait("a pair of timed frames with the signal's level", |r| {
+        r.ev.lock().iter().rev().take(5).any(|e| {
+            let PlayerEvent::Viz(batch) = e else { return false };
+            matches!(batch.as_slice(), [a, b]
+                if a.heard_at_ms < b.heard_at_ms && b.bands.len() == 36 && b.peak_l > 0.5 && b.rms_r > 0.3)
+        })
     });
     r.p.set_viz_enabled(false);
     r.p.sync();
     // Stops: a frame that was in flight may still arrive, then nothing for a quarter of a second.
     let t0 = Instant::now();
     loop {
-        let n1 = count(&r);
+        let n1 = viz_frame_count(&r);
         std::thread::sleep(Duration::from_millis(250));
-        if count(&r) == n1 {
+        if viz_frame_count(&r) == n1 {
             break;
         }
         assert!(t0.elapsed() < Duration::from_secs(10), "viz keeps flowing after it was disabled");
@@ -602,26 +612,25 @@ fn viz_goes_quiet_while_paused() {
     let mut m = HashMap::new();
     m.insert(1, TrackSource { path: a, duration: 60.0, ..Default::default() });
     let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, AudioSettings::default());
-    let count = |r: &Rig| r.ev.lock().iter().filter(|e| matches!(e, PlayerEvent::Viz(_))).count();
     r.p.set_volume(1.0);
     r.p.set_viz_enabled(true);
     r.p.play_context(ctx(&[1], 0));
-    r.wait("viz frames while playing", |r| count(r) >= 10);
+    r.wait("viz frames while playing", |r| viz_frame_count(r) >= 10);
     r.p.pause();
     r.wait("paused", |r| r.p.state().status == S::Paused);
     // the decay frames (≤ IDLE_TICKS + one in flight), then nothing for half a second
     let t0 = Instant::now();
     loop {
-        let n1 = count(&r);
+        let n1 = viz_frame_count(&r);
         std::thread::sleep(Duration::from_millis(500));
-        if count(&r) == n1 {
+        if viz_frame_count(&r) == n1 {
             break;
         }
         assert!(t0.elapsed() < Duration::from_secs(10), "viz keeps flowing while paused");
     }
-    let quiet = count(&r);
+    let quiet = viz_frame_count(&r);
     r.p.play();
-    r.wait("viz frames again after play", |r| count(r) >= quiet + 10);
+    r.wait("viz frames again after play", |r| viz_frame_count(r) >= quiet + 10);
     r.p.stop();
 }
 
@@ -1518,9 +1527,7 @@ fn long_pause_releases_the_device() {
     r.p.stop();
 }
 
-/// A volume drag (dozens of changes per second) must not send the whole state — context
-/// included — for every tick: the renderer and `state()` follow each one, events are coalesced,
-/// and the last value always arrives.
+/// The renderer and `state()` follow every drag tick. Events are coalesced and the last value arrives.
 #[test]
 fn volume_events_are_coalesced() {
     let r = rig("vol-throttle", &[(1, 3.0)], NullConfig { speed: 1.0, ..Default::default() });
@@ -1544,6 +1551,33 @@ fn volume_events_are_coalesced() {
     r.wait("single change", |r| matches!(r.ev.lock().last(), Some(PlayerEvent::StateChanged(s)) if (s.volume - 0.9).abs() < 1e-6));
     assert!(t0.elapsed() < Duration::from_millis(400), "{:?}", t0.elapsed());
     r.p.stop();
+}
+
+#[test]
+fn wheel_burst_limits_state_events_and_delivers_final_volume() {
+    let r = player_with(HashMap::new(), NullConfig::default(), AudioSettings::default());
+    r.p.set_muted(true);
+    r.p.sync();
+    r.ev.lock().clear();
+
+    let start = Instant::now();
+    for step in 0..10 {
+        let due = start + Duration::from_millis(step * 30);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        r.p.set_volume((step + 1) as f32 / 10.0);
+    }
+    r.p.sync();
+    let elapsed = start.elapsed();
+    assert_eq!(r.p.state().volume, 1.0);
+    r.wait("final wheel volume", |r| matches!(r.ev.lock().last(), Some(PlayerEvent::StateChanged(s)) if s.volume == 1.0));
+    let count = r.ev.lock().iter().filter(|e| matches!(e, PlayerEvent::StateChanged(_))).count();
+    // A leading event, at most one per 100 ms, and a trailing event. Allow for a slow test machine.
+    assert!(count as u128 <= 2 + elapsed.as_millis() / 100, "{count} state events during a {elapsed:?} burst");
+
+    r.p.set_volume(0.42);
+    r.p.set_muted(false);
+    r.p.sync();
+    assert!(matches!(r.ev.lock().last(), Some(PlayerEvent::StateChanged(s)) if !s.muted && s.volume == 0.42));
 }
 
 /// `shutdown()` fades out, releases the device and ends the engine; later commands are ignored.

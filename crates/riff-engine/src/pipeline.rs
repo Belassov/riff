@@ -186,9 +186,9 @@ fn viz_epoch() -> std::time::Instant {
 }
 
 impl VizClock {
-    /// Now, in 10 µs ticks (wrapping).
+    /// Monotonic time in 10 µs ticks. Only the low 24 bits are stored in the renderer's word.
     pub fn ticks() -> u64 {
-        (viz_epoch().elapsed().as_micros() as u64 / 10) & VIZ_TICK_MASK
+        viz_epoch().elapsed().as_micros() as u64 / 10
     }
 
     pub fn pack(heard: u64, ticks: u64) -> u64 {

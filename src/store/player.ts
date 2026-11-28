@@ -22,11 +22,25 @@ export function getPosition(): number {
   return Math.max(0, Math.min(s.duration || 0, p));
 }
 
-/** Latest viz frame, mutated in place — read from rAF, do not subscribe React to it. */
+/** Latest received frame and its local arrival time, used to detect a stale stream. */
 export const vizRef: { frame: VizFrame | null; at: number } = { frame: null, at: 0 };
+let previousFrame: VizFrame | null = null, displayAt = 0;
+
+/** Read once per canvas tick. Siblings in a batch arrive together: show the first until the
+ * second is due on the display clock. A singleton after a gap is available immediately. */
+export function vizFrameAt(now: number): VizFrame | null {
+  return now < displayAt ? previousFrame : vizRef.frame;
+}
 
 api.on('player:state', (s) => usePlayer.setState(s, true));
-api.on('player:viz', (f) => { vizRef.frame = f; vizRef.at = performance.now(); });
+api.on('player:viz', (f) => {
+  previousFrame = vizRef.frame;
+  const arrived = performance.now();
+  const spacing = previousFrame ? Math.min(1000 / 60, Math.max(0, f.heardAtMs - previousFrame.heardAtMs)) : 0;
+  displayAt = vizRef.at + spacing;
+  vizRef.frame = f;
+  vizRef.at = arrived;
+});
 let restored: PlayerState['trackId'] = null;
 /** The track the session came back with at boot (null = none); the playlist table shows it once, see TrackTable. */
 export const restoredTrackId = () => restored;

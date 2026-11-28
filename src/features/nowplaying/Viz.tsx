@@ -5,8 +5,9 @@
  * (crisp at 125/150 %). Paused/stopped → bars fall to 0, then the rAF tick stops. Zero React renders after mount.
  */
 import { memo, useEffect, useRef } from 'react';
+import type { VizFrame } from '@/api/types';
 import { addTick, fitCanvas, onThemeChange, palette, type CanvasSize } from '@/lib/canvas';
-import { usePlayer, vizRef } from '@/store/player';
+import { usePlayer, vizFrameAt, vizRef } from '@/store/player';
 import { bandAt, createLevels, stepLevels } from './vizMath';
 import { useVizStream } from './vizStream';
 
@@ -28,18 +29,16 @@ export const Viz = memo(function Viz({ kind, className, bars }: { kind: VizKind;
     const L = createLevels(N);
     let last = 0, alive = false;
     let removeTick: (() => void) | null = null;
-    let live = false;
+    let frame: VizFrame | null = null;
 
     const target = (i: number) => {
-      const f = vizRef.frame;
-      if (!live || !f) return 0;
-      if (kind === 'spectrum') return bandAt(f.bands, i, N);
-      return i === 0 ? f.rmsL : f.rmsR;
+      if (!frame) return 0;
+      if (kind === 'spectrum') return bandAt(frame.bands, i, N);
+      return i === 0 ? frame.rmsL : frame.rmsR;
     };
     const peak = (i: number) => {
-      const f = vizRef.frame;
-      if (!live || !f) return 0;
-      return i === 0 ? f.peakL : f.peakR;
+      if (!frame) return 0;
+      return i === 0 ? frame.peakL : frame.peakR;
     };
 
     const draw = () => {
@@ -94,7 +93,8 @@ export const Viz = memo(function Viz({ kind, className, bars }: { kind: VizKind;
 
     const tick = (now: number) => {
       const s = usePlayer.getState();
-      live = s.status === 'playing' && performance.now() - vizRef.at < STALE_MS;
+      const wallNow = performance.now();
+      frame = s.status === 'playing' && wallNow - vizRef.at < STALE_MS ? vizFrameAt(wallNow) : null;
       const dt = last ? (now - last) / 1000 : 1 / 60;
       last = now;
       // VU cap = held maximum of the bar itself (user: the cap must sit where the bar reached; the sample peak

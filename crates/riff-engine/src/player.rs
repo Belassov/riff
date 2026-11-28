@@ -66,7 +66,7 @@ use parking_lot::Mutex;
 use riff_core::i18n::tr;
 use riff_core::{
     now_ms, AudioSettings, CrossfeedLevel, EqState, OutputDevice, OutputInfo, OutputMode, PlayContext, PlaybackStatus, PlayerErrorKind,
-    PlayerState, RepeatMode, ShuffleMode, TrackId, VizFrame,
+    PlayerState, RepeatMode, ShuffleMode, TrackId, VizBatch,
 };
 use rtrb::{Producer, RingBuffer};
 use std::collections::VecDeque;
@@ -85,7 +85,7 @@ const OPEN_RETRY: Duration = Duration::from_millis(40);
 /// Paused this long → the output device is released (reopened by `play`).
 const PAUSE_RELEASE: Duration = Duration::from_secs(180);
 /// Volume changes emit `StateChanged` at most this often (the renderer follows every one).
-const VOLUME_EVENT_GAP: Duration = Duration::from_millis(50);
+const VOLUME_EVENT_GAP: Duration = Duration::from_millis(100);
 /// Fade-out time given to the device at shutdown (5 ms fade + what is still queued).
 const SHUTDOWN_FADE: Duration = Duration::from_millis(70);
 /// After a device fault interrupted playback: a device that (re)appears within this time resumes
@@ -164,8 +164,8 @@ impl std::fmt::Display for PlayerError {
 pub enum PlayerEvent {
     /// Emitted on real changes only (track, status, seek, settings) — never as a position stream.
     StateChanged(PlayerState),
-    /// ~60 Hz while viz is enabled and audio is flowing.
-    Viz(VizFrame),
+    /// Ordered ~60 Hz frames, batched at ~30 Hz while viz is enabled and audio is flowing.
+    Viz(VizBatch),
     /// A track became audible (count a play).
     TrackStarted(TrackId),
     /// Non-fatal error (its message / kind / track / path are also stored in `PlayerState`).
@@ -291,7 +291,7 @@ impl Player {
         let (viz_tx, viz_rx) = unbounded::<VizCmd>();
         let dec_thread = decoder_thread::spawn(dec_rx_cmd, dec_tx.clone(), dmsg_tx);
         let vsink = sink.clone();
-        let viz_thread = viz::spawn(shared.clone(), viz_rx, Arc::new(move |f| vsink(PlayerEvent::Viz(f))));
+        let viz_thread = viz::spawn(shared.clone(), viz_rx, Arc::new(move |batch| vsink(PlayerEvent::Viz(batch))));
         let view2 = view.clone();
         let (self_tx, dec_tx2, viz_tx2) = (tx.clone(), dec_tx.clone(), viz_tx.clone());
         let engine = std::thread::Builder::new()
@@ -1118,9 +1118,8 @@ impl Ctl {
         self.emit(PlayerEvent::StateChanged(self.st.clone()));
     }
 
-    /// For changes that arrive in bursts (a volume drag: dozens per second, and every event
-    /// carries the whole context through JSON to the webview): the snapshot follows every one,
-    /// the event goes out at most every `VOLUME_EVENT_GAP` (the last value is never lost).
+    /// Wheel and slider writes update the snapshot immediately. Keep the same deadline through
+    /// the burst so the UI gets the latest value even when no more writes arrive.
     fn emit_state_throttled(&mut self) {
         let due = self.last_emit + VOLUME_EVENT_GAP;
         if Instant::now() >= due {

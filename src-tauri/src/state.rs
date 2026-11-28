@@ -270,8 +270,8 @@ impl AppState {
                         me.on_state(&s);
                     }
                 }
-                PlayerEvent::Viz(f) => {
-                    let _ = app2.emit("player:viz", &f);
+                PlayerEvent::Viz(frames) => {
+                    let _ = app2.emit("player:viz", &frames);
                 }
                 PlayerEvent::TrackStarted(id) => {
                     crate::listening::note_played(id); // seeds for auto-continue

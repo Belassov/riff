@@ -10,7 +10,7 @@ const flat = (v = 0.4) => Array.from({ length: 36 }, () => v);
 function engineFrame(k: number, period: number, seed: { v: number }, hit = 5): VizFrame {
   const t = k * F, onKick = Math.floor(t / period) !== Math.floor((t - F) / period);
   const o = 0.3 + 0.5 * rng(seed) + (onKick ? hit : 0);
-  return { bands: flat(), rmsL: 0.6, rmsR: 0.6, peakL: 0.7, peakR: 0.7, onset: o, onsetLow: o };
+  return { heardAtMs: Math.round(t * 1000), bands: flat(), rmsL: 0.6, rmsR: 0.6, peakL: 0.7, peakR: 0.7, onset: o, onsetLow: o };
 }
 
 /** Legacy frames (no `onset`): a kick every `period` s in the display bands + RMS over a noisy bed. */
@@ -18,7 +18,7 @@ function legacyFrame(t: number, period: number, seed: { v: number }): VizFrame {
   const kick = Math.exp(-((t % period) / 0.1));
   const bands = Array.from({ length: 36 }, (_, i) => Math.min(1, 0.35 + 0.08 * (rng(seed) - 0.5) + (i < 10 ? 0.5 * kick : 0.1 * kick)));
   const rms = 0.55 + 0.2 * kick + 0.02 * (rng(seed) - 0.5);
-  return { bands, rmsL: rms, rmsR: rms, peakL: rms + 0.15, peakR: rms + 0.15 };
+  return { heardAtMs: Math.round(t * 1000), bands, rmsL: rms, rmsR: rms, peakL: rms + 0.15, peakR: rms + 0.15 };
 }
 
 describe('wave pulse beat detector', () => {
