@@ -28,6 +28,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.4.0',
+    key: 'v040',
+    items: [
+      { id: 'love', command: 'view.hotkeys' },
+      { id: 'queueKeys', command: 'view.rightQueue' },
+      { id: 'artist', command: 'view.library' },
+      { id: 'albums', command: 'view.layout' },
+      { id: 'recent', command: 'playlist.recentlyPlayed' },
+      { id: 'quiet', command: 'view.settingsSound' },
+    ],
+  },
+  {
     version: '0.3.0',
     key: 'v030',
     items: [

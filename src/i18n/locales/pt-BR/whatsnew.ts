@@ -8,6 +8,17 @@ export const whatsnew = {
     open: 'Novidades do Riff',
     openKw: 'atualização mudanças changelog notícias versão notas da versão update news release notes',
   },
+  v040: {
+    date: "29 de novembro de 2026",
+    items: {
+      love: { title: "♥ com uma tecla", text: "Pressione L para adicionar a faixa atual às Favoritas. O coração agora também aparece na barra do player e no mini player." },
+      queueKeys: { title: "Q para a fila", text: "Q adiciona as faixas selecionadas à fila, Shift+Q toca essas faixas em seguida e Ctrl+C copia “Artista — Título”." },
+      artist: { title: "Página do artista", text: "Toque as faixas em ordem normal ou aleatória, adicione-as à fila ou ouça a rádio do artista. Para abrir a página, clique no nome do artista no player." },
+      albums: { title: "Grade de álbuns", text: "Em Aparência, escolha capas pequenas, médias ou grandes e a ordem dos álbuns." },
+      recent: { title: "Tocadas recentemente", text: "Uma playlist inteligente pronta com o que tocou nos últimos 30 dias. Use o «+» na lista de playlists." },
+      quiet: { title: "Menos uso de CPU em segundo plano", text: "Minimizado ou na bandeja, o Riff quase não usa o processador. O timer de sono continua funcionando." },
+    },
+  },
   v030: {
     date: "29 de novembro de 2026",
     items: {

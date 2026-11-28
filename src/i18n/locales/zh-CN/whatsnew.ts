@@ -11,6 +11,17 @@ export const whatsnew: PartialMessages<typeof En> = {
     open: 'Riff 的新功能',
     openKw: '更新 更改 更新日志 新闻 版本 发行说明 update changes changelog news version release notes',
   },
+  v040: {
+    date: "2026年11月29日",
+    items: {
+      love: { title: "一键添加到“喜欢”", text: "按 L 将正在播放的曲目添加到“喜欢”。播放控制栏和迷你播放器也有 ♥ 按钮了。" },
+      queueKeys: { title: "按 Q 加入队列", text: "按 Q 将所选曲目添加到队列，按 Shift+Q 让它们接下来播放，按 Ctrl+C 复制“艺人 — 标题”。" },
+      artist: { title: "艺人页面", text: "支持播放、随机播放、添加到队列和艺人电台。点击播放器中的艺人姓名即可打开。" },
+      albums: { title: "专辑网格", text: "在“外观”中选择小、中或大封面，并设置专辑排序方式。" },
+      recent: { title: "最近播放", text: "点击播放列表栏的“+”，即可创建包含过去 30 天播放过的曲目的智能播放列表。" },
+      quiet: { title: "降低后台占用", text: "最小化或收进托盘时，Riff 几乎不占用 CPU，睡眠定时器照常工作。" },
+    },
+  },
   v030: {
     date: "2026年11月29日",
     items: {

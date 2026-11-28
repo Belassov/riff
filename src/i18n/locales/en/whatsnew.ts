@@ -8,6 +8,17 @@ export const whatsnew = {
     open: "What's new in Riff",
     openKw: 'update changes changelog news version release notes',
   },
+  v040: {
+    date: "November 29, 2026",
+    items: {
+      love: { title: "♥ with one key", text: "L loves the playing track. The heart is now in the player bar and the mini player too." },
+      queueKeys: { title: "Q for the queue", text: "Q adds the selected tracks to the queue, Shift+Q plays them next, Ctrl+C copies «Artist — Title»." },
+      artist: { title: "Artist page", text: "Play, Shuffle, Queue and artist radio. Click the artist name in the player to get there." },
+      albums: { title: "Album grid", text: "Small, medium or large covers and a sort order of your choice — in Appearance." },
+      recent: { title: "Recently played", text: "A ready smart playlist of the last 30 days: «+» in the playlist list." },
+      quiet: { title: "Quiet in the background", text: "Minimized or in the tray, Riff barely touches the CPU, and the sleep timer still works." },
+    },
+  },
   v030: {
     date: "November 29, 2026",
     items: {

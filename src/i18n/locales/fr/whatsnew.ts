@@ -8,6 +8,17 @@ export const whatsnew = {
     open: 'Nouveautés de Riff',
     openKw: 'mise à jour changements journal actualités version notes de version update changes changelog news release notes',
   },
+  v040: {
+    date: "29 novembre 2026",
+    items: {
+      love: { title: "♥ avec une touche", text: "Appuie sur L pour ajouter le titre en cours aux favoris. Le cœur est aussi dans la barre du lecteur et le mini lecteur." },
+      queueKeys: { title: "Q pour la file d’attente", text: "Q ajoute les titres sélectionnés à la file d’attente, Shift+Q les lit ensuite et Ctrl+C copie « Artiste — titre »." },
+      artist: { title: "Page de l’artiste", text: "Écoute dans l’ordre ou en mode aléatoire, ajoute à la file d’attente ou lance la radio de l’artiste. Clique sur le nom de l’artiste dans le lecteur pour ouvrir sa page." },
+      albums: { title: "Grille des albums", text: "Choisis des pochettes petites, moyennes ou grandes et l’ordre des albums dans Apparence." },
+      recent: { title: "Écoutés récemment", text: "Utilise « + » dans la liste des playlists pour créer une playlist intelligente de tes écoutes des 30 derniers jours." },
+      quiet: { title: "Moins gourmand en arrière-plan", text: "Réduit ou dans la zone de notification, Riff sollicite à peine le processeur et le minuteur de veille fonctionne toujours." },
+    },
+  },
   v030: {
     date: "29 novembre 2026",
     items: {

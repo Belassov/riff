@@ -8,6 +8,17 @@ export const whatsnew = {
     open: 'Neuigkeiten in Riff',
     openKw: 'update änderungen changelog neuigkeiten version release notes changes news',
   },
+  v040: {
+    date: "29. November 2026",
+    items: {
+      love: { title: "♥ per Tastendruck", text: "Mit L fügst du den laufenden Titel zu den Favoriten hinzu. Das Herz gibt es jetzt auch in der Playerleiste und im Mini-Player." },
+      queueKeys: { title: "Mit Q in die Warteschlange", text: "Q fügt die ausgewählten Titel zur Warteschlange hinzu, Shift+Q spielt sie als Nächstes ab, Ctrl+C kopiert „Interpret — Titel“." },
+      artist: { title: "Interpretenseite", text: "Abspielen, Zufallswiedergabe, Warteschlange und Interpretenradio. Klicke im Player auf den Namen des Interpreten, um die Seite zu öffnen." },
+      albums: { title: "Albumraster", text: "Wähle unter „Darstellung“ kleine, mittlere oder große Cover und die gewünschte Sortierung." },
+      recent: { title: "Zuletzt gespielt", text: "Eine fertige smarte Playlist mit Titeln, die du in den letzten 30 Tagen gehört hast. Klicke dazu auf „+“ in der Playlist-Liste." },
+      quiet: { title: "Weniger CPU-Last im Hintergrund", text: "Minimiert oder im Tray beansprucht Riff kaum CPU-Leistung. Der Schlaftimer funktioniert weiterhin." },
+    },
+  },
   v030: {
     date: "29. November 2026",
     items: {
