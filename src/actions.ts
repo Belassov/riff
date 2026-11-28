@@ -8,6 +8,7 @@ import { getTrack, useLibrary } from '@/store/library';
 import { getPosition, usePlayer } from '@/store/player';
 import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
+import { useEq } from '@/store/eq';
 import { askConfirm, askInput, toast, useUi } from '@/store/ui';
 import { EQ_PRESETS } from '@/lib/eq';
 import { tracksWord } from '@/lib/format';
@@ -19,7 +20,12 @@ export async function playTracks(ids: TrackId[], index: number, sourceId: string
   const pl = usePlaylists.getState().byId(sourceId);
   if (pl?.eqPreset && useSettings.getState().autoEq && EQ_PRESETS[pl.eqPreset]) {
     const eq = await api.getEq();
-    if (eq.preset !== pl.eqPreset) { await api.setEq({ ...eq, preset: pl.eqPreset, bands: [...EQ_PRESETS[pl.eqPreset]] }); toast(`Auto-EQ: ${pl.eqPreset}`); }
+    if (eq.preset !== pl.eqPreset) {
+      const next = { ...eq, preset: pl.eqPreset, bands: [...EQ_PRESETS[pl.eqPreset]] };
+      await api.setEq(next);
+      useEq.setState({ eq: next, loaded: true }); // keep the shared EQ store (panel + modal) in sync
+      toast(`Auto-EQ: ${pl.eqPreset}`);
+    }
   }
 }
 

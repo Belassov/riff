@@ -1,0 +1,61 @@
+/* Transport bar (DESIGN_BRIEF §3.7) + shared waveform / play controls (also used by the mini player). */
+.tr{flex:none;height:78px;display:flex;align-items:center;gap:18px;padding:0 16px;border-top:1px solid var(--line2);background:var(--s1);min-width:0}
+
+/* ---- buttons ---- */
+.tr-controls{display:flex;align-items:center;gap:4px;flex:none}
+.tr-controls.mini{gap:6px;justify-content:center}
+.tr-btn{color:var(--mu)}
+.tr-btn:hover{color:var(--tx)}
+.tr-btn.on,.tr-btn.on:hover{color:var(--acc-fg)}
+.tr-skip{width:38px;height:38px;color:var(--tx)}
+.tr-controls.mini .tr-skip{width:40px;height:40px}
+.tr-play{width:46px;height:46px;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid var(--btn-bd);background:var(--acc);color:var(--acc-ink);border-radius:var(--rp)}
+.tr-play:hover{filter:brightness(1.08)}
+.tr-controls.mini .tr-play{width:48px;height:48px}
+.tr-repeat{position:relative}
+.tr-repeat-one{position:absolute;top:5px;right:4px;font-size:9px;font-weight:600;line-height:1}
+
+/* ---- cover + title line ---- */
+.tr-cover{flex:none;width:46px;height:46px;border-radius:var(--r);overflow:hidden}
+.tr-cover .cover{width:46px;height:46px}
+.tr-center{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.tr-line{display:flex;align-items:baseline;gap:12px;min-width:0}
+.tr-title{flex:1;min-width:0;text-align:left;font-size:13px;line-height:18px;display:block}
+button.tr-title:hover .tr-name{text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.tr-name{font-weight:700}
+.tr-time{flex:none;font-size:11.5px;color:var(--mu);white-space:nowrap}
+.tr-pos{color:var(--tx)}
+.tr-stopafter{flex:none;align-self:center;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border:1px solid var(--line2);border-radius:var(--r);font-size:10px;font-weight:600;letter-spacing:.06em;color:var(--acc-fg)}
+.tr-stopafter:hover{background:var(--s3)}
+
+/* ---- waveform ---- */
+.wf{position:relative;height:100%;min-width:0}
+.tr-wave{height:30px}
+.wf-canvas{display:block;width:100%;height:100%;cursor:pointer;touch-action:none}
+.wf-tip{display:none;position:absolute;bottom:calc(100% + 6px);left:0;transform:translateX(-50%);padding:2px 6px;border-radius:var(--r);background:var(--tx);color:var(--bg);font-size:11px;line-height:16px;white-space:nowrap;pointer-events:none;z-index:20}
+
+/* ---- format badge + output tooltip ---- */
+.tr-badge-wrap{position:relative;flex:none}
+.tr-badge{height:26px;display:flex;align-items:center;padding:0 9px;letter-spacing:.02em;cursor:pointer}
+.tr-badge:hover{filter:brightness(1.06)}
+.tr-tip{position:absolute;right:0;bottom:calc(100% + 10px);width:300px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:12.5px;visibility:hidden;pointer-events:none;z-index:30;transition:visibility 0s linear 0s}
+.tr-badge-wrap:hover .tr-tip{visibility:visible;transition-delay:.35s}
+.tr-tip-head{font-size:11px;font-weight:600;color:var(--tx);padding-bottom:6px;border-bottom:1px solid var(--line)}
+.tr-tip-row{display:grid;grid-template-columns:86px minmax(0,1fr);gap:8px;align-items:baseline}
+.tr-tip-row .label{font-size:10px}
+.tr-tip-bp{display:flex;align-items:center;gap:6px;color:var(--mu);font-size:12px}
+.tr-tip-bp.on{color:var(--acc-fg)}
+.tr-tip-foot{font-size:10px;padding-top:6px;border-top:1px solid var(--line)}
+
+/* ---- volume ---- */
+.tr-vol{flex:none;display:flex;align-items:center;gap:6px}
+.tr-mute{width:32px;height:32px;color:var(--tx)}
+.tr-mute.is-muted{color:var(--mu)}
+.tr-vol-slider{width:96px;height:24px;position:relative;cursor:pointer;touch-action:none;border-radius:var(--r)}
+.tr-vol-track{position:absolute;left:0;right:0;top:10px;height:4px;background:var(--s3);border-radius:2px}
+.tr-vol-fill{position:absolute;left:0;top:10px;height:4px;width:0;background:var(--tx);border-radius:2px}
+.tr-vol-knob{position:absolute;top:6px;left:0;width:12px;height:12px;margin-left:-6px;border-radius:var(--rp);background:var(--tx);box-shadow:0 0 0 2px var(--s1)}
+.tr-vol-slider.is-muted .tr-vol-fill,.tr-vol-slider.is-muted .tr-vol-knob{background:var(--mu)}
+
+@media (max-width:700px){.tr-stopafter-text{display:none}.tr-stopafter{padding:0 4px}}
+@media (max-width:560px){.tr{gap:12px;padding:0 12px}}

@@ -1,0 +1,117 @@
+/** Compact equalizer (right panel tab): preset menu, on/off, 10 vertical sliders, «Развернуть эквалайзер». */
+import { memo, useEffect, useRef, useState } from 'react';
+import { Icon } from '@/components/Icon';
+import { EQ_FREQS, EQ_LABELS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP } from '@/lib/eq';
+import { CUSTOM_PRESET, ensureEqLoaded, presetLabel, useEq } from '@/store/eq';
+import { openOverlay } from '@/store/ui';
+
+const RANGE = EQ_MAX - EQ_MIN;
+const fmtDb = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}`;
+
+export function EqTab() {
+  useEffect(ensureEqLoaded, []);
+  const enabled = useEq((s) => s.eq.enabled);
+  return (
+    <div className={`np-eq ${enabled ? '' : 'off'}`}>
+      <div className="np-eq-head">
+        <PresetMenu />
+        <button className="np-eq-onoff" title="Вкл/выкл эквалайзер" aria-pressed={enabled} onClick={() => useEq.getState().toggle()}>
+          {enabled ? 'Вкл' : 'Выкл'}<span className={`toggle ${enabled ? 'on' : ''}`} />
+        </button>
+      </div>
+      <EqSliders />
+      <button className="btn btn-sm np-eq-expand" onClick={() => openOverlay('eq')}>Развернуть эквалайзер</button>
+    </div>
+  );
+}
+
+/** Custom-styled preset dropdown (native <select> popups can't be themed). */
+const PresetMenu = memo(function PresetMenu() {
+  const preset = useEq((s) => s.eq.preset);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); } };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+  const names = Object.keys(EQ_PRESETS);
+  return (
+    <div ref={ref} className="np-preset">
+      <button className="np-preset-btn" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span className="ellipsis">{presetLabel(preset)}</span>
+        <Icon name="chevronDown" size={12} style={{ strokeWidth: 2.4 }} />
+      </button>
+      {open && (
+        <div className="np-preset-list surface" role="listbox">
+          {preset === CUSTOM_PRESET && <div className="np-preset-item active" aria-selected>Свой<Icon name="check" size={14} /></div>}
+          {names.map((n) => (
+            <button key={n} role="option" aria-selected={n === preset} className={`np-preset-item ${n === preset ? 'active' : ''}`}
+              onClick={() => { useEq.getState().applyPreset(n); setOpen(false); }}>
+              {n}{n === preset && <Icon name="check" size={14} />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const EqSliders = memo(function EqSliders() {
+  const bands = useEq((s) => s.eq.bands);
+  const ref = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ i: number; rect: DOMRect } | null>(null);
+
+  useEffect(() => {
+    const el = ref.current!;
+    const onWheel = (e: WheelEvent) => {
+      const col = (e.target as HTMLElement).closest<HTMLElement>('[data-band]'); if (!col || !e.deltaY) return;
+      e.preventDefault();
+      const i = Number(col.dataset.band), s = useEq.getState();
+      s.setBand(i, s.eq.bands[i] + (e.deltaY < 0 ? EQ_STEP : -EQ_STEP));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const valueAt = (y: number, r: DOMRect) => EQ_MAX - Math.max(0, Math.min(1, (y - r.top) / r.height)) * RANGE;
+
+  return (
+    <div ref={ref} className="np-eq-sliders">
+      {bands.map((v, i) => {
+        const knob = ((EQ_MAX - v) / RANGE) * 100;
+        const fillTop = v >= 0 ? knob : 50, fillH = (Math.abs(v) / RANGE) * 100;
+        return (
+          <div key={i} className="np-eq-col">
+            <div
+              data-band={i}
+              className="np-eq-slider"
+              title={`${EQ_LABELS[i]} Гц: ${fmtDb(v)} dB · двойной клик — 0`}
+              role="slider" aria-label={`${EQ_FREQS[i]} Гц`} aria-valuemin={EQ_MIN} aria-valuemax={EQ_MAX} aria-valuenow={v}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                const rect = e.currentTarget.getBoundingClientRect();
+                drag.current = { i, rect };
+                useEq.getState().setBand(i, valueAt(e.clientY, rect));
+              }}
+              onPointerMove={(e) => { const d = drag.current; if (d && d.i === i) useEq.getState().setBand(i, valueAt(e.clientY, d.rect)); }}
+              onPointerUp={() => { drag.current = null; }}
+              onLostPointerCapture={() => { drag.current = null; }}
+              onDoubleClick={() => useEq.getState().setBand(i, 0)}
+            >
+              <div className="np-eq-track" />
+              <div className="np-eq-zero" />
+              <div className="np-eq-fill" style={{ top: `${fillTop}%`, height: `${fillH}%` }} />
+              <div className="np-eq-knob" style={{ top: `${knob}%` }} />
+            </div>
+            <div className="np-eq-freq mono">{EQ_LABELS[i]}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+});

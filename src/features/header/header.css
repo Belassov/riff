@@ -1,0 +1,22 @@
+/* Header (DESIGN_BRIEF §3.1). */
+.hd{position:relative;height:52px;flex:none;display:flex;align-items:center;gap:14px;padding:0 10px 0 16px;border-bottom:1px solid var(--line2);background:var(--s1);min-width:0}
+.hd-mark{font-size:19px;letter-spacing:.01em;white-space:nowrap;display:flex;gap:6px;flex:none}
+.hd-slash{color:var(--acc-fg)}
+.hd-tabs{display:flex;gap:2px;height:100%;flex:none}
+.hd-tab{white-space:nowrap}
+.hd-search{flex:1;max-width:440px;min-width:0;height:34px;margin-left:auto;display:flex;align-items:center;gap:10px;padding:0 8px 0 12px;background:var(--s2);border:1px solid var(--line);border-radius:var(--r);color:var(--mu);cursor:text;font-size:13px;text-align:left}
+.hd-search:hover{border-color:var(--line2)}
+.hd-search .kbd{flex:none}
+.hd-search-text{flex:1}
+.hd-search-icon{margin-left:auto}
+.hd-icons{display:flex;align-items:center;gap:2px;margin-left:auto;flex:none}
+.hd-divider{width:1px;height:20px;background:var(--line);margin:0 4px}
+
+/* scan progress */
+.hd-scan{flex:none;font-size:11px;color:var(--mu);white-space:nowrap}
+.hd-scan-bar{position:absolute;left:0;right:0;bottom:-1px;height:2px;overflow:hidden;pointer-events:none;z-index:6}
+.hd-scan-bar i{position:absolute;inset:0;background:var(--acc);transform-origin:left;transition:transform .2s linear}
+.hd-scan-bar.indeterminate i{transform:none!important;width:30%;right:auto;animation:hdScan 1.2s linear infinite}
+@keyframes hdScan{from{left:-30%}to{left:100%}}
+
+@media (max-width:620px){.hd{gap:8px;padding-left:12px}.hd-tab{padding:0 8px}}
