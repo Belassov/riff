@@ -9,6 +9,16 @@ export const whatsnew: typeof En = {
     open: 'Novedades de Riff',
     openKw: 'actualización cambios registro de cambios noticias versión notas de la versión update changes changelog news version release notes',
   },
+  v030: {
+    date: "29 de noviembre de 2026",
+    items: {
+      languages: { title: "Nueve idiomas", text: "English, Русский, Українська, Deutsch, Español, Français, Português, 中文, 日本語. Riff usa el idioma del sistema; cámbialo en Ajustes → Sistema." },
+      liveBg: { title: "Fondo vivo a pantalla completa", text: "En el modo F11 los colores de la portada fluyen con la música y responden al bajo y al ritmo." },
+      fsControls: { title: "Más control a pantalla completa", text: "Volumen (también con la rueda y ↑ ↓), ♥ y «Añadir a una lista» sin salir de la pantalla completa." },
+      upNext: { title: "A continuación en aleatorio", text: "Con el modo aleatorio, la cola muestra las cinco canciones siguientes, y suenan justo esas." },
+      pulse: { title: "Pulso de la onda más nítido", text: "Las barras junto a la posición saltan con la música como el espectro, y el golpe llega a tiempo." },
+    },
+  },
   v020: {
     date: '28 de noviembre de 2026',
     items: {

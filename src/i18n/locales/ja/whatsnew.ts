@@ -8,6 +8,16 @@ export const whatsnew = {
     open: 'Riff の新機能',
     openKw: '更新 変更点 ニュース バージョン リリースノート update changes changelog news version release notes',
   },
+  v030: {
+    date: "2026年11月29日",
+    items: {
+      languages: { title: "9 つの言語", text: "English、Русский、Українська、Deutsch、Español、Français、Português、中文、日本語。システムの言語に合わせます。設定 → システム で変更できます。" },
+      liveBg: { title: "フルスクリーンの動く背景", text: "F11 モードでは、ジャケットの色が音楽に合わせて流れ、低音とビートに反応します。" },
+      fsControls: { title: "フルスクリーンでの操作を強化", text: "フルスクリーンのまま音量（マウスホイールや ↑ ↓ でも）、♥、プレイリストへの追加ができます。" },
+      upNext: { title: "シャッフル時の次に再生", text: "シャッフル中もキューに次の 5 曲が表示され、その順番どおりに再生されます。" },
+      pulse: { title: "キレのある波形パルス", text: "再生位置付近のバーがスペクトラムのように音楽に合わせて跳ね、ビートのタイミングも正確です。" },
+    },
+  },
   v020: {
     date: '2026 年 11 月 28 日',
     items: {

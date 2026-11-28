@@ -8,6 +8,16 @@ export const whatsnew = {
     open: 'Novidades do Riff',
     openKw: 'atualização mudanças changelog notícias versão notas da versão update news release notes',
   },
+  v030: {
+    date: "29 de novembro de 2026",
+    items: {
+      languages: { title: "Nove idiomas", text: "English, Русский, Українська, Deutsch, Español, Français, Português, 中文, 日本語. O Riff segue o idioma do sistema; mude em Configurações → Sistema." },
+      liveBg: { title: "Fundo vivo em tela cheia", text: "No modo F11, as cores da capa se movem com a música e reagem ao grave e à batida." },
+      fsControls: { title: "Mais controle em tela cheia", text: "Volume (também pela roda do mouse e ↑ ↓), ♥ e «Adicionar à playlist» sem sair da tela cheia." },
+      upNext: { title: "A seguir no aleatório", text: "Com o aleatório ligado, a fila mostra as próximas cinco faixas, e são exatamente elas que tocam." },
+      pulse: { title: "Pulso da onda mais nítido", text: "As barras perto da posição pulam com a música como o espectro, e a batida chega na hora." },
+    },
+  },
   v020: {
     date: '28 de novembro de 2026',
     items: {

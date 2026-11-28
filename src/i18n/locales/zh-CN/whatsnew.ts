@@ -10,6 +10,16 @@ export const whatsnew: typeof En = {
     open: 'Riff 的新功能',
     openKw: '更新 更改 更新日志 新闻 版本 发行说明 update changes changelog news version release notes',
   },
+  v030: {
+    date: "2026年11月29日",
+    items: {
+      languages: { title: "九种语言", text: "English、Русский、Українська、Deutsch、Español、Français、Português、中文、日本語。Riff 跟随系统语言，可在 设置 → 系统 中更改。" },
+      liveBg: { title: "全屏动态背景", text: "在 F11 全屏模式下，封面的颜色随音乐流动，并对低音和节拍作出反应。" },
+      fsControls: { title: "全屏下更多控制", text: "无需退出全屏即可调节音量（也可用鼠标滚轮和 ↑ ↓）、加 ♥ 和添加到播放列表。" },
+      upNext: { title: "随机播放时的接下来播放", text: "开启随机播放后，队列会显示接下来的五首歌曲，播放的正是它们。" },
+      pulse: { title: "更利落的波形跳动", text: "播放位置附近的波形条像频谱一样随音乐跳动，节拍也更准时。" },
+    },
+  },
   v020: {
     date: '2026 年 11 月 28 日',
     items: {

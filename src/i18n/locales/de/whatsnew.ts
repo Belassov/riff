@@ -8,6 +8,16 @@ export const whatsnew = {
     open: 'Neuigkeiten in Riff',
     openKw: 'update änderungen changelog neuigkeiten version release notes changes news',
   },
+  v030: {
+    date: "29. November 2026",
+    items: {
+      languages: { title: "Neun Sprachen", text: "English, Русский, Українська, Deutsch, Español, Français, Português, 中文, 日本語. Riff folgt der Systemsprache; ändern unter Einstellungen → System." },
+      liveBg: { title: "Lebendiger Vollbild-Hintergrund", text: "Im F11-Modus fließen die Farben des Covers zur Musik und reagieren auf Bass und Beats." },
+      fsControls: { title: "Mehr Steuerung im Vollbild", text: "Lautstärke (auch per Mausrad und ↑ ↓), ♥ und „Zur Playlist hinzufügen“, ohne das Vollbild zu verlassen." },
+      upNext: { title: "Als Nächstes bei Zufallswiedergabe", text: "Mit Zufallswiedergabe zeigt die Warteschlange die nächsten fünf Titel – und genau die laufen." },
+      pulse: { title: "Knackigerer Wellenpuls", text: "Die Balken an der Abspielposition springen wie das Spektrum mit der Musik, der Beat sitzt." },
+    },
+  },
   v020: {
     date: '28. November 2026',
     items: {

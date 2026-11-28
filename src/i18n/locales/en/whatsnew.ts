@@ -8,6 +8,16 @@ export const whatsnew = {
     open: "What's new in Riff",
     openKw: 'update changes changelog news version release notes',
   },
+  v030: {
+    date: "November 29, 2026",
+    items: {
+      languages: { title: "Nine languages", text: "English, Русский, Українська, Deutsch, Español, Français, Português, 中文, 日本語. Riff follows your system language; change it in Settings → System." },
+      liveBg: { title: "Living fullscreen background", text: "In F11 view the colours of the cover flow behind the music and react to bass and beats." },
+      fsControls: { title: "More control in fullscreen", text: "Volume (also the mouse wheel and ↑ ↓), ♥ and Add to playlist without leaving the fullscreen view." },
+      upNext: { title: "Up next in shuffle", text: "With shuffle on, the queue shows the next five tracks, and exactly those play." },
+      pulse: { title: "Sharper waveform pulse", text: "The bars near the playhead jump with the music like the spectrum, and the beat lands on time." },
+    },
+  },
   v020: {
     date: 'November 28, 2026',
     items: {
