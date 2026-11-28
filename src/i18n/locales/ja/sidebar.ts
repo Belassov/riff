@@ -10,6 +10,17 @@ export const sidebar = {
   stats: '統計',
   statsTitle: '再生統計',
   metaSmart: '{tracks} · スマート',
+  menu: { duplicate: '複製', freeze: '通常のプレイリストに変換', snapshot: '通常のプレイリストとして保存' },
+  copyName: '{name}（コピー）',
+  snapshotName: '{name} · {date}',
+  dropNew: '{tracks}でプレイリストを作成',
+  toast: {
+    duplicated: 'コピーを作成しました：「{name}」',
+    frozen: '「{name}」を通常のプレイリストに変換しました · {tracks}',
+    unfrozen: '「{name}」のルールを元に戻しました',
+    snapshot: '「{name}」を保存しました · {tracks}',
+    failed: '操作を完了できませんでした：{err}',
+  },
   cmd: {
     moveUp: 'プレイリストを一覧の上へ移動',
     moveDown: 'プレイリストを一覧の下へ移動',

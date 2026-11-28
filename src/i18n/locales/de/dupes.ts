@@ -20,6 +20,7 @@ export const dupes = {
   copyCount: p({ one: '{n} Kopie', other: '{n} Kopien' }),
   footNote: 'Riff löscht oder ändert nie Dateien; es zeigt sie nur an und bearbeitet Playlists',
   best: 'beste',
+  why: { quality: 'höhere Qualität', size: 'größere Datei' },
   bestHint: 'Beste Kopie: verlustfrei schlägt verlustbehaftet, dann Bittiefe / Abtastrate, dann Bitrate',
   reveal: 'Im Explorer anzeigen',
   inPlaylists: p({ one: 'in {n} Playlist', other: 'in {n} Playlists' }),

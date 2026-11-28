@@ -10,6 +10,17 @@ export const sidebar = {
   stats: 'Statistiques',
   statsTitle: 'Statistiques d’écoute',
   metaSmart: '{tracks}\u00A0· intelligente',
+  menu: { duplicate: 'Dupliquer', freeze: 'Convertir en playlist classique', snapshot: 'Enregistrer comme playlist classique' },
+  copyName: '{name} (copie)',
+  snapshotName: '{name}\u00A0· {date}',
+  dropNew: 'Nouvelle playlist avec {tracks}',
+  toast: {
+    duplicated: 'Copie créée\u00A0: «\u00A0{name}\u00A0»',
+    frozen: '«\u00A0{name}\u00A0» est devenue une playlist classique\u00A0· {tracks}',
+    unfrozen: 'Règles de «\u00A0{name}\u00A0» rétablies',
+    snapshot: '«\u00A0{name}\u00A0» enregistrée\u00A0· {tracks}',
+    failed: 'L’opération a échoué\u00A0: {err}',
+  },
   cmd: {
     moveUp: 'Monter la playlist dans la liste',
     moveDown: 'Descendre la playlist dans la liste',

@@ -26,6 +26,14 @@ export const library: PartialMessages<typeof En> = {
     gridLabel: '“{title}”的曲目',
     disc: '碟 {n}',
   },
+  artistPage: {
+    label: '艺人',
+    moreTitle: '更多：下一首播放、艺人电台、添加到播放列表',
+  },
+  menu: { goToArtist: '转到艺人', artistRadio: '艺人电台' },
+  sort: { label: '专辑排序', button: '排序：{by}', artist: '艺人', year: '年份', added: '最近添加', plays: '播放最多', title: '标题' },
+  cards: { label: '专辑封面', s: '小', m: '中', l: '大' },
+  toast: { artistRadio: '艺人电台：{artist} · {tracks}', cards: '专辑封面：{size}', sort: '专辑排序：{by}' },
   empty: {
     scanning: '正在扫描音乐库',
     phaseWalking: '正在查找文件',
@@ -35,6 +43,7 @@ export const library: PartialMessages<typeof En> = {
     progressOf: '{phase} · {done} / {total}',
     chooseTitle: '选择音乐文件夹',
     chooseText: 'Riff 会为其建立索引并监视变化。磁盘上的文件不会被修改。',
+    chooseDrop: '或将文件夹拖入窗口',
     chooseButton: '选择文件夹',
     notFound: '没有找到音乐',
     notFoundText: p({
@@ -50,5 +59,14 @@ export const library: PartialMessages<typeof En> = {
     back: '音乐库：返回',
     playAlbum: '播放打开的专辑',
     enqueueAlbum: '将打开的专辑添加到队列',
+    playArtist: '播放当前艺人的曲目',
+    shuffleArtist: '随机播放当前艺人的曲目',
+    enqueueArtist: '将当前艺人的曲目添加到队列',
+    artistRadio: '播放当前艺人的电台',
+    artistKw: '艺人 歌手 作品 全部专辑 artist discography all albums',
+    cardSize: '专辑封面：{size}',
+    cardSizeKw: '专辑 网格 封面 大小 小 中 大 卡片 album grid cover size small medium large cards',
+    sortAlbums: '专辑排序：{by}',
+    sortAlbumsKw: '专辑 网格 排序 年份 添加 播放 标题 album grid order year added played name',
   },
 };

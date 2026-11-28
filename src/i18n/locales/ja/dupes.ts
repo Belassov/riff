@@ -20,6 +20,7 @@ export const dupes = {
   copyCount: p({ other: '{n} 件のコピー' }),
   footNote: 'Riff がファイルを削除したり変更したりすることはありません。表示とプレイリストの編集のみを行います',
   best: '最良',
+  why: { quality: '高音質', size: 'ファイルサイズが大きい' },
   bestHint: '最良のコピー：ロスレスが非可逆に優先し、次にビット深度 / サンプリング周波数、ビットレートの順です',
   reveal: 'エクスプローラーで表示',
   inPlaylists: p({ other: '{n} 件のプレイリスト内' }),

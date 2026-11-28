@@ -21,6 +21,7 @@ export const dupes: PartialMessages<typeof En> = {
   copyCount: pl('{n} copia', '{n} copias'),
   footNote: 'Riff nunca elimina ni modifica archivos; solo los muestra y edita las listas',
   best: 'mejor',
+  why: { quality: 'mayor calidad', size: 'archivo más grande' },
   bestHint: 'Mejor copia: sin pérdida antes que con pérdida, luego profundidad de bits / frecuencia de muestreo y después bitrate',
   reveal: 'Mostrar en el Explorador',
   inPlaylists: pl('en {n} lista', 'en {n} listas'),

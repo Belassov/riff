@@ -20,6 +20,7 @@ export const dupes = {
   copyCount: p({ one: '{n} copie', many: '{n} copies', other: '{n} copies' }),
   footNote: 'Riff ne supprime ni ne modifie jamais les fichiers\u00A0; il les affiche et modifie seulement les playlists',
   best: 'meilleure',
+  why: { quality: 'meilleure qualité', size: 'fichier plus volumineux' },
   bestHint: 'Meilleure copie\u00A0: le sans perte l’emporte sur le avec perte, puis la profondeur / fréquence d’échantillonnage, puis le débit',
   reveal: 'Afficher dans l’Explorateur',
   inPlaylists: p({ one: 'dans {n} playlist', many: 'dans {n} playlists', other: 'dans {n} playlists' }),

@@ -25,6 +25,14 @@ export const library = {
     gridLabel: 'Titres de\u00A0«\u00A0{title}\u00A0»',
     disc: 'Disque {n}',
   },
+  artistPage: {
+    label: 'Artiste',
+    moreTitle: 'Plus\u00A0: lire ensuite, radio de l’artiste, ajouter à une playlist',
+  },
+  menu: { goToArtist: 'Aller à l’artiste', artistRadio: 'Radio de l’artiste' },
+  sort: { label: 'Trier les albums', button: 'Tri\u00A0: {by}', artist: 'Artiste', year: 'Année', added: 'Ajoutés récemment', plays: 'Les plus écoutés', title: 'Titre' },
+  cards: { label: 'Pochettes d’albums', s: 'Petites', m: 'Moyennes', l: 'Grandes' },
+  toast: { artistRadio: 'Radio de l’artiste\u00A0: {artist}\u00A0· {tracks}', cards: 'Pochettes d’albums\u00A0: {size}', sort: 'Albums\u00A0: {by}' },
   empty: {
     scanning: 'Analyse de la bibliothèque',
     phaseWalking: 'Recherche des fichiers',
@@ -34,6 +42,7 @@ export const library = {
     progressOf: '{phase}\u00A0· {done} sur {total}',
     chooseTitle: 'Choisis un dossier de musique',
     chooseText: 'Riff va l’indexer et surveiller les changements. Les fichiers sur le disque ne sont jamais modifiés.',
+    chooseDrop: 'ou glisse un dossier dans la fenêtre',
     chooseButton: 'Choisir un dossier',
     notFound: 'Aucune musique trouvée',
     notFoundText: p({
@@ -50,5 +59,14 @@ export const library = {
     back: 'Bibliothèque\u00A0: retour',
     playAlbum: 'Lire l’album ouvert',
     enqueueAlbum: 'Ajouter l’album ouvert à la file d’attente',
+    playArtist: 'Écouter l’artiste affiché',
+    shuffleArtist: 'Écouter l’artiste affiché en mode aléatoire',
+    enqueueArtist: 'Ajouter l’artiste affiché à la file d’attente',
+    artistRadio: 'Lancer la radio de l’artiste affiché',
+    artistKw: 'artiste discographie tous les albums artist discography',
+    cardSize: 'Pochettes d’albums\u00A0: {size}',
+    cardSizeKw: 'grille albums taille pochettes petites moyennes grandes album grid cover size',
+    sortAlbums: 'Trier les albums\u00A0: {by}',
+    sortAlbumsKw: 'grille albums tri ordre année ajout lectures titre album grid sort order',
   },
 };

@@ -42,6 +42,7 @@ export const library: PartialMessages<typeof En> = {
     progressOf: '{phase} · {done} із {total}',
     chooseTitle: 'Оберіть теку з музикою',
     chooseText: 'Riff проіндексує її та стежитиме за змінами. Файли на диску ніколи не змінюються.',
+    chooseDrop: 'або перетягніть теку у вікно',
     chooseButton: 'Обрати теку',
     notFound: 'Музики не знайдено',
     notFoundText: p({

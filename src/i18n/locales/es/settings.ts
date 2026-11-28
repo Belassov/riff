@@ -36,6 +36,7 @@ export const settings: PartialMessages<typeof En> = {
     style: { label: 'Estilo y tema', kw: 'apariencia color oscuro claro fuente appearance dark light kinetic riso acid swiss phantom vinyl midnight mono font' },
     density: { label: 'Densidad de la lista', kw: 'compacta media altura de fila compact medium row height' },
     columns: { label: 'Columnas de la lista', kw: 'número # álbum año ancho number album year width' },
+    followPlayback: { label: 'El cursor sigue la reproducción', kw: 'seguir pista en reproducción cursor desplazar saltar lista follow playback cursor scroll' },
     panels: { label: 'Paneles', kw: 'lista ahora suena carátula espectro vu barra lateral derecha ocultar playlist now playing cover spectrum sidebar right hide' },
     zoom: { label: 'Zoom de la interfaz', kw: 'zoom tamaño más grande más pequeño fuente escala size larger smaller font scale' },
     animations: { label: 'Animaciones', kw: 'movimiento transiciones suave motion transitions smooth' },

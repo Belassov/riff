@@ -7,7 +7,7 @@ export const smart: PartialMessages<typeof En> = {
   name: '名称',
   namePlaceholder: '例如：没听过的',
   templates: '模板',
-  tpl: { unheard: '没听过：播放 0 次', unheardName: '没听过的', hires: 'Hi-Res', lovedYear: '今年喜欢的' },
+  tpl: { unheard: '没听过：播放 0 次', unheardName: '没听过的', hires: 'Hi-Res', lovedYear: '今年喜欢的', recent: '最近播放：过去 30 天', recentName: '最近播放' },
   conditions: '条件',
   matchLabel: '条件的组合方式',
   matchAll: '满足所有条件',
@@ -63,5 +63,7 @@ export const smart: PartialMessages<typeof En> = {
     newKw: '智能 规则 条件 自动 筛选 编辑器 smart rules conditions auto filter builder',
     editRules: '编辑智能播放列表规则…',
     editRulesKw: '智能 条件 编辑器 smart conditions builder',
+    recent: '最近播放（智能播放列表）',
+    recentKw: '历史 上次收听 听过 昨天 最近播放 history last listened heard yesterday recently played',
   },
 };

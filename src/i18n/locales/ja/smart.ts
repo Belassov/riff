@@ -6,7 +6,7 @@ export const smart = {
   name: '名前',
   namePlaceholder: '例：未再生',
   templates: 'テンプレート',
-  tpl: { unheard: '未再生：再生回数 0', unheardName: '未再生', hires: 'ハイレゾ', lovedYear: '今年のお気に入り' },
+  tpl: { unheard: '未再生：再生回数 0', unheardName: '未再生', hires: 'ハイレゾ', lovedYear: '今年のお気に入り', recent: '最近再生した曲：過去 30 日間', recentName: '最近再生した曲' },
   conditions: '条件',
   matchLabel: '条件の組み合わせ方',
   matchAll: 'すべての条件に一致',
@@ -62,5 +62,7 @@ export const smart = {
     newKw: 'スマート 条件 自動 フィルター smart rules conditions auto filter builder',
     editRules: 'スマートプレイリストの条件を編集…',
     editRulesKw: 'スマート 条件 smart conditions builder',
+    recent: '最近再生した曲（スマートプレイリスト）',
+    recentKw: '履歴 最終再生 最近聴いた 昨日 最近再生 history last listened heard yesterday recently played',
   },
 };

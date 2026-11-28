@@ -1,4 +1,4 @@
-import type { PartialMessages } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { playlist as En } from '../en/playlist';
 import { pl } from './pl';
 
@@ -21,6 +21,12 @@ export const playlist: PartialMessages<typeof En> = {
     shuffleOnToast: 'Aleatorio activado',
     shuffleOff: 'Desactivar',
     noTracksYet: 'Aún no hay pistas',
+    selection: '{n} en la selección · {dur} · Esc para deseleccionar',
+    pause: 'Pausar',
+    resume: 'Reanudar',
+    playingTitle: 'Esta lista está sonando. Haz clic para pausar o clic derecho para reproducir desde el principio',
+    pausedTitle: 'Esta lista está en pausa. Haz clic para reanudar o clic derecho para reproducir desde el principio',
+    fromStart: 'Reproducir desde el principio',
   },
   table: {
     gridLabel: 'Pistas: {name}',
@@ -36,6 +42,8 @@ export const playlist: PartialMessages<typeof En> = {
     resize: 'Arrastra para cambiar el ancho de la columna · doble clic para restablecerlo',
     columnsMenu: 'Columnas',
     resetWidths: 'Restablecer ancho de columnas',
+    autoHidden: 'oculta por falta de espacio',
+    autoHiddenTitle: 'La lista es demasiado estrecha para esta columna. Amplía la ventana u oculta un panel lateral',
     moveIn: 'Mover en «{name}»',
     addTo: 'Añadir a «{name}»',
     alreadyIn: 'Ya está en «{name}»',
@@ -65,6 +73,35 @@ export const playlist: PartialMessages<typeof En> = {
     addQueue: 'Añadir a la cola',
     more: 'Más…',
     notInLibrary: 'No está en la biblioteca',
+    whyAlbum: 'Coincide con el álbum (columna oculta)',
+    whyYear: 'Coincide con el año (columna oculta)',
+  },
+  menu: {
+    goToArtist: 'Ir al artista',
+    stopAfter: 'Detener tras esta pista',
+    copy: 'Copiar',
+    copyNames: 'Artista — título',
+    copyPath: 'Ruta del archivo',
+    copyPaths: 'Rutas de los archivos',
+    filterPlaceholder: 'Buscar una lista',
+    recent: 'Recientes',
+    allPlaylists: 'Todas las listas',
+    noPlaylistMatch: 'No se encontró ninguna lista',
+  },
+  copy: {
+    nothing: 'Nada que copiar',
+    names: p({ one: '{n} pista copiada', many: '{n} pistas copiadas', other: '{n} pistas copiadas' }),
+    paths: p({ one: '{n} ruta de archivo copiada', many: '{n} rutas de archivo copiadas', other: '{n} rutas de archivo copiadas' }),
+    failed: 'No se pudo copiar al portapapeles',
+  },
+  stopAfter: {
+    on: 'Se detendrá tras «{title}»',
+    armed: 'Se detendrá tras «{title}»',
+    off: 'Detener tras esta pista: desactivado',
+  },
+  follow: {
+    label: 'El cursor sigue la reproducción',
+    hint: 'Al cambiar de pista, la lista abierta se desplaza para mostrar la que está sonando',
   },
   cmd: {
     focusFilter: 'Filtro de la lista',
@@ -95,6 +132,14 @@ export const playlist: PartialMessages<typeof En> = {
     menu: 'Menú de las pistas seleccionadas',
     moveUp: 'Subir las pistas seleccionadas',
     moveDown: 'Bajar las pistas seleccionadas',
+    enqueue: 'Añadir la selección a la cola',
+    playNext: 'Reproducir la selección a continuación',
+    copy: 'Copiar la selección: artista — título',
+    copyPaths: 'Copiar las rutas de los archivos seleccionados',
+    followPlayback: 'El cursor sigue la reproducción: activar o desactivar',
+    followPlaybackKw: 'seguir pista en reproducción cursor desplazar saltar follow playback cursor scroll',
+    followOnToast: 'Seguimiento de la reproducción activado',
+    followOffToast: 'Seguimiento de la reproducción desactivado',
     sortBy: 'Ordenar lista: {by}',
     sortKw: 'ordenar orden sort order {kw}',
     sortAsc: 'Orden: {by} ↑',

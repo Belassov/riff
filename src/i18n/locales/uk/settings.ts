@@ -35,6 +35,7 @@ export const settings: PartialMessages<typeof En> = {
     style: { label: 'Стиль і тема', kw: 'оформлення колір темна світла шрифт appearance color dark light kinetic riso acid swiss phantom vinyl midnight mono font' },
     density: { label: 'Щільність списку', kw: 'компактна середня висота рядка compact medium row height' },
     columns: { label: 'Колонки плейлиста', kw: 'номер # альбом рік ширина number album year width' },
+    followPlayback: { label: 'Курсор слідує за відтворенням', kw: 'слідувати поточний трек курсор прокручування список follow playback scroll' },
     panels: { label: 'Панелі', kw: 'список плейлистів зараз грає обкладинка спектр сайдбар праворуч сховати playlist list now playing cover spectrum vu sidebar right hide' },
     zoom: { label: 'Масштаб інтерфейсу', kw: 'масштаб розмір більше менше шрифт zoom size larger smaller font scale' },
     animations: { label: 'Анімації', kw: 'рух переходи плавність motion transitions smooth' },

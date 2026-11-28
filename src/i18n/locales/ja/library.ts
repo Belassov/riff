@@ -25,6 +25,14 @@ export const library = {
     gridLabel: '「{title}」の曲',
     disc: 'ディスク {n}',
   },
+  artistPage: {
+    label: 'アーティスト',
+    moreTitle: 'その他：次に再生、アーティストラジオ、プレイリストに追加',
+  },
+  menu: { goToArtist: 'アーティストを開く', artistRadio: 'アーティストラジオ' },
+  sort: { label: 'アルバムを並べ替え', button: '並べ替え：{by}', artist: 'アーティスト', year: '年', added: '最近追加した順', plays: 'よく聴く順', title: 'タイトル' },
+  cards: { label: 'アルバムのジャケット', s: '小', m: '中', l: '大' },
+  toast: { artistRadio: 'アーティストラジオ：{artist} · {tracks}', cards: 'ジャケットのサイズ：{size}', sort: 'アルバムの並べ替え：{by}' },
   empty: {
     scanning: 'ライブラリをスキャン中',
     phaseWalking: 'ファイルを検索中',
@@ -34,6 +42,7 @@ export const library = {
     progressOf: '{phase} · {done} / {total}',
     chooseTitle: '音楽フォルダーを選択',
     chooseText: 'Riff がフォルダーをインデックス化し、変更を監視します。ディスク上のファイルが書き換えられることはありません。',
+    chooseDrop: 'またはフォルダーをウィンドウにドラッグ',
     chooseButton: 'フォルダーを選択',
     notFound: '音楽が見つかりません',
     notFoundText: p({
@@ -49,5 +58,14 @@ export const library = {
     back: 'ライブラリ：戻る',
     playAlbum: '開いているアルバムを再生',
     enqueueAlbum: '開いているアルバムを再生キューに追加',
+    playArtist: '表示中のアーティストの曲を再生',
+    shuffleArtist: '表示中のアーティストの曲をシャッフル再生',
+    enqueueArtist: '表示中のアーティストの曲を再生キューに追加',
+    artistRadio: '表示中のアーティストのラジオ',
+    artistKw: 'アーティスト ディスコグラフィー 全アルバム artist discography all albums',
+    cardSize: 'ジャケットのサイズ：{size}',
+    cardSizeKw: 'アルバム グリッド ジャケット サイズ 小 中 大 album grid cover size small medium large cards',
+    sortAlbums: 'アルバムの並べ替え：{by}',
+    sortAlbumsKw: 'アルバム グリッド 並べ替え 年 追加 再生 タイトル album grid order year added played name',
   },
 };

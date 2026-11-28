@@ -6,7 +6,7 @@ export const smart = {
   name: 'Nome',
   namePlaceholder: 'Por exemplo: Nunca ouvidas',
   templates: 'Modelos',
-  tpl: { unheard: 'Nunca ouvidas: 0 reproduções', unheardName: 'Nunca ouvidas', hires: 'Hi-Res', lovedYear: 'Favoritas deste ano' },
+  tpl: { unheard: 'Nunca ouvidas: 0 reproduções', unheardName: 'Nunca ouvidas', hires: 'Hi-Res', lovedYear: 'Favoritas deste ano', recent: 'Tocadas recentemente: últimos 30 dias', recentName: 'Tocadas recentemente' },
   conditions: 'Condições',
   matchLabel: 'Como combinar as condições',
   matchAll: 'Todas as condições',
@@ -62,5 +62,7 @@ export const smart = {
     newKw: 'inteligente regras condições automática filtro construtor smart',
     editRules: 'Editar regras da playlist inteligente…',
     editRulesKw: 'inteligente condições construtor smart',
+    recent: 'Tocadas recentemente (playlist inteligente)',
+    recentKw: 'histórico últimas faixas ouvidas ontem tocadas recentemente',
   },
 };

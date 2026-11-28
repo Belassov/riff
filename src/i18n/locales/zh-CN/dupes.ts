@@ -21,6 +21,7 @@ export const dupes: PartialMessages<typeof En> = {
   copyCount: p({ other: '{n} 个副本' }),
   footNote: 'Riff 不会删除或更改文件，只会显示它们并编辑播放列表',
   best: '最佳',
+  why: { quality: '音质更高', size: '文件更大' },
   bestHint: '最佳副本：无损优于有损，其次比较位深 / 采样率，再比较码率',
   reveal: '在资源管理器中显示',
   inPlaylists: p({ other: '在 {n} 个播放列表中' }),

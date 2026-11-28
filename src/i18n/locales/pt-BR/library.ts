@@ -25,6 +25,14 @@ export const library = {
     gridLabel: 'Faixas de “{title}”',
     disc: 'Disco {n}',
   },
+  artistPage: {
+    label: 'Artista',
+    moreTitle: 'Mais: tocar em seguida, rádio do artista, adicionar à playlist',
+  },
+  menu: { goToArtist: 'Ir para o artista', artistRadio: 'Rádio do artista' },
+  sort: { label: 'Ordenar álbuns', button: 'Ordenar: {by}', artist: 'Artista', year: 'Ano', added: 'Adicionados recentemente', plays: 'Mais tocados', title: 'Título' },
+  cards: { label: 'Capas dos álbuns', s: 'Pequenas', m: 'Médias', l: 'Grandes' },
+  toast: { artistRadio: 'Rádio do artista: {artist} · {tracks}', cards: 'Capas dos álbuns: {size}', sort: 'Álbuns: {by}' },
   empty: {
     scanning: 'Verificando a biblioteca',
     phaseWalking: 'Procurando arquivos',
@@ -34,6 +42,7 @@ export const library = {
     progressOf: '{phase} · {done} de {total}',
     chooseTitle: 'Escolha uma pasta de músicas',
     chooseText: 'O Riff vai indexá-la e acompanhar as mudanças. Os arquivos no disco nunca são modificados.',
+    chooseDrop: 'ou arraste uma pasta para a janela',
     chooseButton: 'Escolher pasta',
     notFound: 'Nenhuma música encontrada',
     notFoundText: p({
@@ -50,5 +59,14 @@ export const library = {
     back: 'Biblioteca: voltar',
     playAlbum: 'Tocar o álbum aberto',
     enqueueAlbum: 'Adicionar o álbum aberto à fila',
+    playArtist: 'Tocar faixas do artista exibido',
+    shuffleArtist: 'Tocar faixas do artista exibido em ordem aleatória',
+    enqueueArtist: 'Adicionar faixas do artista exibido à fila',
+    artistRadio: 'Rádio do artista exibido',
+    artistKw: 'artista discografia todos os álbuns',
+    cardSize: 'Capas dos álbuns: {size}',
+    cardSizeKw: 'grade de álbuns tamanho das capas pequenas médias grandes cartões',
+    sortAlbums: 'Ordenar álbuns: {by}',
+    sortAlbumsKw: 'ordenação grade álbuns ano adição reproduções nome',
   },
 };

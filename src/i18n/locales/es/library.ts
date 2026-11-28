@@ -43,6 +43,7 @@ export const library: PartialMessages<typeof En> = {
     progressOf: '{phase} · {done} de {total}',
     chooseTitle: 'Elige una carpeta de música',
     chooseText: 'Riff la indexará y vigilará los cambios. Los archivos del disco nunca se modifican.',
+    chooseDrop: 'o arrastra una carpeta a la ventana',
     chooseButton: 'Elegir carpeta',
     notFound: 'No se encontró música',
     notFoundText: pl(

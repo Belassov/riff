@@ -10,6 +10,17 @@ export const sidebar = {
   stats: 'Estatísticas',
   statsTitle: 'Estatísticas de audição',
   metaSmart: '{tracks} · inteligente',
+  menu: { duplicate: 'Duplicar', freeze: 'Converter em playlist comum', snapshot: 'Salvar como playlist comum' },
+  copyName: '{name} (cópia)',
+  snapshotName: '{name} · {date}',
+  dropNew: 'Nova playlist com {tracks}',
+  toast: {
+    duplicated: 'Cópia criada: “{name}”',
+    frozen: '“{name}” agora é uma playlist comum · {tracks}',
+    unfrozen: 'Regras de “{name}” restauradas',
+    snapshot: '“{name}” salva · {tracks}',
+    failed: 'Não foi possível concluir: {err}',
+  },
   cmd: {
     moveUp: 'Mover playlist para cima na lista',
     moveDown: 'Mover playlist para baixo na lista',

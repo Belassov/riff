@@ -10,6 +10,17 @@ export const sidebar = {
   stats: 'Statistik',
   statsTitle: 'Hörstatistik',
   metaSmart: '{tracks} · smart',
+  menu: { duplicate: 'Duplizieren', freeze: 'In normale Playlist umwandeln', snapshot: 'Als normale Playlist speichern' },
+  copyName: '{name} (Kopie)',
+  snapshotName: '{name} · {date}',
+  dropNew: 'Neue Playlist ({tracks})',
+  toast: {
+    duplicated: 'Kopie erstellt: „{name}“',
+    frozen: '„{name}“ ist jetzt eine normale Playlist · {tracks}',
+    unfrozen: 'Regeln für „{name}“ wiederhergestellt',
+    snapshot: '„{name}“ gespeichert · {tracks}',
+    failed: 'Fehlgeschlagen: {err}',
+  },
   cmd: {
     moveUp: 'Playlist in der Liste nach oben',
     moveDown: 'Playlist in der Liste nach unten',
