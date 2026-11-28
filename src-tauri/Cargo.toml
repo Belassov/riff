@@ -24,8 +24,15 @@ log.workspace = true
 parking_lot.workspace = true
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
+# Global hotkeys (work when Riff is not focused) — system.rs
+tauri-plugin-global-shortcut = "2"
 # AutoEQ index / profile download (same version + features as riff-spotify → no extra build)
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "http2", "form"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_WinRT", "Win32_System_Threading", "Media", "Media_Playback", "Foundation", "Storage_Streams"] }
+# WebView2 settings (os/webview.rs: browser accelerator keys, context menu). Same version Tauri's
+# wry already builds → no extra compile.
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_WinRT", "Win32_System_Threading", "Media", "Media_Playback", "Foundation", "Storage_Streams",
+    # Windows integration (os/taskbar.rs, os/toast.rs, os/autostart.rs, discord.rs)
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Pipes", "Win32_Security", "UI_Notifications", "Data_Xml_Dom"] }

@@ -38,7 +38,18 @@ pub async fn get_library(st: S<'_>) -> R<tauri::ipc::Response> {
 pub async fn set_library_roots(st: S<'_>, roots: Vec<String>) -> R<()> {
     let s = st.inner().clone();
     blocking(move || {
-        s.lib.set_roots(&roots).map_err(e)?;
+        // The library refuses Riff's own data / cover folders as music folders: say so in the UI
+        // (the rejected call is toasted) instead of failing silently.
+        s.lib.set_roots(&roots).map_err(|err| {
+            let detail = e(err);
+            if detail.contains("own data folder") {
+                format!("Эту папку нельзя добавить в библиотеку: в ней Riff хранит свои данные ({detail})")
+            } else {
+                format!("Не удалось изменить папки библиотеки: {detail}")
+            }
+        })?;
+        // a scan of the old roots is pointless now: stop it; the rescan below runs when it has ended
+        s.lib.cancel_scan();
         s.restart_watcher();
         s.emit_library(); // roots are part of the snapshot
         s.spawn_rescan(false);
@@ -103,11 +114,30 @@ pub async fn get_waveform(st: S<'_>, id: TrackId) -> R<Vec<f32>> {
         // Spotify: peaks would need a second full download of the stream → flat bar seekbar.
         return Ok(vec![0.35; 512]);
     }
-    let lib = st.lib.clone();
+    let s = st.inner().clone();
     blocking(move || {
+        let lib = &s.lib;
         if let Some(p) = lib.get_waveform(id).map_err(e)? {
             return Ok(p);
         }
+        // One decode at a time: each one already fans out over the cores (or starts a dozen
+        // ffmpeg processes). Requests that had to queue — the user is skipping through tracks —
+        // are dropped once their track is no longer the current one (the UI asks again when it
+        // comes back), and served from the cache if the job ahead computed the same track.
+        static GATE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        let _gate = match GATE.try_lock() {
+            Some(g) => g,
+            None => {
+                let g = GATE.lock();
+                if let Some(p) = lib.get_waveform(id).map_err(e)? {
+                    return Ok(p);
+                }
+                if s.last.lock().track_id.is_some_and(|cur| cur != id) {
+                    return Err("waveform: the track is no longer current".into());
+                }
+                g
+            }
+        };
         let src = lib.resolve_source(id).map_err(e)?.ok_or("track not found")?;
         let peaks = riff_engine::compute_peaks(&src.path, src.cue_start.unwrap_or(0.0), src.cue_end, 1024).map_err(e)?;
         let _ = lib.put_waveform(id, &peaks);
@@ -154,17 +184,27 @@ pub async fn get_album_auto_eq(st: S<'_>, album_id: AlbumId) -> R<AlbumAutoEq> {
 }
 
 /// `null` = back to the automatic curve; `{kind:'off'}` = no Auto-EQ; `{kind:'curve',…}` = own curve.
-/// Applies from the next track on (the playing track keeps its resolved curve).
+/// Applies at once, also to the playing track (`refresh_current_source` re-resolves it, ramped).
 #[tauri::command]
 pub async fn set_album_auto_eq_override(st: S<'_>, album_id: AlbumId, value: Option<AutoEqOverride>) -> R<()> {
     let s = st.inner().clone();
-    blocking(move || s.lib.set_album_auto_eq_override(album_id, value.as_ref()).map_err(e)).await
+    blocking(move || {
+        s.lib.set_album_auto_eq_override(album_id, value.as_ref()).map_err(e)?;
+        s.player.refresh_current_source();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn set_track_auto_eq_override(st: S<'_>, track_id: TrackId, value: Option<AutoEqOverride>) -> R<()> {
     let s = st.inner().clone();
-    blocking(move || s.lib.set_track_auto_eq_override(track_id, value.as_ref()).map_err(e)).await
+    blocking(move || {
+        s.lib.set_track_auto_eq_override(track_id, value.as_ref()).map_err(e)?;
+        s.player.refresh_current_source();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -275,10 +315,29 @@ pub async fn import_playlist_files(st: S<'_>, paths: Vec<String>) -> R<Vec<Playl
     .await
 }
 
+/// The only write outside the data directory. The target is checked in `paths_guard` (playlist
+/// extension only, existing folder, never inside a library root) and written temp + rename, so a
+/// failed export never leaves a half-written or truncated file. Resolves with the path written.
 #[tauri::command]
-pub async fn export_playlist(st: S<'_>, id: String, path: String) -> R<()> {
+pub async fn export_playlist(st: S<'_>, id: String, path: String, track_ids: Option<Vec<TrackId>>) -> R<String> {
     let lib = st.lib.clone();
-    blocking(move || lib.export_playlist(&id, std::path::Path::new(&path)).map_err(e)).await
+    blocking(move || {
+        let target = crate::paths_guard::export_target(&path, &lib.roots().map_err(e)?)?;
+        let mut tmp = target.clone().into_os_string();
+        tmp.push(".riff-tmp");
+        let tmp = PathBuf::from(tmp);
+        let written = match track_ids {
+            // smart playlists: the UI evaluates the rule and passes what it shows
+            Some(ids) => lib.export_playlist_ids(&id, &tmp, &ids),
+            None => lib.export_playlist(&id, &tmp),
+        };
+        let done = written.map_err(e).and_then(|()| std::fs::rename(&tmp, &target).map_err(|err| format!("{}: {err}", target.display())));
+        if done.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        done.map(|()| target.to_string_lossy().into_owned())
+    })
+    .await
 }
 
 // ---------------- player ----------------
@@ -370,7 +429,9 @@ pub fn get_audio_settings(st: S<'_>) -> AudioSettings {
 #[tauri::command]
 pub fn set_audio_settings(st: S<'_>, settings: AudioSettings) {
     st.player.set_audio_settings(settings);
-    st.save_session();
+    // Saved by the session saver (≤ 3 s) and on exit: an immediate save here would read the
+    // settings back before the engine thread applied them, and would do file I/O on the UI thread.
+    st.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 #[tauri::command]
 pub async fn list_output_devices(st: S<'_>) -> R<Vec<OutputDevice>> {

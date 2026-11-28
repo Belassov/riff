@@ -12,6 +12,9 @@
 //!                        Test mode defaults to it; `RIFF_AUDIO=device` opts back into WASAPI.
 //!   RIFF_TEST_ANALYZE=1  keep the automatic background loudness/spectrum analysis.
 //!   RIFF_TEST_SHOW=1     show the window (without activating it) for visual debugging.
+//!   RIFF_TEST_PICK_FOLDER / RIFF_TEST_PICK_FILE   answers for the native pickers (never shown
+//!                        in test mode; unset = cancelled). «Показать в проводнике» is a no-op.
+//!   RIFF_TEST_ALLOW=…    opt back into Windows integration features (system.rs).
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
@@ -88,6 +91,19 @@ pub fn guard() {
     }
 }
 
+/// App context for this process. A test instance's window is created with `focus: false`:
+/// otherwise WebView2 takes keyboard focus when it is created and Windows makes the (hidden!)
+/// window the foreground window — the user's typing would silently go nowhere.
+pub fn context<R: tauri::Runtime>(mut ctx: tauri::Context<R>) -> tauri::Context<R> {
+    if enabled() {
+        for w in &mut ctx.config_mut().app.windows {
+            w.focus = false;
+            w.title = "Riff [TEST]".into();
+        }
+    }
+    ctx
+}
+
 /// Test instances are never shown by the UI (no focus stealing): either stay hidden — WebView2
 /// keeps rendering, CDP screenshots work — or, with RIFF_TEST_SHOW=1, appear without activation.
 pub fn setup_window(w: &tauri::WebviewWindow) {
@@ -107,9 +123,46 @@ pub fn setup_window(w: &tauri::WebviewWindow) {
     }
 }
 
-/// Page marker: main.tsx exposes `window.__riffTest` (stores, api, actions) only when it is set.
+/// Runs before any page script. Sets the marker main.tsx checks (it exposes `window.__riffTest` —
+/// stores, api, actions — only then) and records every error from the very first line, before a
+/// CDP client can attach: `window.__riffTestErrors = [{ kind, msg, t }]`.
+const INIT_SCRIPT: &str = r#"
+window.__RIFF_TEST_MODE__ = true;
+window.__riffTestErrors = [];
+(function () {
+  var push = function (kind, msg) { window.__riffTestErrors.push({ kind: kind, msg: String(msg), t: Math.round(performance.now()) }); };
+  var show = function (x) {
+    if (x && x.stack) return x.stack;
+    if (x && typeof x === 'object') { try { return JSON.stringify(x); } catch (_) { return String(x); } }
+    return String(x);
+  };
+  window.addEventListener('error', function (e) { push('error', e.message + (e.filename ? ' @ ' + e.filename + ':' + e.lineno : '')); });
+  window.addEventListener('unhandledrejection', function (e) { push('unhandledrejection', show(e.reason)); });
+  var ce = console.error;
+  console.error = function () { push('console.error', Array.prototype.map.call(arguments, show).join(' ')); return ce.apply(this, arguments); };
+})();
+"#;
+
 pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
-    tauri::plugin::Builder::new("riff-test").js_init_script("window.__RIFF_TEST_MODE__ = true;".to_string()).build()
+    tauri::plugin::Builder::new("riff-test").js_init_script(INIT_SCRIPT.to_string()).build()
+}
+
+/// Native dialogs would pop up on the user's desktop (the test window is hidden), so a test
+/// instance answers them from the environment instead: `RIFF_TEST_PICK_FOLDER` (folder picker),
+/// `RIFF_TEST_PICK_FILE` (file picker). Unset = the user cancelled.
+pub fn dialog_answer(var: &str) -> Option<String> {
+    std::env::var(var).ok().filter(|s| !s.is_empty())
+}
+
+/// Clean exit for the harness (`riff.close()`): windows and WebView2 shut down properly, so the
+/// WebView2 profile is released at once. Does nothing outside test mode.
+#[tauri::command]
+pub fn test_quit(app: tauri::AppHandle) -> Result<(), String> {
+    if !enabled() {
+        return Err("test mode only".into());
+    }
+    app.exit(0);
+    Ok(())
 }
 
 #[cfg(test)]

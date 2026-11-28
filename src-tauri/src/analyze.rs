@@ -1,8 +1,9 @@
 //! Background analysis pass: loudness (computed ReplayGain for files without RG tags) and the
 //! long-term average spectrum of every file (per-album Auto-EQ) — one decode per file.
 //!
-//! One low-priority thread (`riff-loudness`, Windows background mode = low CPU *and* I/O
-//! priority) works album by album: the playing album first, then albums of the playing
+//! One thread (`riff-loudness`; decoding + measuring runs in Windows background mode = low CPU
+//! *and* I/O priority, database writes at normal priority — see the note above `kick_analyzer`)
+//! works album by album: the playing album first, then albums of the playing
 //! context, then everything else in id order. State lives in the DB (`loudness_at`,
 //! `spectrum_ver`), so the pass is resumable and picks up new/changed files after every scan
 //! (`kick`). Album Auto-EQ curves are recomputed from the stored spectra after the first album
@@ -71,20 +72,21 @@ fn measure_album(job: &AnalysisJob) -> Measured {
     }
 }
 
-#[cfg(windows)]
-fn lower_thread_priority() {
-    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
-    // Background mode: lowest CPU scheduling + very low I/O and memory priority for this thread.
-    unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
-    }
-}
-#[cfg(not(windows))]
-fn lower_thread_priority() {}
+// Thread priority: this thread itself runs at NORMAL priority. Only the decode + measure step is
+// in Windows background mode — the engine enters it for the duration of `analyze_album_full_with`
+// (`AnalyzeOpts::background`) and leaves it before returning. Everything that takes a library
+// lock (`put_analysis`, `recompute_auto_eq`, `track`, snapshot rebuilds) therefore runs at normal
+// CPU *and* I/O priority: a background-mode thread holding the library write lock while the disk
+// is busy stalls `record_play`, ♥, playlist edits and the engine's resolver (parking_lot has no
+// priority inheritance; riff-library also leaves background mode around its own writes).
+// Results are written once per album in one transaction (`put_analysis`), never per track.
 
 impl AppState {
     /// Start (or wake) the analysis pass.
     pub fn kick_analyzer(self: &Arc<Self>) {
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
         let a = &self.analyzer;
         *a.pending.lock() = true;
         a.cv.notify_one();
@@ -93,11 +95,22 @@ impl AppState {
         }
         let weak = Arc::downgrade(self);
         let spawned = std::thread::Builder::new().name("riff-loudness".into()).spawn(move || {
-            lower_thread_priority();
+            // If this thread ever ends, the next `kick` must be able to start a new one.
+            let _restartable = {
+                let weak = weak.clone();
+                crate::recover::OnDrop(move || {
+                    if let Some(me) = weak.upgrade() {
+                        me.analyzer.started.store(false, Ordering::SeqCst);
+                    }
+                })
+            };
             loop {
                 // wait for a kick; re-check every 30 s whether the app is gone
                 loop {
                     let Some(me) = weak.upgrade() else { return };
+                    if me.shutting_down.load(Ordering::SeqCst) {
+                        return;
+                    }
                     let mut p = me.analyzer.pending.lock();
                     if !*p {
                         me.analyzer.cv.wait_for(&mut p, Duration::from_secs(30));
@@ -108,13 +121,25 @@ impl AppState {
                     }
                 }
                 let Some(me) = weak.upgrade() else { return };
-                me.run_analysis_pass();
+                // A panic in one pass (decoder, a parser) must not leave «анализ идёт…» on screen
+                // forever or end analysis for the session: report idle and wait for the next kick.
+                if crate::recover::contain("analysis pass", || me.run_analysis_pass()).is_none() {
+                    let mut last = Instant::now() - Duration::from_secs(1);
+                    me.set_status(false, AnalyzePhase::Idle, None);
+                    me.emit_analyze(true, &mut last);
+                }
             }
         });
         if let Err(e) = spawned {
             log::warn!("loudness thread: {e}");
             a.started.store(false, Ordering::SeqCst);
         }
+    }
+
+    /// App exit: wake the worker so it sees `shutting_down` (an album being measured is abandoned
+    /// with the process; its results were not written yet, so nothing is half-stored).
+    pub fn stop_analyzer(&self) {
+        self.analyzer.cv.notify_all();
     }
 
     /// Next album to analyse: playing album, then albums of the playing context, then the rest.
@@ -166,7 +191,10 @@ impl AppState {
     pub fn recompute_curves(&self) {
         let t = Instant::now();
         match self.lib.recompute_auto_eq() {
-            Ok(n) => log::info!("auto-eq: {n} album curves in {} ms", t.elapsed().as_millis()),
+            Ok(n) => {
+                log::info!("auto-eq: {n} album curves in {} ms", t.elapsed().as_millis());
+                self.player.refresh_current_source(); // the playing album's new curve applies at once
+            }
             Err(e) => log::warn!("auto-eq: recompute failed: {e:#}"),
         }
     }
@@ -186,9 +214,13 @@ impl AppState {
         }
         loop {
             // a scan competes for the same disk: let it finish first
-            while self.scanning.load(Ordering::SeqCst) {
+            while self.scanning.load(Ordering::SeqCst) && !self.shutting_down.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(500));
             }
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return; // app exit: no further album, no curve pass (the pass is resumable)
+            }
+            crate::recover::fault_point("analysis");
             let Some(job) = self.next_analysis_job() else { break };
             let name = self.lib.track(job.tracks[0].id).ok().flatten().map(|t| {
                 let who = if t.album_artist.is_empty() { t.artist } else { t.album_artist };
@@ -201,17 +233,19 @@ impl AppState {
                 job.tracks.iter().zip(&m.loudness).filter(|(t, _)| t.loudness).map(|(t, l)| (t.id, *l)).collect();
             let spec: Vec<_> =
                 job.tracks.iter().zip(&m.spectra).filter(|(t, _)| t.spectrum).map(|(t, s)| (t.id, *s)).collect();
-            if !loud.is_empty() {
-                if let Err(e) = self.lib.put_loudness(job.album_id, &loud, m.album) {
-                    log::warn!("loudness: store album {}: {e:#}", job.album_id);
-                    break; // DB trouble: stop this pass instead of spinning on the same album
+            if !loud.is_empty() || !spec.is_empty() {
+                // one transaction per album: loudness + spectra together
+                match self.lib.put_analysis(job.album_id, &loud, m.album, &spec) {
+                    // a gain measured for the playing track applies now, not from the next track on
+                    Ok(changed) if !changed.is_empty() => self.player.refresh_current_source(),
+                    Ok(_) => {}
+                    Err(e) => {
+                        log::warn!("analysis: store album {}: {e:#}", job.album_id);
+                        break; // DB trouble: stop this pass instead of spinning on the same album
+                    }
                 }
             }
             if !spec.is_empty() {
-                if let Err(e) = self.lib.put_spectra(&spec) {
-                    log::warn!("spectra: store album {}: {e:#}", job.album_id);
-                    break;
-                }
                 spectra_albums += 1;
                 since_curves += 1;
                 // the first album is usually the playing one: give it a curve right away

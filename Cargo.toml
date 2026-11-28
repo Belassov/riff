@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["src-tauri", "crates/riff-core", "crates/riff-engine", "crates/riff-library", "crates/riff-spotify"]
+exclude = ["crates/riff-spotify/vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -41,3 +42,9 @@ opt-level = 2
 # The engine resamples in real time (K11 shared mix = 192 kHz); keep it fast in dev builds too.
 [profile.dev.package.riff-engine]
 opt-level = 2
+
+# librespot-core 0.8.0 calls `std::process::exit(1)` when the account is not Premium (session.rs,
+# `check_catalogue`) — that would kill Riff, local library included. The vendored copy invalidates
+# the session instead (see the header of its Cargo.toml). Remove once upstream stops exiting.
+[patch.crates-io]
+librespot-core = { path = "crates/riff-spotify/vendor/librespot-core" }

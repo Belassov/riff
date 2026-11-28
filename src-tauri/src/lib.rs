@@ -5,17 +5,30 @@
 //!   window.rs   — chrome colours, mini mode, explorer, dialogs, ui.json, window.json
 //!   analyze.rs  — background analysis: loudness (computed ReplayGain) + spectra → album Auto-EQ
 //!   headphones.rs — headphone correction: settings, A/B, AutoEQ index search/download, APO import
+//!   listening.rs — similar tracks (radio), auto-continue with similar tracks, smart-shuffle hints
+//!   system.rs   — Windows integration («Система» tab): global hotkeys, taskbar buttons/progress, tray
+//!                 behaviour, drag overlay events, track toasts, Discord (discord.rs), autostart
+//!   testmode.rs — E2E test instance (RIFF_TEST_MODE / RIFF_AUDIO=null), see AGENTS.md §5
 //!   os/         — raw Windows APIs
 
 mod analyze;
 mod commands;
+mod discord;
 mod headphones;
+mod history;
+mod lifecycle; // startup error screen (DB cannot be opened) + orderly exit
+mod listening;
 mod logging;
 mod media;
 mod os;
+mod paths_guard; // rules for paths that come from the webview (playlist export)
+mod persist; // durable settings files: fsync, .bak, tolerant load
+mod recover; // panic hook → riff.log, thread guards, engine restart
 mod spotify;
 mod state;
+mod system;
 mod testmode;
+mod tools;
 mod window;
 
 use std::sync::Arc;
@@ -30,16 +43,18 @@ use state::AppState;
 fn cover_response(app: &tauri::AppHandle, uri: &tauri::http::Uri) -> tauri::http::Response<Vec<u8>> {
     use tauri::http::{header, Response, StatusCode};
     let path = uri.path();
-    let key = path.strip_prefix("/cover/").map(percent_decode).filter(|k| !k.is_empty() && k.len() <= 128);
+    // (byte-based decoder shared with the library: no panic on `%` + a multi-byte character)
+    let key = path.strip_prefix("/cover/").map(riff_library::util::percent_decode).filter(|k| !k.is_empty() && k.len() <= 128);
     let size = uri
         .query()
         .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("s=")))
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(256)
         .clamp(16, 2048);
-    let st = app.state::<Arc<AppState>>();
+    // (no state yet = the backend did not start, see lifecycle.rs: every cover is a 404)
+    let st = app.try_state::<Arc<AppState>>();
     // `sp:<hash>` = Spotify image registered by riff-spotify (downloaded once to data/covers/spotify/).
-    let bytes = |k: String| if k.starts_with("sp:") { riff_spotify::get()?.cover_bytes(&k, size) } else { st.lib.cover_bytes(&k, size) };
+    let bytes = |k: String| if k.starts_with("sp:") { riff_spotify::get()?.cover_bytes(&k, size) } else { st.as_ref()?.lib.cover_bytes(&k, size) };
     match key.and_then(bytes) {
         Some((mime, bytes)) => Response::builder()
             .header(header::CONTENT_TYPE, mime)
@@ -58,30 +73,13 @@ fn cover_response(app: &tauri::AppHandle, uri: &tauri::http::Uri) -> tauri::http
     }
 }
 
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// Files dropped on the window or passed on the command line (second instance / "Open with").
 fn handle_external_files(app: &tauri::AppHandle, paths: Vec<String>, play: bool) {
     if paths.is_empty() {
         return;
     }
-    let st = app.state::<Arc<AppState>>().inner().clone();
+    // the backend may not be up (startup error screen): nothing to import into
+    let Some(st) = app.try_state::<Arc<AppState>>().map(|s| s.inner().clone()) else { return };
     let app = app.clone();
     std::thread::spawn(move || {
         let (lists, media): (Vec<_>, Vec<_>) =
@@ -112,6 +110,59 @@ fn handle_external_files(app: &tauri::AppHandle, paths: Vec<String>, play: bool)
     });
 }
 
+/// Everything that needs the library: `AppState` (library + player), SMTC, tray, Windows
+/// integration, the startup rescan, the folder watcher, files from the command line.
+/// Called on the main thread by `lifecycle::start` — from `setup`, and again from the startup
+/// error screen («Повторить» / «Начать с новой базой»). Only opening the library can fail.
+fn start_backend(handle: &tauri::AppHandle) -> anyhow::Result<()> {
+    let test = testmode::enabled();
+    let state = AppState::new(handle.clone())?;
+    handle.manage(state.clone());
+    log::info!("startup: library + player ready");
+
+    // Serialize the snapshot now so the UI's first get_library is served from memory.
+    let warm = state.clone();
+    std::thread::spawn(move || {
+        let t = std::time::Instant::now();
+        match warm.snapshot_json() {
+            Ok(j) => log::info!("snapshot ready: {} KB in {} ms", j.len() / 1024, t.elapsed().as_millis()),
+            Err(e) => log::warn!("snapshot: {e:#}"),
+        }
+    });
+
+    // Test mode: no SMTC, tray, F2K import or folder watcher (testmode.rs).
+    #[cfg(windows)]
+    if !test {
+        if let Some(h) = handle.get_webview_window("main").as_ref().and_then(window::hwnd) {
+            media::init_smtc(&state, h);
+        }
+    }
+    // (a test instance gets a tray only with RIFF_TEST_ALLOW=tray, see system.rs)
+    if system::allowed("tray") {
+        if let Err(e) = media::init_tray(handle, state.clone()) {
+            log::warn!("tray: {e}");
+        }
+    }
+    // Windows integration: global hotkeys, taskbar buttons/progress, tray behaviour, Discord, autostart.
+    system::init(handle, &state);
+
+    // Startup: UI reads the cached snapshot immediately; refresh in background, then watch folders.
+    if !test {
+        state.first_run_imports();
+    }
+    state.spawn_rescan(false);
+    if !test {
+        // watching a root on an offline/network drive can block → not on the setup thread
+        let w = state.clone();
+        std::thread::spawn(move || w.restart_watcher());
+    }
+
+    // Files passed on first launch ("Open with Riff").
+    let files: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
+    handle_external_files(handle, files, true);
+    Ok(())
+}
+
 pub fn run() {
     // E2E test mode (RIFF_TEST_MODE=1, see testmode.rs): refuses to start without its own data dir.
     testmode::guard();
@@ -122,6 +173,7 @@ pub fn run() {
         std::env::set_var("RIFF_DATA_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/../data"));
     }
     logging::init();
+    recover::install_panic_hook(); // every panic → data/riff.log (the release build has no console)
 
     // Test instances run next to the user's live one: no single-instance hand-off.
     let builder = if test {
@@ -150,56 +202,30 @@ pub fn run() {
         .setup(move |app| {
             log::info!("startup: setup begins{}", if test { " [TEST MODE]" } else { "" });
             let handle = app.handle().clone();
+            recover::spawn_watchdog(&handle); // engine-thread panics → `engine:status` (recover.rs)
             spotify::init(&handle); // before the Player restores a session with Spotify tracks
-            let state = AppState::new(handle.clone()).map_err(|e| e.to_string())?;
-            app.manage(state.clone());
-            log::info!("startup: library + player ready");
 
-            // Serialize the snapshot now so the UI's first get_library is served from memory.
-            let warm = state.clone();
-            std::thread::spawn(move || {
-                let t = std::time::Instant::now();
-                match warm.snapshot_json() {
-                    Ok(j) => log::info!("snapshot ready: {} KB in {} ms", j.len() / 1024, t.elapsed().as_millis()),
-                    Err(e) => log::warn!("snapshot: {e:#}"),
-                }
-            });
-
-            // Test mode: no window.json, SMTC, tray, F2K import or folder watcher (testmode.rs).
+            // The window does not depend on the library. Test mode: no window.json (testmode.rs).
             if let Some(w) = app.get_webview_window("main") {
+                os::webview::harden(&w); // no F5 / Ctrl+R reload, no browser menu, no zoom keys …
                 if test {
                     testmode::setup_window(&w);
                 } else {
                     window::restore_window_geom(&w);
-                    #[cfg(windows)]
-                    if let Some(h) = window::hwnd(&w) {
-                        media::init_smtc(&state, h);
-                    }
-                }
-            }
-            if !test {
-                if let Err(e) = media::init_tray(&handle, state.clone()) {
-                    log::warn!("tray: {e}");
                 }
             }
 
-            // Startup: UI reads the cached snapshot immediately; refresh in background, then watch folders.
-            if !test {
-                state.first_run_imports();
+            // Library + player + integrations. A failure (corrupt / locked / newer library.sqlite)
+            // is NOT fatal: the app starts and the UI shows the startup error screen with
+            // «Повторить / Открыть папку данных / Начать с новой базой» (lifecycle.rs).
+            if lifecycle::start(&handle).is_none() {
+                log::info!("startup: setup done");
             }
-            state.spawn_rescan(false);
-            if !test {
-                // watching a root on an offline/network drive can block → not on the setup thread
-                let w = state.clone();
-                std::thread::spawn(move || w.restart_watcher());
-            }
-
-            // Files passed on first launch ("Open with Riff").
-            let files: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
-            handle_external_files(&handle, files, true);
-            log::info!("startup: setup done");
+            // the UI shows the window after its first paint; if it never gets there, show it anyway
+            lifecycle::show_window_fallback(&handle, std::time::Duration::from_secs(15));
             Ok(())
         })
+        .on_window_event(system::on_window_event) // tray close/minimize, drag overlay events
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
                 let files = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
@@ -218,6 +244,7 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            spotify::spotify_set_enabled,
             spotify::spotify_status,
             spotify::spotify_login,
             spotify::spotify_cancel_login,
@@ -256,6 +283,13 @@ pub fn run() {
             commands::set_playlist_eq_preset,
             commands::import_playlist_files,
             commands::export_playlist,
+            history::history_stats,
+            history::set_history_enabled,
+            history::clear_history,
+            tools::find_duplicates,
+            tools::remove_missing_tracks,
+            tools::create_smart_playlist,
+            tools::set_playlist_rule,
             commands::get_player_state,
             commands::play_context,
             commands::toggle_play,
@@ -279,6 +313,7 @@ pub fn run() {
             commands::set_audio_settings,
             commands::list_output_devices,
             commands::set_viz_enabled,
+            listening::similar_tracks,
             headphones::get_headphone_settings,
             headphones::set_headphone_settings,
             headphones::set_headphone_bypass,
@@ -288,20 +323,33 @@ pub fn run() {
             window::load_ui_state,
             window::save_ui_state,
             window::reveal_in_explorer,
+            window::pick_save_path,
+            lifecycle::get_startup_error,
+            lifecycle::startup_retry,
+            lifecycle::startup_reset_database,
+            lifecycle::startup_restore_backup,
+            lifecycle::open_data_folder,
+            recover::get_engine_status,
+            recover::restart_engine,
+            recover::test_fault,
             window::set_window_chrome,
             window::set_mini_mode,
             window::pick_folder,
+            system::get_system_settings,
+            system::set_system_settings,
+            system::get_system_status,
+            system::ui_ready,
+            system::quit_app,
+            testmode::test_quit,
         ])
-        .build(tauri::generate_context!())
+        .build(testmode::context(tauri::generate_context!())) // test mode: the window must not take focus
         .expect("error while building Riff")
         .run(|app, event| match event {
-            // app.exit() (tray «Выход») skips CloseRequested; windows still exist here
-            tauri::RunEvent::ExitRequested { .. } => window::save_window_geom(app),
-            tauri::RunEvent::Exit => {
-                if let Some(st) = app.try_state::<Arc<AppState>>() {
-                    st.save_session();
-                }
-            }
+            // Orderly exit, once (lifecycle.rs): geometry + UI state + session, audio fade-out,
+            // listening history, Spotify. `ExitRequested`: app.exit() (tray «Выход», Ctrl+Q) and the
+            // last window closing — the windows still exist here. `Exit` alone is what a Windows
+            // logoff / shutdown delivers (tao: WM_ENDSESSION → LoopDestroyed → process exit).
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => lifecycle::shutdown(app),
             _ => {}
         });
 }

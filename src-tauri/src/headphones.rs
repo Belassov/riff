@@ -69,6 +69,8 @@ impl Headphones {
         let on = s.enabled && !self.bypass.load(Ordering::Relaxed);
         player.set_headphone_strength(s.strength, s.bass_strength);
         player.set_headphone_eq(if on { s.profile.map(|p| p.eq) } else { None });
+        // crossfeed is its own switch: independent of the correction on/off and of A/B
+        player.set_crossfeed(s.crossfeed);
     }
 }
 
@@ -85,9 +87,20 @@ fn dir() -> PathBuf {
 }
 
 fn profile_cache_path(id: &str) -> PathBuf {
-    let mut name: String = percent_decode(id).chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-    name.truncate(150);
+    // by characters: `String::truncate(150)` panics when byte 150 is inside a multi-byte character
+    let name: String = percent_decode(id).chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).take(150).collect();
     dir().join("profiles").join(format!("{name}.json"))
+}
+
+/// A results path from the AutoEQ index: `source/form/Model` segments, nothing that could walk
+/// out of `results/` on the host (`..`, absolute paths, another scheme, a query).
+fn valid_profile_id(id: &str) -> bool {
+    let decoded = percent_decode(id);
+    !id.is_empty()
+        && id.len() <= 400
+        && !decoded.chars().any(|c| c.is_control() || c == '\\')
+        && !decoded.contains("://")
+        && decoded.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != "..")
 }
 
 fn percent_decode(s: &str) -> String {
@@ -275,6 +288,10 @@ fn bundled_hits(query: &str) -> Vec<HeadphoneSearchResult> {
 
 /// Import a local Equalizer APO / AutoEQ file (+ the sibling AutoEQ CSV if present).
 fn import_file(path: &Path) -> anyhow::Result<HeadphoneProfile> {
+    // an EQ config is a few hundred bytes; never slurp whatever file the path points at
+    if std::fs::metadata(path)?.len() > 1 << 20 {
+        anyhow::bail!("файл слишком большой для профиля эквалайзера");
+    }
     let text = std::fs::read_to_string(path)?;
     let eq = parse_apo(&text)?;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -307,7 +324,9 @@ pub fn set_headphone_settings(st: S<'_>, settings: HeadphoneSettings) {
     }
     *st.headphones.settings.lock() = s;
     st.headphones.apply(&st.player);
-    st.save_session();
+    // persisted by the session saver (≤ 3 s) and on exit — not here: this runs on the UI thread
+    // once per tick of the strength slider, and a save is a serialize + fsync + rename
+    st.dirty.store(true, Ordering::Relaxed);
 }
 
 /// A/B: temporarily bypass the correction (not persisted).
@@ -332,6 +351,9 @@ pub async fn search_headphone_profiles(st: S<'_>, query: String) -> R<Vec<Headph
 pub async fn download_headphone_profile(st: S<'_>, id: String) -> R<HeadphoneProfile> {
     if let Some(key) = id.strip_prefix("bundled:") {
         return bundled_profile(key).ok_or_else(|| format!("нет встроенного профиля {key}"));
+    }
+    if !valid_profile_id(&id) {
+        return Err("неверный идентификатор профиля".into());
     }
     let cache = profile_cache_path(&id);
     if let Some(p) = std::fs::read(&cache).ok().and_then(|b| serde_json::from_slice::<HeadphoneProfile>(&b).ok()) {
@@ -371,6 +393,8 @@ pub async fn download_headphone_profile(st: S<'_>, id: String) -> R<HeadphonePro
 pub async fn import_headphone_profile(app: AppHandle, path: Option<String>) -> R<Option<HeadphoneProfile>> {
     let path = match path {
         Some(p) => Some(PathBuf::from(p)),
+        // test mode: no native dialog (answer from RIFF_TEST_PICK_FILE, see testmode.rs)
+        None if crate::testmode::enabled() => crate::testmode::dialog_answer("RIFF_TEST_PICK_FILE").map(PathBuf::from),
         None => {
             use tauri_plugin_dialog::DialogExt;
             let (tx, rx) = std::sync::mpsc::channel();
@@ -416,6 +440,19 @@ mod tests {
         assert!(search(&idx, "  ").is_empty());
         assert_eq!(bundled_hits("dt 770").len(), 2);
         assert_eq!(percent_decode("a%20b%28c%29"), "a b(c)");
+    }
+
+    #[test]
+    fn profile_ids_cannot_leave_the_results_folder() {
+        assert!(valid_profile_id("oratory1990/over-ear/Beyerdynamic%20DT%20770%20Pro"));
+        assert!(valid_profile_id("crinacle/GRAS%2043AG-7%20over-ear/Beyerdynamic%20DT%20770%20Pro%20(250%20Ohm)"));
+        for bad in ["", "../../README.md", "a/%2e%2e/b", "a/../b", "/etc/passwd", "a//b", "https://evil.example/x", r"a\..\b", "a/b\n"] {
+            assert!(!valid_profile_id(bad), "{bad:?}");
+        }
+        // a long non-ASCII name must not panic (byte 150 inside a character)
+        let long = "я".repeat(200);
+        let p = profile_cache_path(&long);
+        assert_eq!(p.file_stem().unwrap().to_string_lossy().chars().count(), 150);
     }
 
     #[test]

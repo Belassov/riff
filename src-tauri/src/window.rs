@@ -113,31 +113,86 @@ pub fn set_mini_mode(
     Ok(())
 }
 
+/// What Explorer is asked to show for `path`: the file itself (selected) when it exists, else the
+/// nearest existing folder above it (a track whose file is gone → the folder it was in).
+/// Only absolute paths without characters that could break out of the quoted argument; Explorer
+/// is only ever handed a path that exists.
+#[derive(Debug, PartialEq)]
+pub enum Reveal {
+    Select(std::path::PathBuf),
+    Open(std::path::PathBuf),
+}
+
+pub fn reveal_target(path: &str) -> Result<Reveal, String> {
+    let p = std::path::Path::new(path);
+    if path.is_empty() || !p.is_absolute() || path.chars().any(|c| c == '"' || c.is_control()) {
+        return Err("путь не найден".into());
+    }
+    let p = crate::paths_guard::normalize(p);
+    if p.exists() {
+        return Ok(Reveal::Select(p));
+    }
+    p.ancestors().skip(1).find(|d| d.is_dir()).map(|d| Reveal::Open(d.to_path_buf())).ok_or_else(|| "путь не найден".to_string())
+}
+
 #[tauri::command]
 pub fn reveal_in_explorer(path: String) -> Result<(), String> {
+    let target = reveal_target(&path)?;
+    if crate::testmode::enabled() {
+        log::info!("test mode: reveal_in_explorer({target:?}) skipped"); // no Explorer window on the user's desktop
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         // explorer parses its own command line: the path must be quoted (commas, spaces) and
-        // passed raw; `"` cannot occur in Windows paths. A missing file → open the nearest folder.
-        let p = std::path::Path::new(&path);
-        let arg = if p.exists() {
-            format!("/select,\"{}\"", path.replace('/', "\\"))
-        } else {
-            let dir = p.ancestors().skip(1).find(|d| d.is_dir()).ok_or("path not found")?;
-            format!("\"{}\"", dir.display())
+        // passed raw; `"` cannot occur in Windows paths (and was refused above).
+        let arg = match target {
+            Reveal::Select(p) => format!("/select,\"{}\"", p.display()),
+            Reveal::Open(d) => format!("\"{}\"", d.display()),
         };
         std::process::Command::new("explorer.exe").raw_arg(arg).spawn().map(|_| ()).map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
-        let _ = path;
+        let _ = target;
         Ok(())
     }
 }
 
+/// Native «Сохранить как» dialog for a playlist export → the chosen path, `None` = cancelled.
+/// Starts in Documents (never in a music folder: `export_playlist` refuses library roots anyway).
+/// Test instances answer from `RIFF_TEST_PICK_SAVE` (no dialog on the user's desktop).
+#[tauri::command]
+pub async fn pick_save_path(app: AppHandle, default_name: String) -> Option<String> {
+    if crate::testmode::enabled() {
+        return crate::testmode::dialog_answer("RIFF_TEST_PICK_SAVE");
+    }
+    use tauri_plugin_dialog::DialogExt;
+    // a file name only — never a path from the webview
+    let name: String = default_name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).take(120).collect();
+    let name = if name.trim().is_empty() { "playlist.m3u8".to_string() } else { name };
+    let mut dlg = app.dialog().file().set_title("Экспорт плейлиста").set_file_name(name).add_filter("Плейлист M3U8", &["m3u8", "m3u"]);
+    if let Ok(docs) = app.path().document_dir() {
+        dlg = dlg.set_directory(docs);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    dlg.save_file(move |p| {
+        let _ = tx.send(p.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()));
+    });
+    tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten()).await.ok().flatten()
+}
+
+// Interface zoom («Масштаб интерфейса», src/lib/zoom.ts) needs no command here: the UI calls the
+// webview's own `setZoom` (capability `core:webview:allow-set-webview-zoom`). The browser's zoom
+// keys / Ctrl+wheel / pinch are switched off in os/webview.rs, so that is the only way the
+// factor changes — the programmatic zoom keeps working with the zoom control disabled.
+
 #[tauri::command]
 pub async fn pick_folder(app: AppHandle) -> Option<String> {
+    if crate::testmode::enabled() {
+        return crate::testmode::dialog_answer("RIFF_TEST_PICK_FOLDER"); // no native dialog in a test instance
+    }
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog().file().pick_folder(move |p| {
@@ -150,24 +205,44 @@ pub async fn pick_folder(app: AppHandle) -> Option<String> {
 pub fn load_ui_state() -> Option<serde_json::Value> {
     static FIRST: std::sync::Once = std::sync::Once::new();
     FIRST.call_once(|| log::info!("startup: UI script running (first load_ui_state)"));
-    let p = riff_core::paths::ui_state_file();
-    std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok())
+    // tolerant (persist.rs): a truncated ui.json falls back to ui.json.bak, the bad file is kept
+    crate::persist::read_json(&riff_core::paths::ui_state_file()).0.filter(|v| v.is_object())
 }
 
+/// The newest UI state not written yet. Saves are frequent (scroll / cursor positions), so the
+/// command only parks the blob here and a blocking-pool task writes it: no file I/O on the UI
+/// thread, bursts collapse into one write, and the last state always wins.
+static UI_PENDING: parking_lot::Mutex<Option<serde_json::Value>> = parking_lot::Mutex::new(None);
+static UI_WRITER: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+/// Write the parked UI state, if any (also called on exit, lifecycle.rs).
+pub fn flush_ui_state() -> Result<(), String> {
+    let _w = UI_WRITER.lock(); // one writer: states reach the disk in the order they were parked
+    let Some(state) = UI_PENDING.lock().take() else { return Ok(()) };
+    let bytes = serde_json::to_vec_pretty(&state).map_err(|e| e.to_string())?;
+    crate::persist::write_settings(&riff_core::paths::ui_state_file(), &bytes).map_err(|e| format!("ui.json: {e}"))
+}
+
+/// Sync on purpose: it runs on the main thread in IPC order and only parks the blob (no I/O), so
+/// whatever the UI sent before an exit is there for the exit handler to flush.
 #[tauri::command]
 pub fn save_ui_state(state: serde_json::Value) -> Result<(), String> {
-    write_atomic(&riff_core::paths::ui_state_file(), &serde_json::to_vec_pretty(&state).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())
+    if !state.is_object() {
+        return Err("ui state must be an object".into());
+    }
+    *UI_PENDING.lock() = Some(state);
+    tauri::async_runtime::spawn_blocking(|| {
+        if let Err(e) = flush_ui_state() {
+            log::warn!("{e}");
+        }
+    });
+    Ok(())
 }
 
-/// Write via temp file + rename so a crash never leaves a half-written settings file.
+/// Atomic, fsynced write (temp file + rename) — see persist.rs. Settings files that must survive
+/// a bad write use `persist::write_settings`, which also keeps a `.bak`.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    crate::persist::write_atomic(path, bytes)
 }
 
 /// Main window geometry persisted in `data/window.json` (portable — not the OS config dir).
@@ -191,7 +266,11 @@ fn window_file() -> std::path::PathBuf {
 }
 
 fn read_window_file() -> Option<WindowGeom> {
-    std::fs::read(window_file()).ok().and_then(|b| serde_json::from_slice(&b).ok())
+    let path = window_file();
+    let (v, src) = crate::persist::read_json(&path);
+    let (g, dropped) = riff_core::lenient::from_value::<WindowGeom>(&v?);
+    crate::persist::report_dropped(&path, src, &dropped);
+    Some(g)
 }
 
 fn update_window_file(f: impl FnOnce(&mut WindowGeom)) {
@@ -203,7 +282,7 @@ fn update_window_file(f: impl FnOnce(&mut WindowGeom)) {
     f(&mut g);
     if prev != Some(g) {
         if let Ok(b) = serde_json::to_vec(&g) {
-            let _ = write_atomic(&window_file(), &b);
+            let _ = crate::persist::write_settings(&window_file(), &b);
         }
     }
 }
@@ -287,5 +366,25 @@ mod tests {
         assert!(!geom_on_screen(&g(-1400, -850, 1440, 900), &mons), "only a sliver visible");
         assert!(!geom_on_screen(&g(10, 10, 50, 50), &mons), "degenerate size");
         assert!(!geom_on_screen(&g(10, 10, 1440, 900), &[]));
+    }
+
+    #[test]
+    fn explorer_only_gets_existing_absolute_paths() {
+        let d = std::env::temp_dir().join(format!("riff-reveal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("Album")).unwrap();
+        let f = d.join("Album").join("a, b.flac");
+        std::fs::write(&f, b"x").unwrap();
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        assert_eq!(reveal_target(&s(&f)), Ok(Reveal::Select(f.clone())));
+        // a track whose file is gone → the nearest folder that still exists, never the missing path
+        assert_eq!(reveal_target(&s(&d.join("Album").join("gone.flac"))), Ok(Reveal::Open(d.join("Album"))));
+        assert_eq!(reveal_target(&s(&d.join("Nope").join("deeper").join("gone.flac"))), Ok(Reveal::Open(d.clone())));
+        // `..` is folded before anything is handed to Explorer
+        assert_eq!(reveal_target(&s(&d.join("Album").join("..").join("Album").join("a, b.flac"))), Ok(Reveal::Select(f)));
+        for bad in ["", "relative\\a.flac", "a.flac", "C:\\x\" /e,/root,C:\\", "C:\\a\nb"] {
+            assert!(reveal_target(bad).is_err(), "{bad:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

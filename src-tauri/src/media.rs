@@ -12,13 +12,17 @@ use crate::state::AppState;
 #[cfg(windows)]
 pub fn init_smtc(state: &Arc<AppState>, hwnd: isize) {
     use crate::os::smtc::{MediaButton, Smtc};
-    let player = state.player.clone();
-    match Smtc::new(hwnd, move |b| match b {
-        MediaButton::Play => player.play(),
-        MediaButton::Pause => player.pause(),
-        MediaButton::Stop => player.stop(),
-        MediaButton::Next => player.next(),
-        MediaButton::Previous => player.prev(),
+    // through the state every time (not a `Player` clone): the engine can be replaced (recover.rs)
+    let weak = Arc::downgrade(state);
+    match Smtc::new(hwnd, move |b| {
+        let Some(st) = weak.upgrade() else { return };
+        match b {
+            MediaButton::Play => st.player.play(),
+            MediaButton::Pause => st.player.pause(),
+            MediaButton::Stop => st.player.stop(),
+            MediaButton::Next => st.player.next(),
+            MediaButton::Previous => st.player.prev(),
+        }
     }) {
         Ok(s) => {
             *state.smtc.lock() = Some(s);
@@ -77,7 +81,7 @@ pub fn sync_smtc(state: &Arc<AppState>, s: &PlayerState, track_changed: bool) {
     });
 }
 
-/// Tray icon: left click shows the window; menu with transport + quit.
+/// Tray icon: left click toggles the window (system.rs); menu with transport + quit.
 pub fn init_tray(app: &AppHandle, state: Arc<AppState>) -> tauri::Result<()> {
     let play = MenuItem::with_id(app, "play", "Пауза / воспроизведение", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "next", "Следующий", true, None::<&str>)?;
@@ -106,7 +110,8 @@ pub fn init_tray(app: &AppHandle, state: Arc<AppState>) -> tauri::Result<()> {
         })
         .on_tray_icon_event(|tray, ev| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
-                crate::window::focus_main(tray.app_handle());
+                // in front → hide to the tray, otherwise show + focus
+                crate::system::toggle_main_window(tray.app_handle());
             }
         })
         .build(app)?;
