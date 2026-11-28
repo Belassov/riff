@@ -20,6 +20,11 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 jpeg-decoder = { version = "0.3", default-features = false }
 fast_image_resize = "6"
 notify-debouncer-mini = "0.8"
+# Only for the dev CLI (`riff-scan --analyze-spectra / --autoeq`); the app glue calls the engine itself.
+riff-engine = { workspace = true, optional = true }
+
+[features]
+engine = ["dep:riff-engine"]
 
 [dev-dependencies]
 tempfile = "3"

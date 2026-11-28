@@ -134,11 +134,61 @@ pub async fn analyze_loudness(st: S<'_>, full: bool) -> R<()> {
 pub async fn get_analyze_progress(st: S<'_>) -> R<AnalyzeProgress> {
     let s = st.inner().clone();
     blocking(move || {
-        let mut p = s.analyzer.progress.lock().clone();
-        if !p.running {
-            (p.done, p.total) = s.lib.loudness_status().map_err(e)?;
+        let p = s.analyzer.progress.lock().clone();
+        Ok(if p.running { p } else { s.analyze_status(false, AnalyzePhase::Idle, None) })
+    })
+    .await
+}
+
+// ---------------- auto-EQ (per-album tonal balance) ----------------
+
+/// Album curve (100 %), effective curve at the current strength, explanation, override.
+#[tauri::command]
+pub async fn get_album_auto_eq(st: S<'_>, album_id: AlbumId) -> R<AlbumAutoEq> {
+    let s = st.inner().clone();
+    blocking(move || {
+        let strength = s.auto_eq.read().strength;
+        s.lib.album_auto_eq(album_id, strength).map_err(e)
+    })
+    .await
+}
+
+/// `null` = back to the automatic curve; `{kind:'off'}` = no Auto-EQ; `{kind:'curve',…}` = own curve.
+/// Applies from the next track on (the playing track keeps its resolved curve).
+#[tauri::command]
+pub async fn set_album_auto_eq_override(st: S<'_>, album_id: AlbumId, value: Option<AutoEqOverride>) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || s.lib.set_album_auto_eq_override(album_id, value.as_ref()).map_err(e)).await
+}
+
+#[tauri::command]
+pub async fn set_track_auto_eq_override(st: S<'_>, track_id: TrackId, value: Option<AutoEqOverride>) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || s.lib.set_track_auto_eq_override(track_id, value.as_ref()).map_err(e)).await
+}
+
+#[tauri::command]
+pub async fn set_auto_eq_settings(st: S<'_>, settings: AutoEqSettings) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || s.set_auto_eq_settings(settings).map_err(e)).await
+}
+
+/// Rebuild the album curves from the stored spectra now; `full` = forget the spectra and measure
+/// every file again (background pass).
+#[tauri::command]
+pub async fn recompute_auto_eq(st: S<'_>, full: bool) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        if full {
+            s.lib.reset_spectra().map_err(e)?;
+        } else {
+            s.recompute_curves();
+            let p = s.analyzer.progress.lock().clone();
+            let p = if p.running { p } else { s.analyze_status(false, AnalyzePhase::Idle, None) };
+            let _ = tauri::Emitter::emit(&s.app, "library:analyze", &p);
         }
-        Ok(p)
+        s.kick_analyzer();
+        Ok(())
     })
     .await
 }

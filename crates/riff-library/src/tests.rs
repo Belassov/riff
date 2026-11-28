@@ -471,3 +471,80 @@ fn computed_loudness_fills_missing_replaygain() {
     lib.reset_loudness().unwrap();
     assert_eq!(lib.loudness_status().unwrap(), (0, 2));
 }
+
+#[test]
+fn auto_eq_pass_curves_and_overrides() {
+    use crate::autoeq::{centers, TrackSpectrum, BANDS};
+    use riff_core::{AutoEqCurve, AutoEqOverride};
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music");
+    // three albums, two tracks each
+    for a in ["Alb1", "Alb2", "Boomy"] {
+        for t in ["1", "2"] {
+            write_wav_tagged(&m.join(a).join(format!("{t}.wav")), 44100, 1.0, &[(b"INAM", &format!("{a}-{t}")), (b"IPRD", a), (b"IART", "X")]);
+        }
+    }
+    let lib = lib_in(tmp.path());
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(lib.spectrum_status().unwrap(), (0, 6));
+    let albums = lib.analysis_pending_albums().unwrap();
+    assert_eq!(albums.len(), 3);
+    let job = lib.analysis_job(albums[0]).unwrap().unwrap();
+    assert!(job.tracks.iter().all(|t| t.loudness && t.spectrum));
+
+    let c = centers();
+    let flat: [f32; BANDS] = std::array::from_fn(|i| -20.0 - if c[i] > 5000.0 { 4.0 * (c[i] / 5000.0).log2() as f32 } else { 0.0 });
+    let boomy: [f32; BANDS] = std::array::from_fn(|i| flat[i] + if c[i] < 160.0 { 6.0 } else { 0.0 });
+    let snap = lib.snapshot().unwrap();
+    let mut boomy_album = 0;
+    for t in &snap.tracks {
+        let s = if t.album == "Boomy" { boomy_album = t.album_id; boomy } else { flat };
+        lib.put_spectra(&[(t.id, Some(TrackSpectrum { bands_db: s, secs: 60.0 }))]).unwrap();
+    }
+    assert_eq!(lib.spectrum_status().unwrap(), (6, 6));
+    // loudness still pending (no RG tags) → the jobs only ask for loudness now
+    let job = lib.analysis_job(albums[0]).unwrap().unwrap();
+    assert!(job.tracks.iter().all(|t| t.loudness && !t.spectrum));
+
+    assert!(lib.auto_eq_curves_stale().unwrap(), "spectra but no curves yet");
+    assert_eq!(lib.recompute_auto_eq().unwrap(), 3);
+    assert!(!lib.auto_eq_curves_stale().unwrap());
+    let boomy_track = snap.tracks.iter().find(|t| t.album == "Boomy").unwrap();
+    let flat_track = snap.tracks.iter().find(|t| t.album == "Alb1").unwrap();
+    // reference = median → the two flat albums are balanced, the boomy one gets a bass cut
+    assert_eq!(lib.auto_eq_for(flat_track.id, Some(flat_track.album_id)), None);
+    let Some(AutoEqPick::Auto(cv)) = lib.auto_eq_for(boomy_track.id, Some(boomy_album)) else { panic!("no curve") };
+    assert!(cv.bands_db[1] < -2.0, "{cv:?}");
+    let info = lib.album_auto_eq(boomy_album, 0.5).unwrap();
+    assert_eq!((info.tracks_analyzed, info.tracks_total), (2, 2));
+    assert!(info.reasons.iter().any(|r| r.starts_with("гулкий низ")), "{info:?}");
+    assert!((info.effective.as_ref().unwrap().bands_db[1] - cv.bands_db[1] * 0.5).abs() < 0.11);
+    assert!(info.reference.starts_with("вся библиотека"), "{}", info.reference);
+
+    // overrides: album off, album curve, track curve wins
+    lib.set_album_auto_eq_override(boomy_album, Some(&AutoEqOverride::Off)).unwrap();
+    assert_eq!(lib.auto_eq_for(boomy_track.id, Some(boomy_album)), None);
+    let mine = AutoEqOverride::Curve { bands_db: vec![1.0; 10], preamp_db: -1.0 };
+    lib.set_album_auto_eq_override(boomy_album, Some(&mine)).unwrap();
+    assert_eq!(
+        lib.auto_eq_for(boomy_track.id, Some(boomy_album)),
+        Some(AutoEqPick::User(AutoEqCurve { bands_db: vec![1.0; 10], preamp_db: -1.0 }))
+    );
+    lib.set_track_auto_eq_override(boomy_track.id, Some(&AutoEqOverride::Off)).unwrap();
+    assert_eq!(lib.auto_eq_for(boomy_track.id, Some(boomy_album)), None);
+    lib.set_track_auto_eq_override(boomy_track.id, None).unwrap();
+    lib.set_album_auto_eq_override(boomy_album, None).unwrap();
+    assert!(matches!(lib.auto_eq_for(boomy_track.id, Some(boomy_album)), Some(AutoEqPick::Auto(_))));
+    // survives reopen
+    drop(lib);
+    let lib = lib_in(tmp.path());
+    assert!(matches!(lib.auto_eq_for(boomy_track.id, Some(boomy_album)), Some(AutoEqPick::Auto(_))));
+    // a changed file needs a new spectrum
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_wav_tagged(&m.join("Boomy").join("1.wav"), 44100, 1.5, &[(b"INAM", "Boomy-1"), (b"IPRD", "Boomy"), (b"IART", "X")]);
+    lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(lib.spectrum_status().unwrap(), (5, 6));
+    lib.reset_spectra().unwrap();
+    assert_eq!(lib.spectrum_status().unwrap(), (0, 6));
+}

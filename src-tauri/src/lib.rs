@@ -3,16 +3,19 @@
 //!   state.rs    — Library + Player, event fan-out, session persistence
 //!   media.rs    — SMTC (media keys / Windows media flyout) + tray
 //!   window.rs   — chrome colours, mini mode, explorer, dialogs, ui.json, window.json
-//!   analyze.rs  — background loudness analysis (computed ReplayGain)
+//!   analyze.rs  — background analysis: loudness (computed ReplayGain) + spectra → album Auto-EQ
+//!   headphones.rs — headphone correction: settings, A/B, AutoEQ index search/download, APO import
 //!   os/         — raw Windows APIs
 
 mod analyze;
 mod commands;
+mod headphones;
 mod logging;
 mod media;
 mod os;
 mod spotify;
 mod state;
+mod testmode;
 mod window;
 
 use std::sync::Arc;
@@ -110,6 +113,9 @@ fn handle_external_files(app: &tauri::AppHandle, paths: Vec<String>, play: bool)
 }
 
 pub fn run() {
+    // E2E test mode (RIFF_TEST_MODE=1, see testmode.rs): refuses to start without its own data dir.
+    testmode::guard();
+    let test = testmode::enabled();
     // Dev builds keep user data in <repo>/Riff/data (gitignored); release uses <exe dir>/data.
     #[cfg(debug_assertions)]
     if std::env::var_os("RIFF_DATA_DIR").is_none() {
@@ -117,8 +123,11 @@ pub fn run() {
     }
     logging::init();
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+    // Test instances run next to the user's live one: no single-instance hand-off.
+    let builder = if test {
+        tauri::Builder::default().plugin(testmode::plugin())
+    } else {
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             window::focus_main(app);
             // relative paths are relative to the *second* instance's working directory
             let files: Vec<String> = args
@@ -129,6 +138,8 @@ pub fn run() {
                 .collect();
             handle_external_files(app, files, true);
         }))
+    };
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(window::MiniState::default())
         .register_asynchronous_uri_scheme_protocol("riff", |ctx, request, responder| {
@@ -136,8 +147,8 @@ pub fn run() {
             let uri = request.uri().clone();
             tauri::async_runtime::spawn_blocking(move || responder.respond(cover_response(&app, &uri)));
         })
-        .setup(|app| {
-            log::info!("startup: setup begins");
+        .setup(move |app| {
+            log::info!("startup: setup begins{}", if test { " [TEST MODE]" } else { "" });
             let handle = app.handle().clone();
             spotify::init(&handle); // before the Player restores a session with Spotify tracks
             let state = AppState::new(handle.clone()).map_err(|e| e.to_string())?;
@@ -154,23 +165,34 @@ pub fn run() {
                 }
             });
 
+            // Test mode: no window.json, SMTC, tray, F2K import or folder watcher (testmode.rs).
             if let Some(w) = app.get_webview_window("main") {
-                window::restore_window_geom(&w);
-                #[cfg(windows)]
-                if let Some(h) = window::hwnd(&w) {
-                    media::init_smtc(&state, h);
+                if test {
+                    testmode::setup_window(&w);
+                } else {
+                    window::restore_window_geom(&w);
+                    #[cfg(windows)]
+                    if let Some(h) = window::hwnd(&w) {
+                        media::init_smtc(&state, h);
+                    }
                 }
             }
-            if let Err(e) = media::init_tray(&handle, state.clone()) {
-                log::warn!("tray: {e}");
+            if !test {
+                if let Err(e) = media::init_tray(&handle, state.clone()) {
+                    log::warn!("tray: {e}");
+                }
             }
 
             // Startup: UI reads the cached snapshot immediately; refresh in background, then watch folders.
-            state.first_run_imports();
+            if !test {
+                state.first_run_imports();
+            }
             state.spawn_rescan(false);
-            // watching a root on an offline/network drive can block → not on the setup thread
-            let w = state.clone();
-            std::thread::spawn(move || w.restart_watcher());
+            if !test {
+                // watching a root on an offline/network drive can block → not on the setup thread
+                let w = state.clone();
+                std::thread::spawn(move || w.restart_watcher());
+            }
 
             // Files passed on first launch ("Open with Riff").
             let files: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
@@ -220,6 +242,11 @@ pub fn run() {
             commands::set_custom_covers,
             commands::analyze_loudness,
             commands::get_analyze_progress,
+            commands::get_album_auto_eq,
+            commands::set_album_auto_eq_override,
+            commands::set_track_auto_eq_override,
+            commands::set_auto_eq_settings,
+            commands::recompute_auto_eq,
             commands::get_playlists,
             commands::create_playlist,
             commands::rename_playlist,
@@ -252,6 +279,12 @@ pub fn run() {
             commands::set_audio_settings,
             commands::list_output_devices,
             commands::set_viz_enabled,
+            headphones::get_headphone_settings,
+            headphones::set_headphone_settings,
+            headphones::set_headphone_bypass,
+            headphones::search_headphone_profiles,
+            headphones::download_headphone_profile,
+            headphones::import_headphone_profile,
             window::load_ui_state,
             window::save_ui_state,
             window::reveal_in_explorer,

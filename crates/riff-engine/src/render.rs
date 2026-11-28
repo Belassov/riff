@@ -13,7 +13,7 @@
 //! Transport: pause / seek fade the signal over 5 ms (seek = fade out old audio, flush, fade in
 //! new). While paused the renderer writes silence and stops consuming the ring.
 
-use crate::dsp::{DspChain, EqParams};
+use crate::dsp::{DspChain, EqParams, HpParams};
 use crate::pipeline::{AudioEvent, Marker, MarkerKind, OutCmd, Shared};
 use crossbeam_channel::Sender;
 use riff_core::now_ms;
@@ -100,6 +100,7 @@ pub(crate) struct RendererInit {
     pub rg: f32,
     pub volume: f32,
     pub eq: EqParams,
+    pub hp: HpParams,
 }
 
 impl Renderer {
@@ -128,7 +129,7 @@ impl Renderer {
             segs: [None; SEGS],
             notes: [None; NOTES],
             last_heard_audio: 0,
-            dsp: DspChain::new(i.rate, i.channels, i.rg, i.volume, i.eq),
+            dsp: DspChain::with_hp(i.rate, i.channels, i.rg, i.volume, i.eq, i.hp),
             viz: i.viz,
             last_exact: true,
         }
@@ -143,6 +144,8 @@ impl Renderer {
                 OutCmd::Volume(v) => self.dsp.set_volume(v),
                 OutCmd::Rg(g) => self.dsp.set_rg(g),
                 OutCmd::Eq(p) => self.dsp.set_eq(p),
+                OutCmd::Hp(p) => self.dsp.set_hp(p),
+                OutCmd::Corr(c) => self.dsp.set_corr(c),
             }
         }
     }
@@ -224,8 +227,10 @@ impl Renderer {
             }
             let _ = self.markers.pop();
             match m.kind {
-                MarkerKind::Start { seq, start_sec, rg } => {
+                MarkerKind::Start { seq, start_sec, rg, corr } => {
+                    // Per-track gain + auto-EQ switch on the boundary frame itself (gapless-safe).
                     self.dsp.set_rg(rg);
+                    self.dsp.set_corr(corr);
                     self.add_seg(SegRec { audio_at: self.audio_frames, seq, start_sec, epoch: m.epoch });
                     self.add_note(Note { at_audio: self.audio_frames, seq, epoch: m.epoch, kind: NoteKind::Heard });
                 }

@@ -16,6 +16,7 @@ src/
   albums.rs     album grouping (pure)
   covers.rs     art source selection, F2K custom covers index, thumbnails + disk cache
   loudness.rs   computed ReplayGain (fallback for files without RG tags): jobs, album gain, storage
+  autoeq.rs     per-album Auto-EQ: genre clusters, reference LTAS, tonal-balance curve fit, analysis jobs, overrides
   playlists.rs  playlist CRUD, auto playlists, M3U parse/format, auto-rule evaluation
   f2k.rs        one-time import from F2K Custom (playlists + EQ bindings + stylized covers)
   watch.rs      notify watcher on roots (2 s debounce) → incremental scan
@@ -45,6 +46,9 @@ cargo run --release -p riff-library --bin riff-scan -- --probe "E:\music\...\fil
 | `playlists` | `id` TEXT PK | `kind` normal/auto, `rule`, `eq_preset`, `position` (sidebar order). |
 | `playlist_items` | (`playlist_id`, `pos`) | → `track_id`. |
 | — | — | v2: `loudness_lufs`, `rg_calc_track_gain/peak`, `rg_calc_album_gain/peak`, `loudness_at` on `tracks` (computed loudness; NULL `loudness_at` = pending; reset when the file changes). |
+| — | — | v3: `spectrum` (31 × f32 LTAS blob), `spectrum_secs`, `spectrum_ver` on `tracks` (NULL/old version = pending; reset when the file changes). |
+| `album_eq` | `album_id` | computed Auto-EQ: `cluster`, album LTAS, `curve` (JSON, 100 %), `explain` (JSON: reference, deviation, reasons). Rebuilt by `recompute_auto_eq`. |
+| `eq_overrides` | (`kind`, `id`) | user Auto-EQ override per album/track (JSON `AutoEqOverride`). |
 | `waveforms` | `track_id` | `peaks` = little-endian f32 blob. Dropped when the file changes. |
 | `settings` | `key` | `roots` (JSON array), `custom_covers` ("0" = off, default on), `f2k_imported`, `auto_playlists_created`, any app key. |
 
@@ -138,6 +142,16 @@ Most files have no REPLAYGAIN_* tags. The glue's low-priority analyzer asks for 
 the engine's album measurement when the whole album was measured, otherwise the duration-weighted
 energy mean of all known track values incl. tagged ones). Snapshot / `resolve_source` use
 `COALESCE(tag, computed)` per field — tags always win. Files are never written.
+
+## Auto-EQ (per-album tonal balance)
+
+The same background pass also measures each file's long-term average spectrum (riff-engine
+`analysis.rs`, one decode for loudness + spectrum; jobs: `analysis_pending_albums` / `analysis_job`,
+storage `put_spectra`). `recompute_auto_eq` builds the album spectra, the reference (per-band median
+of the library, per genre cluster with ≥ 8 albums) and a gentle correction curve per album
+(dead zone 1 dB, ±4 dB cap, < 40 Hz / > 16 kHz and lossy low-pass ignored, preamp = −peak). See the
+module doc of `autoeq.rs`. `auto_eq_for(track, album)` is the resolver lookup (track override →
+album override → computed curve).
 
 ## Playlists
 

@@ -1,9 +1,12 @@
-//! Background loudness analysis → computed ReplayGain for files without RG tags.
+//! Background analysis pass: loudness (computed ReplayGain for files without RG tags) and the
+//! long-term average spectrum of every file (per-album Auto-EQ) — one decode per file.
 //!
 //! One low-priority thread (`riff-loudness`, Windows background mode = low CPU *and* I/O
 //! priority) works album by album: the playing album first, then albums of the playing
-//! context, then everything else in id order. State lives in the DB (`loudness_at`), so the
-//! pass is resumable and picks up new/changed files after every scan (`kick`).
+//! context, then everything else in id order. State lives in the DB (`loudness_at`,
+//! `spectrum_ver`), so the pass is resumable and picks up new/changed files after every scan
+//! (`kick`). Album Auto-EQ curves are recomputed from the stored spectra after the first album
+//! (usually the playing one), every [`CURVES_EVERY`] albums and at the end of the pass.
 //! Progress → `library:analyze` (throttled). The engine call sits behind [`measure_album`].
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,11 +14,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
-use riff_core::AnalyzeProgress;
-use riff_library::{LoudnessJob, TrackLoudness};
+use riff_core::{AnalyzePhase, AnalyzeProgress};
+use riff_library::{AnalysisJob, TrackLoudness, TrackSpectrum};
 use tauri::Emitter;
 
 use crate::state::AppState;
+
+// The library stores what the engine measures.
+const _: () = assert!(riff_engine::SPECTRUM_VERSION == riff_library::autoeq::SPECTRUM_VERSION);
+const _: () = assert!(riff_engine::SPECTRUM_BANDS == riff_library::autoeq::BANDS);
+
+/// Recompute the album curves after this many albums with new spectra (and at the end).
+const CURVES_EVERY: usize = 25;
 
 #[derive(Default)]
 pub struct Analyzer {
@@ -26,19 +36,37 @@ pub struct Analyzer {
     pub progress: Mutex<AnalyzeProgress>,
 }
 
-/// Engine adapter: measure every track of a job (+ the album over all of them).
-fn measure_album(job: &LoudnessJob) -> (Vec<Option<TrackLoudness>>, Option<TrackLoudness>) {
-    let items: Vec<riff_engine::LoudnessItem> = job
+/// What one album job measured.
+pub struct Measured {
+    /// Per job track (None = not requested or failed).
+    pub loudness: Vec<Option<TrackLoudness>>,
+    pub album: Option<TrackLoudness>,
+    pub spectra: Vec<Option<TrackSpectrum>>,
+}
+
+/// Engine adapter: measure every track of a job (loudness and/or spectrum, as each track needs).
+fn measure_album(job: &AnalysisJob) -> Measured {
+    let items: Vec<riff_engine::AnalysisItem> = job
         .tracks
         .iter()
-        .map(|t| riff_engine::LoudnessItem { path: t.path.clone(), start: t.cue_start.unwrap_or(0.0), end: t.cue_end })
+        .map(|t| riff_engine::AnalysisItem {
+            path: t.path.clone(),
+            start: t.cue_start.unwrap_or(0.0),
+            end: t.cue_end,
+            loudness: t.loudness,
+            spectrum: t.spectrum,
+        })
         .collect();
     let conv = |l: &riff_engine::Loudness| TrackLoudness { lufs: l.integrated_lufs, peak: l.true_peak };
-    match riff_engine::analyze_album_with(&items, &riff_engine::AnalyzeOpts { threads: 1, background: true }) {
-        Ok(a) => (a.tracks.iter().map(|t| t.as_ref().map(conv)).collect(), Some(conv(&a.album))),
+    match riff_engine::analyze_album_full_with(&items, &riff_engine::AnalyzeOpts { threads: 1, background: true }) {
+        Ok(a) => Measured {
+            loudness: a.loudness.iter().map(|t| t.as_ref().map(conv)).collect(),
+            album: a.album_loudness.as_ref().map(conv),
+            spectra: a.spectra.iter().map(|s| s.map(|s| TrackSpectrum { bands_db: s.bands_db, secs: s.secs })).collect(),
+        },
         Err(e) => {
-            log::warn!("loudness: album {} failed: {e:#}", job.album_id);
-            (vec![None; job.tracks.len()], None)
+            log::warn!("analysis: album {} failed: {e:#}", job.album_id);
+            Measured { loudness: vec![None; job.tracks.len()], album: None, spectra: vec![None; job.tracks.len()] }
         }
     }
 }
@@ -90,7 +118,7 @@ impl AppState {
     }
 
     /// Next album to analyse: playing album, then albums of the playing context, then the rest.
-    fn next_loudness_job(&self) -> Option<LoudnessJob> {
+    fn next_analysis_job(&self) -> Option<AnalysisJob> {
         let (cur, ctx) = {
             let s = self.last.lock();
             (s.track_id, s.context.as_ref().map(|c| c.track_ids.iter().take(500).copied().collect::<Vec<_>>()).unwrap_or_default())
@@ -102,14 +130,14 @@ impl AppState {
             }
             if let Ok(Some(album)) = self.lib.album_of(id) {
                 if seen.insert(album) {
-                    if let Ok(Some(job)) = self.lib.loudness_job(album) {
+                    if let Ok(Some(job)) = self.lib.analysis_job(album) {
                         return Some(job);
                     }
                 }
             }
         }
-        let albums = self.lib.loudness_pending_albums().ok()?;
-        albums.into_iter().find_map(|a| self.lib.loudness_job(a).ok().flatten())
+        let albums = self.lib.analysis_pending_albums().ok()?;
+        albums.into_iter().find_map(|a| self.lib.analysis_job(a).ok().flatten())
     }
 
     fn emit_analyze(&self, force: bool, last: &mut Instant) {
@@ -121,44 +149,90 @@ impl AppState {
         let _ = self.app.emit("library:analyze", &p);
     }
 
-    fn set_status(&self, running: bool, album: Option<String>) {
+    /// Fresh counters from the DB (+ running state / phase / album).
+    pub fn analyze_status(&self, running: bool, phase: AnalyzePhase, album: Option<String>) -> AnalyzeProgress {
         let (done, total) = self.lib.loudness_status().unwrap_or((0, 0));
-        *self.analyzer.progress.lock() = AnalyzeProgress { running, done, total, current_album: album };
+        let (spectra_done, spectra_total) = self.lib.spectrum_status().unwrap_or((0, 0));
+        let curves = self.lib.auto_eq_curve_count().unwrap_or(0);
+        AnalyzeProgress { running, done, total, current_album: album, phase, spectra_done, spectra_total, curves }
+    }
+
+    fn set_status(&self, running: bool, phase: AnalyzePhase, album: Option<String>) {
+        let p = self.analyze_status(running, phase, album);
+        *self.analyzer.progress.lock() = p;
+    }
+
+    /// Rebuild every album's Auto-EQ curve from the stored spectra (a few ms for 300 albums).
+    pub fn recompute_curves(&self) {
+        let t = Instant::now();
+        match self.lib.recompute_auto_eq() {
+            Ok(n) => log::info!("auto-eq: {n} album curves in {} ms", t.elapsed().as_millis()),
+            Err(e) => log::warn!("auto-eq: recompute failed: {e:#}"),
+        }
     }
 
     fn run_analysis_pass(self: &Arc<Self>) {
         let t0 = Instant::now();
         let mut last = Instant::now() - Duration::from_secs(1);
-        let mut albums = 0usize;
+        let (mut albums, mut spectra_albums, mut since_curves) = (0usize, 0usize, 0usize);
         // stay out of the way of startup (first paint, initial scan, cover thumbnails)
         let since = crate::logging::since_start_ms() as u64;
         if since < 15_000 {
             std::thread::sleep(Duration::from_millis(15_000 - since));
+        }
+        // spectra without curves yet (interrupted pass) or curves from an older algorithm version
+        if self.lib.auto_eq_curves_stale().unwrap_or(false) {
+            self.recompute_curves();
         }
         loop {
             // a scan competes for the same disk: let it finish first
             while self.scanning.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(500));
             }
-            let Some(job) = self.next_loudness_job() else { break };
+            let Some(job) = self.next_analysis_job() else { break };
             let name = self.lib.track(job.tracks[0].id).ok().flatten().map(|t| {
                 let who = if t.album_artist.is_empty() { t.artist } else { t.album_artist };
                 if who.is_empty() { t.album } else { format!("{who} — {}", t.album) }
             });
-            self.set_status(true, name);
+            self.set_status(true, AnalyzePhase::Tracks, name.clone());
             self.emit_analyze(albums == 0, &mut last);
-            let (tracks, album) = measure_album(&job);
-            let results: Vec<_> = job.tracks.iter().zip(tracks).map(|(t, l)| (t.id, l)).collect();
-            if let Err(e) = self.lib.put_loudness(job.album_id, &results, album) {
-                log::warn!("loudness: store album {}: {e:#}", job.album_id);
-                break; // DB trouble: stop this pass instead of spinning on the same album
+            let m = measure_album(&job);
+            let loud: Vec<_> =
+                job.tracks.iter().zip(&m.loudness).filter(|(t, _)| t.loudness).map(|(t, l)| (t.id, *l)).collect();
+            let spec: Vec<_> =
+                job.tracks.iter().zip(&m.spectra).filter(|(t, _)| t.spectrum).map(|(t, s)| (t.id, *s)).collect();
+            if !loud.is_empty() {
+                if let Err(e) = self.lib.put_loudness(job.album_id, &loud, m.album) {
+                    log::warn!("loudness: store album {}: {e:#}", job.album_id);
+                    break; // DB trouble: stop this pass instead of spinning on the same album
+                }
+            }
+            if !spec.is_empty() {
+                if let Err(e) = self.lib.put_spectra(&spec) {
+                    log::warn!("spectra: store album {}: {e:#}", job.album_id);
+                    break;
+                }
+                spectra_albums += 1;
+                since_curves += 1;
+                // the first album is usually the playing one: give it a curve right away
+                if spectra_albums == 1 || since_curves >= CURVES_EVERY {
+                    self.set_status(true, AnalyzePhase::Curves, name);
+                    self.emit_analyze(true, &mut last);
+                    self.recompute_curves();
+                    since_curves = 0;
+                }
             }
             albums += 1;
         }
-        self.set_status(false, None);
+        if since_curves > 0 {
+            self.set_status(true, AnalyzePhase::Curves, None);
+            self.emit_analyze(true, &mut last);
+            self.recompute_curves();
+        }
+        self.set_status(false, AnalyzePhase::Idle, None);
         self.emit_analyze(true, &mut last);
         if albums > 0 {
-            log::info!("loudness: {albums} albums analysed in {} s", t0.elapsed().as_secs());
+            log::info!("analysis: {albums} albums ({spectra_albums} with new spectra) in {} s", t0.elapsed().as_secs());
         }
     }
 }
@@ -166,7 +240,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riff_library::LoudnessTrack;
+    use riff_library::AnalysisTrack;
 
     /// 16-bit stereo PCM WAV, 1 kHz sine at amplitude `amp`.
     fn write_wav(path: &std::path::Path, secs: f64, amp: f32) {
@@ -202,17 +276,29 @@ mod tests {
         let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
         write_wav(&a, 3.0, 0.5);
         write_wav(&b, 3.0, 0.125);
-        let t = |id, p: &std::path::Path| LoudnessTrack { id, path: p.to_path_buf(), cue_start: None, cue_end: None, duration: 3.0 };
+        let t = |id, p: &std::path::Path, loudness, spectrum| AnalysisTrack {
+            id,
+            path: p.to_path_buf(),
+            cue_start: None,
+            cue_end: None,
+            duration: 3.0,
+            loudness,
+            spectrum,
+        };
         let missing = dir.join("nope.wav");
-        let job = LoudnessJob { album_id: 1, tracks: vec![t(1, &a), t(2, &b), t(3, &missing)] };
-        let (tracks, album) = measure_album(&job);
-        let la = tracks[0].unwrap().lufs;
-        let lb = tracks[1].unwrap().lufs;
+        let job = AnalysisJob { album_id: 1, tracks: vec![t(1, &a, true, true), t(2, &b, true, false), t(3, &missing, true, true)] };
+        let m = measure_album(&job);
+        let la = m.loudness[0].unwrap().lufs;
+        let lb = m.loudness[1].unwrap().lufs;
         assert!((la + 6.0).abs() < 0.5, "{la}");
         assert!((lb - la + 12.04).abs() < 0.5, "{lb}");
-        assert!(tracks[2].is_none(), "undecodable track → None, others still measured");
-        let al = album.unwrap().lufs;
+        assert!(m.loudness[2].is_none(), "undecodable track → None, others still measured");
+        let al = m.album.unwrap().lufs;
         assert!(al < la && al > lb, "{al}");
+        // spectrum only where asked: the 1 kHz sine sits in band 17 at ≈ −9 dBFS
+        let s = m.spectra[0].unwrap();
+        assert!((s.bands_db[17] + 9.0).abs() < 1.0, "{:?}", s.bands_db);
+        assert!(m.spectra[1].is_none() && m.spectra[2].is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -223,12 +309,16 @@ mod tests {
         let Some(dir) = std::env::var_os("RIFF_LOUDNESS_PROBE") else { return };
         let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "flac")).collect();
         files.sort();
-        let tracks: Vec<_> = files.iter().enumerate().map(|(i, p)| LoudnessTrack { id: i as i64, path: p.clone(), cue_start: None, cue_end: None, duration: 0.0 }).collect();
+        let tracks: Vec<_> = files
+            .iter()
+            .enumerate()
+            .map(|(i, p)| AnalysisTrack { id: i as i64, path: p.clone(), cue_start: None, cue_end: None, duration: 0.0, loudness: true, spectrum: true })
+            .collect();
         let n = tracks.len();
         let t0 = Instant::now();
-        let (r, album) = measure_album(&LoudnessJob { album_id: 0, tracks });
-        println!("{n} tracks in {:.1} s, album {:?}", t0.elapsed().as_secs_f64(), album);
-        for (p, l) in files.iter().zip(r) {
+        let m = measure_album(&AnalysisJob { album_id: 0, tracks });
+        println!("{n} tracks in {:.1} s, album {:?}", t0.elapsed().as_secs_f64(), m.album);
+        for (p, l) in files.iter().zip(m.loudness) {
             println!("  {:?} {:?}", p.file_name().unwrap(), l);
         }
     }

@@ -71,6 +71,9 @@ pub fn upsert_tracks(conn: &Connection, rows: &[TrackRow]) -> Result<(usize, usi
             loudness_at=CASE WHEN tracks.file_mtime=excluded.file_mtime AND tracks.file_size=excluded.file_size
                 AND tracks.cue_start IS excluded.cue_start AND tracks.cue_end IS excluded.cue_end
                 THEN tracks.loudness_at ELSE NULL END,
+            spectrum_ver=CASE WHEN tracks.file_mtime=excluded.file_mtime AND tracks.file_size=excluded.file_size
+                AND tracks.cue_start IS excluded.cue_start AND tracks.cue_end IS excluded.cue_end
+                THEN tracks.spectrum_ver ELSE NULL END,
             file_mtime=excluded.file_mtime, file_size=excluded.file_size, missing=0",
     )?;
     let mut wf = conn.prepare_cached("DELETE FROM waveforms WHERE track_id=?1")?;

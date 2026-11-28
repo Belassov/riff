@@ -11,6 +11,10 @@
 //! - `--warm size`: build custom-cover masters + thumbnails of every album at `size`.
 //! - `--find text`: print tracks whose title/artist/album/path contains text.
 //! - `--track id`: print one track + its details (raw tags).
+//! - `--analyze-spectra n` (feature `engine`): measure every pending track spectrum, n albums in
+//!   parallel (background priority). `--autoeq <filter>` (repeatable, `*` = all): recompute the
+//!   Auto-EQ curves and print albums whose "artist — title" contains the filter.
+//!   `cargo run --release -p riff-library --features engine --bin riff-scan -- - --no-scan --analyze-spectra 4 --autoeq metallica`
 
 use riff_library::{Library, LibraryPaths};
 use std::path::PathBuf;
@@ -19,7 +23,7 @@ use std::time::Instant;
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
-        eprintln!("usage: riff-scan <root|-> [--full] [--db <path>] [--import-f2k <path>] [--cover <key> <size>] [--cover-bench <n>] [--warm <size>] [--find <text>] [--track <id>] [--no-scan] | --probe <file>");
+        eprintln!("usage: riff-scan <root|-> [--full] [--db <path>] [--import-f2k <path>] [--cover <key> <size>] [--cover-bench <n>] [--warm <size>] [--find <text>] [--track <id>] [--no-scan] [--analyze-spectra <n>] [--autoeq <filter>]... | --probe <file>");
         std::process::exit(2);
     }
     if args[0] == "--probe" {
@@ -42,6 +46,8 @@ read in {:.2} ms", t.elapsed().as_secs_f64() * 1e3);
     let mut find: Option<String> = None;
     let mut track: Option<i64> = None;
     let mut warm_size: Option<u32> = None;
+    let mut spectra_workers: Option<usize> = None;
+    let mut autoeq: Vec<String> = Vec::new();
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -74,6 +80,14 @@ read in {:.2} ms", t.elapsed().as_secs_f64() * 1e3);
             "--track" => {
                 i += 1;
                 track = Some(args[i].parse()?);
+            }
+            "--analyze-spectra" => {
+                i += 1;
+                spectra_workers = Some(args[i].parse()?);
+            }
+            "--autoeq" => {
+                i += 1;
+                autoeq.push(args[i].to_lowercase());
             }
             a => anyhow::bail!("unknown argument {a}"),
         }
@@ -247,6 +261,116 @@ read in {:.2} ms", t.elapsed().as_secs_f64() * 1e3);
         let d = lib.track_details(id)?;
         println!("{}", serde_json::to_string_pretty(&d)?);
         println!("source: {:?}", lib.resolve_source(id)?);
+    }
+
+    if let Some(n) = spectra_workers {
+        analyze_spectra(&lib, n)?;
+    }
+    if !autoeq.is_empty() {
+        print_autoeq(&lib, &autoeq)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "engine")]
+fn analyze_spectra(lib: &Library, workers: usize) -> anyhow::Result<()> {
+    use rayon::prelude::*;
+    use riff_library::TrackSpectrum;
+    assert_eq!(riff_engine::SPECTRUM_VERSION, riff_library::autoeq::SPECTRUM_VERSION);
+    let albums = lib.analysis_pending_albums()?;
+    let jobs: Vec<_> = albums.into_iter().filter_map(|a| lib.analysis_job(a).ok().flatten()).collect();
+    let jobs: Vec<_> = jobs.into_iter().filter(|j| j.tracks.iter().any(|t| t.spectrum)).collect();
+    let total: usize = jobs.iter().map(|j| j.tracks.iter().filter(|t| t.spectrum).count()).sum();
+    println!("spectra: {} albums, {total} tracks pending", jobs.len());
+    let t0 = Instant::now();
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(workers.max(1)).build()?;
+    pool.install(|| {
+        jobs.par_iter().for_each(|job| {
+            let tracks: Vec<_> = job.tracks.iter().filter(|t| t.spectrum).collect();
+            let items: Vec<riff_engine::AnalysisItem> = tracks
+                .iter()
+                .map(|t| riff_engine::AnalysisItem {
+                    path: t.path.clone(),
+                    start: t.cue_start.unwrap_or(0.0),
+                    end: t.cue_end,
+                    loudness: false,
+                    spectrum: true,
+                })
+                .collect();
+            // RIFF_FG=1: normal priority (background mode starves while the machine is busy)
+            let opts = riff_engine::AnalyzeOpts { threads: 1, background: std::env::var_os("RIFF_FG").is_none() };
+            let spectra = match riff_engine::analyze_album_full_with(&items, &opts) {
+                Ok(a) => a.spectra,
+                Err(e) => {
+                    eprintln!("  album {} failed: {e:#}", job.album_id);
+                    vec![None; items.len()]
+                }
+            };
+            let res: Vec<_> = tracks
+                .iter()
+                .zip(spectra)
+                .map(|(t, s)| (t.id, s.map(|s| TrackSpectrum { bands_db: s.bands_db, secs: s.secs })))
+                .collect();
+            if let Err(e) = lib.put_spectra(&res) {
+                eprintln!("  store album {}: {e:#}", job.album_id);
+            }
+            let d = done.fetch_add(res.len(), std::sync::atomic::Ordering::Relaxed) + res.len();
+            let el = t0.elapsed().as_secs_f64();
+            eprintln!("  {d}/{total} tracks, {el:.0} s ({:.2} s/track)", el / d as f64);
+        })
+    });
+    println!("spectra done in {:.0} s", t0.elapsed().as_secs_f64());
+    Ok(())
+}
+
+#[cfg(not(feature = "engine"))]
+fn analyze_spectra(_: &Library, _: usize) -> anyhow::Result<()> {
+    anyhow::bail!("--analyze-spectra needs `--features engine`")
+}
+
+fn print_autoeq(lib: &Library, filters: &[String]) -> anyhow::Result<()> {
+    let t = Instant::now();
+    let n = lib.recompute_auto_eq()?;
+    println!("auto-eq: {n} album curves in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+    let snap = lib.snapshot()?;
+    let fmt = |v: &[f32]| v.iter().map(|x| format!("{x:+5.1}")).collect::<Vec<_>>().join(" ");
+    println!("{:<58} {:<12}   31    62   125   250   500    1k    2k    4k    8k   16k | pre", "album", "cluster");
+    let mut maxes = Vec::new();
+    for a in &snap.albums {
+        let name = format!("{} — {}", a.artist, a.title);
+        let info = lib.album_auto_eq(a.id, 1.0)?;
+        if let Some(c) = &info.auto {
+            maxes.push(c.bands_db.iter().fold(0f32, |m, v| m.max(v.abs())));
+        }
+        if !filters.iter().any(|f| f == "*" || name.to_lowercase().contains(f.as_str())) {
+            continue;
+        }
+        let (cl, mismatch) = lib.album_eq_debug(a.id)?;
+        let cl = cl.map(|c| c.label()).unwrap_or("—");
+        let short: String = name.chars().take(57).collect();
+        match &info.auto {
+            Some(c) => {
+                println!("{short:<58} {:<12} {} | {:+.1}", cl.chars().take(12).collect::<String>(), fmt(&c.bands_db), c.preamp_db);
+                println!("{:<58} {:<12} {}   dev (rms {mismatch:.1})", "", "", fmt(&info.deviation_db));
+                println!("{:<58} {} · {}", "", info.reasons.join(", "), info.reference);
+            }
+            None => println!("{short:<58} (no curve: {}/{} tracks analysed)", info.tracks_analyzed, info.tracks_total),
+        }
+    }
+    if !maxes.is_empty() {
+        maxes.sort_by(|a, b| a.total_cmp(b));
+        let q = |p: f64| maxes[((maxes.len() - 1) as f64 * p) as usize];
+        let flat = maxes.iter().filter(|m| **m == 0.0).count();
+        println!(
+            "max |band| over {} albums: flat {flat}, p25 {:.1}, median {:.1}, p75 {:.1}, p90 {:.1}, max {:.1} dB",
+            maxes.len(),
+            q(0.25),
+            q(0.5),
+            q(0.75),
+            q(0.9),
+            q(1.0)
+        );
     }
     Ok(())
 }

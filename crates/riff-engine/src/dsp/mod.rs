@@ -1,20 +1,24 @@
 //! DSP: everything between decoded samples and the device sample format.
 //!
 //! Order (applied per frame in the output thread, see `render.rs`):
-//!   ReplayGain gain → 10-band EQ (+ preamp) → volume → soft limiter (only when boost is possible)
-//!   → transport fade (pause/seek) → convert/dither to the device format.
-//! All scalar gains (RG × EQ preamp × volume) are merged into one value ramped over ~10 ms, EQ
-//! coefficient changes are crossfaded over ~10 ms and EQ on/off is a 10 ms wet/dry ramp, so no
-//! parameter change can click. When every stage is unity the chain is skipped entirely — that is
-//! what keeps exclusive mode bit-perfect.
+//!   ReplayGain gain → headphone correction (parametric) → per-track auto-EQ (10-band) → user
+//!   10-band EQ (+ preamp) → volume → soft limiter (only when boost is possible) → transport fade
+//!   (pause/seek) → convert/dither to the device format.
+//! All scalar gains (RG × correction headroom × EQ preamp × volume) are merged into one value
+//! ramped over ~10 ms; every filter stage crossfades coefficient changes over ~10 ms and turns
+//! on/off with a 10 ms wet/dry ramp, so no parameter change can click. When every stage is unity
+//! the chain is skipped entirely — that is what keeps exclusive mode bit-perfect.
 
 pub mod chain;
 pub mod convert;
 pub mod eq;
+pub mod headphone;
 
 pub use chain::DspChain;
 pub use convert::{Converter, SampleFormat};
 pub use eq::{EqParams, EQ_FREQS, EQ_PRESETS};
+pub use headphone::{parse_apo, parse_autoeq_csv, AutoEq, HpParams, TrackCorr};
+pub use riff_core::{ParametricEq, PeqFilter, PeqKind};
 
 use riff_core::ReplayGainMode;
 

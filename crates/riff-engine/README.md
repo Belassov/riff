@@ -63,8 +63,9 @@ Exclusive reopen retries `AUDCLNT_E_DEVICE_IN_USE` briefly (driver still releasi
 
 ## DSP order (output thread, per frame)
 
-ReplayGain (track/album/auto, preamp, prevent-clip via peak) → 10-band EQ (RBJ peaking, Q 1.41,
-31 Hz–16 kHz, f64) + preamp → volume (cubic taper, 0.5 ≈ −18 dB) → soft limiter (only if boost is
+ReplayGain (track/album/auto, preamp, prevent-clip via peak) → headphone correction (parametric,
+≤ 16 RBJ peaking/shelf biquads) → per-track album auto-EQ (10 peaking bands at the EQ frequencies)
+→ 10-band EQ (RBJ peaking, Q 1.41, 31 Hz–16 kHz, f64) + preamp → volume (cubic taper, 0.5 ≈ −18 dB) → soft limiter (only if boost is
 possible, transparent below −1 dBFS) → transport fade → f32 / int conversion (TPDF dither only for
 16-bit and only when processed; silence is never dithered). All parameter changes ramp over ~10 ms. When all stages are unity
 the chain is skipped → exclusive mode is bit-perfect (`OutputInfo.bitPerfect`; also requires the
@@ -85,6 +86,27 @@ Blackman-Harris² filter, even length so the delay trim is sample exact), others
 (256 taps). 44.1k → 192k costs ≈ 0.15 % of one core (was ≈ 2.8 % with the sinc path).
 
 EQ presets/frequencies mirror `src/lib/eq.ts` (`src/dsp/eq.rs`).
+
+## Headphone correction + per-track auto-EQ (`src/dsp/headphone.rs`)
+
+- `Player::set_headphone_eq(Option<ParametricEq>)` + `set_headphone_strength(strength, bass_strength)`:
+  `strength` scales every filter gain, `bass_strength` additionally scales filters < 200 Hz.
+  `ParametricEq { preamp_db, filters: [PeqFilter { kind: Peaking|LowShelf|HighShelf, freq_hz, q, gain_db }] }`
+  (riff-core model). Profiles: `parse_apo` reads AutoEQ `ParametricEQ.txt` / Equalizer APO configs
+  (PK/PEQ, LS/LSC/LSQ, HS/HSC/HSQ, `Q`, `BW Oct`, shelf `S`, `LS 6dB`/`12dB`; OFF and other filter
+  types skipped); `parse_autoeq_csv` thins an AutoEQ results CSV to ≤ ~200 points for the UI graph.
+  Bundled: `BUNDLED` (`profiles/`): DT 770 PRO (oratory1990, default) and DT 770 PRO 250 Ω (crinacle).
+- Per-track auto-EQ: `TrackSource::auto_eq: Option<AutoEq { bands_db: [f32; 10], preamp_db }>`,
+  `Player::set_auto_eq_enabled(bool)` (default on) / `set_auto_eq_strength(0..1)` (default 1).
+  The controller turns it into a `TrackCorr` (10 biquads + headroom) that rides in the `Start`
+  marker next to the RG gain → it switches on the exact boundary frame (gapless / CUE / crossfade
+  safe) and is refreshed when the track is heard (settings changed after splice).
+- Headroom: the controller evaluates the summed headphone + auto-EQ response on a dense log grid
+  (20 Hz–20 kHz) and pre-attenuates by its max boost (`TrackCorr::headroom_db`, merged into the gain
+  ramp); `AutoEq::preamp_db` applies only when lower. The soft limiter stays as a safety net (only
+  user-EQ / RG / preamp boosts engage it). Any active correction → `bitPerfect = false`.
+- Each filter stage crossfades coefficient changes over ~10 ms and fades in/out with a wet/dry ramp
+  (A/B toggles and strength drags are click-free); no allocation on the audio thread.
 
 ## Decoding
 
@@ -109,7 +131,10 @@ in ~5 kHz windows, no DSD→PCM), ~0.1 s for a 280 MB DSD128 file; other ffmpeg 
 cargo run -p riff-engine --release --bin riff-play -- <file> [--start s] [--end s] [--exclusive]
           [--device <substring>] [--volume 0..1] [--seconds N] [--null [--rate R]] [--peaks]
 cargo run -p riff-engine --release --bin riff-play -- --list-devices
+cargo run -p riff-engine --bin riff-play -- --hp-profile dt770 [--hp-strength 0.7] [--hp-bass 0.5] [--rate 48000]
 ```
+`--hp-profile <ParametricEQ.txt | dt770>` prints the filters, the effective correction curve and the
+automatic headroom; together with a file it also plays through the correction.
 
 ## Tests
 

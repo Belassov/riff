@@ -28,7 +28,8 @@
 
 use crate::decode::{open_decoder, SourceInfo};
 use crate::decoder_thread::{self, DecCmd, DecMsg, Item, TargetFormat};
-use crate::dsp::{replaygain_gain, volume_gain, EqParams, RgInfo};
+use crate::dsp::headphone::{correction, scaled_filters};
+use crate::dsp::{replaygain_gain, volume_gain, AutoEq, EqParams, HpParams, ParametricEq, PeqFilter, RgInfo, TrackCorr};
 use crate::output::{self, choose_exclusive_rate, OpenRequest, OpenedFormat, OutputBackend, OutputStream};
 use crate::pipeline::{AudioEvent, Marker, OutCmd, Shared, CTL_CAP, MARKER_CAP, RING_SECONDS};
 use crate::render::{Renderer, RendererInit};
@@ -62,6 +63,9 @@ pub struct TrackSource {
     pub duration: f64,
     /// Album identity: consecutive tracks of one album are never crossfaded.
     pub album_id: Option<i64>,
+    /// Per-track (album) auto-EQ curve; switched exactly at the audible boundary like ReplayGain.
+    /// Scaled by `Player::set_auto_eq_strength`, bypassed by `set_auto_eq_enabled(false)`.
+    pub auto_eq: Option<AutoEq>,
 }
 
 pub trait TrackResolver: Send + Sync {
@@ -114,6 +118,10 @@ enum Cmd {
     PlayNext(Vec<TrackId>),
     Enqueue(Vec<TrackId>),
     Eq(EqState),
+    Headphone(Option<ParametricEq>),
+    HeadphoneStrength(f32, f32),
+    AutoEqEnabled(bool),
+    AutoEqStrength(f32),
     Audio(AudioSettings),
     Viz(bool),
     Restore(PlayerState),
@@ -196,6 +204,11 @@ impl Player {
                     backend: opts.backend,
                     st: PlayerState::default(),
                     eq: opts.eq,
+                    hp: None,
+                    hp_strength: 1.0,
+                    hp_bass: 1.0,
+                    auto_on: true,
+                    auto_strength: 1.0,
                     audio: opts.audio,
                     order: Vec::new(),
                     order_pos: 0,
@@ -315,6 +328,24 @@ impl Player {
     pub fn set_eq(&self, eq: EqState) {
         self.send(Cmd::Eq(eq))
     }
+    /// Headphone correction profile (`None` = off). Applied per channel after ReplayGain, before
+    /// the auto-EQ and the user EQ; coefficient changes are crossfaded (A/B toggles are click-free).
+    pub fn set_headphone_eq(&self, eq: Option<ParametricEq>) {
+        self.send(Cmd::Headphone(eq))
+    }
+    /// `strength` 0..1 scales every headphone filter gain; `bass_strength` 0..1 additionally scales
+    /// filters below 200 Hz (keep some of the headphone's own bass). Defaults 1.0 / 1.0.
+    pub fn set_headphone_strength(&self, strength: f32, bass_strength: f32) {
+        self.send(Cmd::HeadphoneStrength(strength, bass_strength))
+    }
+    /// Per-track auto-EQ (`TrackSource::auto_eq`) on/off. Default on.
+    pub fn set_auto_eq_enabled(&self, on: bool) {
+        self.send(Cmd::AutoEqEnabled(on))
+    }
+    /// Per-track auto-EQ strength 0..1 (scales the band gains). Default 1.0.
+    pub fn set_auto_eq_strength(&self, strength: f32) {
+        self.send(Cmd::AutoEqStrength(strength))
+    }
     /// Re-opens the output if device or mode changed.
     pub fn set_audio_settings(&self, s: AudioSettings) {
         self.send(Cmd::Audio(s))
@@ -375,6 +406,12 @@ struct Ctl {
     backend: OutputBackend,
     st: PlayerState,
     eq: EqState,
+    /// Headphone correction profile + strength / bass strength.
+    hp: Option<ParametricEq>,
+    hp_strength: f32,
+    hp_bass: f32,
+    auto_on: bool,
+    auto_strength: f32,
     audio: AudioSettings,
     order: Vec<usize>,
     order_pos: usize,
@@ -499,6 +536,40 @@ impl Ctl {
         self.eq.enabled && (self.eq.preamp != 0.0 || self.eq.bands.iter().any(|b| *b != 0.0))
     }
 
+    /// Effective headphone filters (strength-scaled); empty when off.
+    fn hp_filters(&self) -> Vec<PeqFilter> {
+        self.hp.as_ref().map_or_else(Vec::new, |eq| scaled_filters(eq, self.hp_strength, self.hp_bass))
+    }
+
+    fn out_rate(&self) -> f64 {
+        self.out.as_ref().map_or(48000.0, |o| o.fmt.rate as f64)
+    }
+
+    fn hp_params(&self, fs: f64) -> HpParams {
+        HpParams::from_filters(&self.hp_filters(), fs)
+    }
+
+    fn auto_of<'a>(&self, src: &'a TrackSource) -> Option<(&'a AutoEq, f32)> {
+        src.auto_eq.as_ref().filter(|_| self.auto_on && self.auto_strength > 0.0).map(|a| (a, self.auto_strength))
+    }
+
+    /// Auto-EQ bank + combined headroom for `src` at the current device rate.
+    fn corr(&self, src: &TrackSource) -> TrackCorr {
+        let fs = self.out_rate();
+        let hp = self.hp_params(fs);
+        let auto = self.auto_of(src);
+        if hp.is_flat() && auto.is_none() {
+            return TrackCorr::OFF;
+        }
+        correction(&hp, auto, fs)
+    }
+
+    /// Any correction stage audible for `src` (→ not bit-perfect).
+    fn corr_effective(&self, src: &TrackSource) -> bool {
+        let hp_on = self.hp_filters().iter().any(|f| f.gain_db.abs() >= 1e-6);
+        hp_on || self.auto_of(src).is_some_and(|(a, _)| a.bands_db.iter().any(|b| b.abs() >= 1e-6) || a.preamp_db < 0.0)
+    }
+
     fn rg_gain(&self, src: &TrackSource) -> f32 {
         let rg = RgInfo {
             track_gain: src.rg_track_gain,
@@ -523,6 +594,7 @@ impl Ctl {
             start: e.src.cue_start.unwrap_or(0.0),
             end: e.src.cue_end,
             rg: self.rg_gain(&e.src),
+            corr: self.corr(&e.src),
             album: e.src.album_id,
         }
     }
@@ -539,6 +611,7 @@ impl Ctl {
                     // must hold every source bit.
                     && info.bits.is_none_or(|b| b <= o.fmt.sample.valid_bits().min(24))
                     && !self.eq_effective()
+                    && !self.corr_effective(&c.src)
                     && self.rg_gain(&c.src) == 1.0
                     && volume_gain(self.st.volume, self.st.muted) == 1.0
             }
@@ -757,6 +830,7 @@ impl Ctl {
         let mut stash: Option<(Producer<f32>, Producer<Marker>, rtrb::Consumer<f32>)> = None;
         let volume = volume_gain(self.st.volume, self.st.muted);
         let eq = self.eq.clone();
+        let hp_filters = self.hp_filters();
         let shared = self.view.shared.clone();
         let events = self.audio_tx.clone();
         let mut make = |fmt: &OpenedFormat| -> Renderer {
@@ -777,6 +851,7 @@ impl Ctl {
                 rg: 1.0,
                 volume,
                 eq: EqParams::from_state(&eq, fmt.rate),
+                hp: HpParams::from_filters(&hp_filters, fmt.rate as f64),
             })
         };
         let stream = output::open(&self.backend, &req, &mut make, self.fault_tx.clone())?;
@@ -955,8 +1030,8 @@ impl Ctl {
                     self.st.position = 0.0;
                     let t = e.track_id;
                     self.cur = Some(e);
-                    // Its Start marker carried the RG computed at splice time; settings may have
-                    // changed since (preamp slider) → re-send the current value.
+                    // Its Start marker carried the RG / correction computed at splice time; settings
+                    // may have changed since (preamp slider, headphone strength) → re-send them.
                     self.refresh_rg();
                     self.emit(PlayerEvent::TrackStarted(t));
                     self.emit_state();
@@ -1207,6 +1282,23 @@ impl Ctl {
                 }
                 self.emit_state();
             }
+            Cmd::Headphone(eq) => {
+                self.hp = eq.filter(|e| !e.filters.is_empty());
+                self.refresh_corr();
+            }
+            Cmd::HeadphoneStrength(s, b) => {
+                self.hp_strength = if s.is_finite() { s.clamp(0.0, 1.0) } else { 1.0 };
+                self.hp_bass = if b.is_finite() { b.clamp(0.0, 1.0) } else { 1.0 };
+                self.refresh_corr();
+            }
+            Cmd::AutoEqEnabled(on) => {
+                self.auto_on = on;
+                self.refresh_corr();
+            }
+            Cmd::AutoEqStrength(s) => {
+                self.auto_strength = if s.is_finite() { s.clamp(0.0, 1.0) } else { 1.0 };
+                self.refresh_corr();
+            }
             Cmd::Audio(s) => {
                 let old = std::mem::replace(&mut self.audio, s.clone());
                 *self.view.audio.lock() = s.clone();
@@ -1267,8 +1359,22 @@ impl Ctl {
     fn refresh_rg(&mut self) {
         if let Some(c) = self.cur.as_ref() {
             let g = self.rg_gain(&c.src);
+            let corr = self.corr(&c.src);
             self.out_cmd(OutCmd::Rg(g));
+            self.out_cmd(OutCmd::Corr(corr));
         }
+    }
+
+    /// Headphone / auto-EQ settings changed: new headphone bank + the playing track's correction
+    /// (both in one renderer drain → consistent headroom), re-announce the next track.
+    fn refresh_corr(&mut self) {
+        if self.out.is_some() {
+            let hp = self.hp_params(self.out_rate());
+            self.out_cmd(OutCmd::Hp(hp));
+        }
+        self.refresh_rg();
+        self.announce_next();
+        self.emit_state();
     }
 
     fn seek(&mut self, s: f64) {

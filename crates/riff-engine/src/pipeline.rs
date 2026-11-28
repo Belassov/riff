@@ -10,7 +10,8 @@
 //!
 //! Samples in the ring are already in device format (rate + channel count), so the output thread
 //! only runs DSP. *Markers* are positioned by absolute sample index (`at`) in the producer stream:
-//! - `Start` — a new segment (track) begins at `at`: carries seq, its source start second and RG.
+//! - `Start` — a new segment (track) begins at `at`: carries seq, its source start second, RG and
+//!   the per-track correction (auto-EQ + headroom) — all switch exactly at the boundary.
 //! - `Eos`   — the stream ends at `at` (nothing follows until a new epoch).
 //!
 //! Flushing (seek / new track) uses *epochs*: the controller bumps the epoch and sends
@@ -19,12 +20,13 @@
 //! renderer discards samples up to that marker; samples it sees before the marker shows up are
 //! stale by construction (the marker is committed before the samples that follow it).
 
-use crate::dsp::EqParams;
+use crate::dsp::{EqParams, HpParams, TrackCorr};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(clippy::large_enum_variant)] // heap-free by design (~450 B, 64 slots)
 pub(crate) enum MarkerKind {
-    Start { seq: u64, start_sec: f64, rg: f32 },
+    Start { seq: u64, start_sec: f64, rg: f32, corr: TrackCorr },
     Eos { seq: u64 },
 }
 
@@ -38,7 +40,7 @@ pub(crate) struct Marker {
 
 /// Controller → renderer commands. Plain data (no heap) so the audio thread never frees memory.
 #[derive(Debug, Clone, Copy)]
-#[allow(clippy::large_enum_variant)] // must stay heap-free (audio thread); ~400 B per slot is fine
+#[allow(clippy::large_enum_variant)] // must stay heap-free (audio thread); ≤ ~900 B per slot is fine
 pub(crate) enum OutCmd {
     Play,
     Pause,
@@ -46,6 +48,10 @@ pub(crate) enum OutCmd {
     Volume(f32),
     Rg(f32),
     Eq(EqParams),
+    /// Headphone correction (global).
+    Hp(HpParams),
+    /// Current track's auto-EQ + combined headroom (settings change / refresh when heard).
+    Corr(TrackCorr),
 }
 
 /// Renderer → controller notifications (sent with `try_send` on a bounded channel).

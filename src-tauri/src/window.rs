@@ -195,6 +195,9 @@ fn read_window_file() -> Option<WindowGeom> {
 }
 
 fn update_window_file(f: impl FnOnce(&mut WindowGeom)) {
+    if crate::testmode::enabled() {
+        return; // test instances never persist window geometry
+    }
     let prev = read_window_file();
     let mut g = prev.unwrap_or_default();
     f(&mut g);

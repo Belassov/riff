@@ -7,6 +7,7 @@
 //!   audio.json          AudioSettings + EqState + last PlayerState (session restore)
 //!   covers/             cached cover thumbnails (webp/jpg) keyed by cover key + size
 //!   custom_covers/      optional stylized covers imported from F2K (album_covers/, artist_covers/)
+//!   headphones/         AutoEQ index cache (index.md) + downloaded headphone profiles (profiles/*.json)
 
 use std::path::PathBuf;
 
@@ -30,3 +31,5 @@ pub fn ui_state_file() -> PathBuf { data_dir().join("ui.json") }
 pub fn audio_state_file() -> PathBuf { data_dir().join("audio.json") }
 pub fn covers_cache_dir() -> PathBuf { data_dir().join("covers") }
 pub fn custom_covers_dir() -> PathBuf { data_dir().join("custom_covers") }
+/// Headphone correction: AutoEQ index cache + downloaded profiles.
+pub fn headphones_dir() -> PathBuf { data_dir().join("headphones") }

@@ -60,6 +60,48 @@ impl Biquad {
         }
     }
 
+    /// RBJ low shelf (Q form, as Equalizer APO's `LSC … Q`). `gain_db` is the shelf level.
+    pub fn low_shelf(f0: f64, gain_db: f64, q: f64, fs: f64) -> Biquad {
+        Self::shelf(f0, gain_db, q, fs, false)
+    }
+
+    /// RBJ high shelf (Q form, as Equalizer APO's `HSC … Q`).
+    pub fn high_shelf(f0: f64, gain_db: f64, q: f64, fs: f64) -> Biquad {
+        Self::shelf(f0, gain_db, q, fs, true)
+    }
+
+    fn shelf(f0: f64, gain_db: f64, q: f64, fs: f64, high: bool) -> Biquad {
+        if gain_db.abs() < 1e-6 {
+            return Self::IDENTITY;
+        }
+        let f0 = f0.min(fs * 0.45);
+        let a = 10f64.powf(gain_db / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * f0 / fs;
+        let (sn, cs) = w0.sin_cos();
+        let alpha = sn / (2.0 * q.max(0.05));
+        let k = 2.0 * a.sqrt() * alpha;
+        let (b0, b1, b2, a0, a1, a2) = if high {
+            (
+                a * ((a + 1.0) + (a - 1.0) * cs + k),
+                -2.0 * a * ((a - 1.0) + (a + 1.0) * cs),
+                a * ((a + 1.0) + (a - 1.0) * cs - k),
+                (a + 1.0) - (a - 1.0) * cs + k,
+                2.0 * ((a - 1.0) - (a + 1.0) * cs),
+                (a + 1.0) - (a - 1.0) * cs - k,
+            )
+        } else {
+            (
+                a * ((a + 1.0) - (a - 1.0) * cs + k),
+                2.0 * a * ((a - 1.0) - (a + 1.0) * cs),
+                a * ((a + 1.0) - (a - 1.0) * cs - k),
+                (a + 1.0) + (a - 1.0) * cs + k,
+                -2.0 * ((a - 1.0) + (a + 1.0) * cs),
+                (a + 1.0) + (a - 1.0) * cs - k,
+            )
+        };
+        Biquad { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+    }
+
     pub fn is_identity(&self) -> bool {
         *self == Self::IDENTITY
     }
@@ -115,22 +157,25 @@ impl EqParams {
 
 pub const MAX_CH: usize = 8;
 
-/// A bank of 10 biquads with per-channel state.
+/// A bank of `N` biquads in series with per-channel state (identity sections are skipped).
 #[derive(Clone, Copy)]
-pub struct EqBank {
-    pub coeffs: [Biquad; 10],
-    state: [[[f64; 2]; 10]; MAX_CH],
+pub struct FilterBank<const N: usize> {
+    pub coeffs: [Biquad; N],
+    state: [[[f64; 2]; N]; MAX_CH],
 }
 
-impl Default for EqBank {
+/// The 10-band graphic EQ bank (user EQ, per-track auto-EQ).
+pub type EqBank = FilterBank<10>;
+
+impl<const N: usize> Default for FilterBank<N> {
     fn default() -> Self {
-        EqBank { coeffs: [Biquad::IDENTITY; 10], state: [[[0.0; 2]; 10]; MAX_CH] }
+        FilterBank { coeffs: [Biquad::IDENTITY; N], state: [[[0.0; 2]; N]; MAX_CH] }
     }
 }
 
-impl EqBank {
+impl<const N: usize> FilterBank<N> {
     pub fn reset(&mut self) {
-        self.state = [[[0.0; 2]; 10]; MAX_CH];
+        self.state = [[[0.0; 2]; N]; MAX_CH];
     }
 
     #[inline]
@@ -191,6 +236,36 @@ mod tests {
         }
         let db = 20.0 * (peak / 0.25).log10();
         assert!((db - 6.0).abs() < 0.5, "{db}");
+    }
+
+    #[test]
+    fn shelves_reach_their_level() {
+        for &fs in &[44100.0, 48000.0, 192000.0] {
+            for &g in &[-6.0, -3.0, 4.0, 8.0] {
+                let ls = Biquad::low_shelf(105.0, g, 0.7, fs);
+                // RBJ shelf: half the gain (in dB) at f0, full gain far below, 0 dB far above.
+                assert!((ls.magnitude_db(105.0, fs) - g / 2.0).abs() < 0.3, "ls f0 fs={fs} g={g}");
+                assert!((ls.magnitude_db(10.0, fs) - g).abs() < 0.3, "ls low fs={fs} g={g}");
+                assert!(ls.magnitude_db(5000.0, fs).abs() < 0.1, "ls high fs={fs} g={g}");
+                let hs = Biquad::high_shelf(10000.0, g, 0.7, fs);
+                assert!((hs.magnitude_db(10000.0, fs) - g / 2.0).abs() < 0.3, "hs f0 fs={fs} g={g}");
+                assert!(hs.magnitude_db(200.0, fs).abs() < 0.1, "hs low fs={fs} g={g}");
+                if fs > 90000.0 {
+                    assert!((hs.magnitude_db(40000.0, fs) - g).abs() < 0.3, "hs top fs={fs} g={g}");
+                }
+            }
+        }
+        assert!(Biquad::low_shelf(100.0, 0.0, 0.7, 48000.0).is_identity());
+    }
+
+    #[test]
+    fn peaking_arbitrary_q_within_tolerance() {
+        for &(f, q) in &[(45.0, 1.74), (119.0, 5.83), (3684.0, 2.88), (9561.0, 1.86)] {
+            for &g in &[-4.2, 6.8] {
+                let b = Biquad::peaking(f, g, q, 48000.0);
+                assert!((b.magnitude_db(f, 48000.0) - g).abs() < 0.3, "f={f} q={q} g={g}");
+            }
+        }
     }
 
     #[test]

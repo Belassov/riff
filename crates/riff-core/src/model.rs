@@ -284,9 +284,22 @@ pub struct LibraryPatch {
     pub tracks: Vec<Track>,
 }
 
-/// Background loudness analysis (computed ReplayGain) progress — `library:analyze` event.
+/// Phase of the background analysis pass.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AnalyzePhase {
+    #[default]
+    Idle,
+    /// Decoding albums: loudness (files without RG tags) + spectrum (every file).
+    Tracks,
+    /// Computing the library reference and the per-album Auto-EQ curves.
+    Curves,
+}
+
+/// Background analysis progress — `library:analyze` event: loudness (computed ReplayGain) and
+/// spectra (per-album Auto-EQ), both done in one decode per file.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AnalyzeProgress {
     pub running: bool,
     /// Tracks analysed / tracks that need analysis (in-library files without ReplayGain tags).
@@ -294,6 +307,163 @@ pub struct AnalyzeProgress {
     pub total: u64,
     /// Album being analysed (null when idle).
     pub current_album: Option<String>,
+    pub phase: AnalyzePhase,
+    /// In-library tracks with a current spectrum / all in-library tracks.
+    pub spectra_done: u64,
+    pub spectra_total: u64,
+    /// Albums that have an Auto-EQ curve (after the last curve pass).
+    pub curves: u64,
+}
+
+/// Auto-EQ mode: off, preset by playlist (`Playlist::eq_preset`, UI side), or per-album tonal
+/// balance correction (backend: `TrackSource.auto_eq`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoEqMode {
+    #[default]
+    Off,
+    Playlist,
+    Album,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutoEqSettings {
+    pub mode: AutoEqMode,
+    /// 0..1 — scales the album correction curves (default 0.6).
+    pub strength: f32,
+}
+
+impl Default for AutoEqSettings {
+    fn default() -> Self {
+        Self { mode: AutoEqMode::Off, strength: 0.6 }
+    }
+}
+
+/// A 10-band correction curve (same frequencies as `EqState::bands`), applied on top of the user EQ.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoEqCurve {
+    pub bands_db: Vec<f32>,
+    pub preamp_db: f32,
+}
+
+/// User override of the automatic curve for one album (or track).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum AutoEqOverride {
+    /// No Auto-EQ for this album.
+    Off,
+    /// Own curve (applied as is — not scaled by the strength setting).
+    #[serde(rename_all = "camelCase")]
+    Curve { bands_db: Vec<f32>, preamp_db: f32 },
+}
+
+/// `get_album_auto_eq`: the album's automatic curve, its explanation and the user override.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumAutoEq {
+    pub album_id: AlbumId,
+    /// Computed correction at 100 % strength (None = not analysed yet / too little audio).
+    pub auto: Option<AutoEqCurve>,
+    #[serde(rename = "override")]
+    pub user: Option<AutoEqOverride>,
+    /// What plays with Auto-EQ «по альбомам» at the current strength (None = nothing).
+    pub effective: Option<AutoEqCurve>,
+    /// Album LTAS minus the reference per EQ band (dB, smoothed, level-anchored); empty = n/a.
+    pub deviation_db: Vec<f32>,
+    /// Human-readable findings («тонкий низ (−2.1 dB)», «яркий верх (+1.8 dB)» …).
+    pub reasons: Vec<String>,
+    /// Reference used («рок / метал · 120 альбомов» or «вся библиотека · 343 альбома»).
+    pub reference: String,
+    /// Frequency above which the album has no content (lossy low-pass), Hz.
+    pub band_limit_hz: Option<f32>,
+    pub tracks_analyzed: u32,
+    pub tracks_total: u32,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Headphone correction (parametric EQ profiles, AutoEQ / Equalizer APO format)
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum PeqKind {
+    #[default]
+    Peaking,
+    LowShelf,
+    HighShelf,
+}
+
+/// One RBJ biquad of a parametric EQ.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PeqFilter {
+    pub kind: PeqKind,
+    pub freq_hz: f32,
+    pub q: f32,
+    pub gain_db: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ParametricEq {
+    /// Preamp from the profile (informational: the engine computes exact headroom itself).
+    pub preamp_db: f32,
+    pub filters: Vec<PeqFilter>,
+}
+
+/// Measured frequency response of a headphone (AutoEQ CSV, log-spaced, dB).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FreqCurve {
+    pub freqs: Vec<f32>,
+    pub raw: Vec<f32>,
+    pub target: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HeadphoneProfile {
+    /// `bundled:<key>`, `autoeq:<results path>` or `file:<path>`.
+    pub id: String,
+    pub name: String,
+    /// Measurement source ("oratory1990", "crinacle", …) or "файл".
+    pub source: String,
+    pub eq: ParametricEq,
+    pub curve: Option<FreqCurve>,
+}
+
+/// Persisted headphone-correction settings (data/audio.json → `headphones`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HeadphoneSettings {
+    pub enabled: bool,
+    pub profile: Option<HeadphoneProfile>,
+    /// 0..1 scales every filter gain.
+    pub strength: f32,
+    /// 0..1 extra scaling of filters below 200 Hz (UI «Сохранить бас» = 1 − bass_strength).
+    pub bass_strength: f32,
+}
+
+impl Default for HeadphoneSettings {
+    fn default() -> Self {
+        Self { enabled: false, profile: None, strength: 1.0, bass_strength: 1.0 }
+    }
+}
+
+/// One entry of the AutoEQ results index (online search).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HeadphoneSearchResult {
+    /// Results path inside the AutoEQ repo (URL-encoded as in its INDEX.md).
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub rig: Option<String>,
+    /// "over-ear" | "in-ear" | "earbud" | "".
+    pub form: String,
+    /// Already downloaded (cached in data/headphones/).
+    pub cached: bool,
 }
 
 pub fn now_ms() -> i64 {

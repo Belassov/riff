@@ -3,8 +3,13 @@
 //! ```text
 //! riff-play <file> [--start s] [--end s] [--exclusive] [--device <substring>] [--volume 0..1]
 //!                  [--seconds N] [--null [--rate R]] [--peaks] [--viz-dump out.csv]
+//!                  [--hp-profile <ParametricEQ.txt | bundled key>] [--hp-strength 0..1] [--hp-bass 0..1]
 //! riff-play --list-devices
+//! riff-play --hp-profile dt770 [--hp-strength s] [--hp-bass b] [--rate R]   (dump only)
 //! ```
+//! `--hp-profile` prints the parsed filters, the effective (strength-scaled) correction curve at
+//! 1/3-octave points and the automatic headroom; with a file it also plays through the correction.
+//! `dt770` = the bundled DT 770 PRO profile (oratory1990); other bundled keys see `dsp::headphone::BUNDLED`.
 //! `--viz-dump out.csv` decodes offline, feeds the visualizer `Analyzer` exactly like the viz thread does
 //! (60 Hz frames) and writes `t,b0..b35,peakL,peakR,rmsL,rmsR` rows, then prints distribution stats.
 //! `--null`  decode + DSP into a null sink as fast as possible; prints decode-only and pipeline speed.
@@ -33,6 +38,9 @@ struct Args {
     peaks: bool,
     list: bool,
     viz_dump: Option<PathBuf>,
+    hp_profile: Option<String>,
+    hp_strength: f32,
+    hp_bass: f32,
 }
 
 fn parse() -> Result<Args, String> {
@@ -49,6 +57,9 @@ fn parse() -> Result<Args, String> {
         peaks: false,
         list: false,
         viz_dump: None,
+        hp_profile: None,
+        hp_strength: 1.0,
+        hp_bass: 1.0,
     };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
@@ -65,6 +76,9 @@ fn parse() -> Result<Args, String> {
             "--peaks" => a.peaks = true,
             "--viz-dump" => a.viz_dump = Some(PathBuf::from(val("--viz-dump")?)),
             "--list-devices" => a.list = true,
+            "--hp-profile" => a.hp_profile = Some(val("--hp-profile")?),
+            "--hp-strength" => a.hp_strength = val("--hp-strength")?.parse().map_err(|_| "bad --hp-strength")?,
+            "--hp-bass" => a.hp_bass = val("--hp-bass")?.parse().map_err(|_| "bad --hp-bass")?,
             "-h" | "--help" => return Err(String::new()),
             f if !f.starts_with("--") => a.file = Some(PathBuf::from(f)),
             f => return Err(format!("unknown option {f}")),
@@ -73,7 +87,7 @@ fn parse() -> Result<Args, String> {
     Ok(a)
 }
 
-const USAGE: &str = "usage: riff-play <file> [--start s] [--end s] [--exclusive] [--device <substring>] [--volume 0..1] [--seconds N] [--null [--rate R]] [--peaks]\n       riff-play --list-devices";
+const USAGE: &str = "usage: riff-play <file> [--start s] [--end s] [--exclusive] [--device <substring>] [--volume 0..1] [--seconds N] [--null [--rate R]] [--peaks] [--hp-profile <file|dt770> [--hp-strength s] [--hp-bass b]]\n       riff-play --list-devices\n       riff-play --hp-profile <file|dt770> [--hp-strength s] [--hp-bass b] [--rate R]";
 
 fn main() {
     let a = match parse() {
@@ -101,17 +115,60 @@ fn main() {
         }
         return;
     }
+    let hp = match a.hp_profile.as_deref().map(|p| hp_dump(p, &a)) {
+        Some(Ok(eq)) => Some(eq),
+        Some(Err(e)) => {
+            eprintln!("error: {e:#}");
+            std::process::exit(1);
+        }
+        None => None,
+    };
     let Some(file) = a.file.clone() else {
+        if hp.is_some() {
+            return; // dump only
+        }
         eprintln!("{USAGE}");
         std::process::exit(2);
     };
-    if let Err(e) = run(&a, file) {
+    if let Err(e) = run(&a, file, hp) {
         eprintln!("error: {e:#}");
         std::process::exit(1);
     }
 }
 
-fn run(a: &Args, file: PathBuf) -> anyhow::Result<()> {
+/// Load a headphone profile (file or bundled key) and print its effective correction curve.
+fn hp_dump(p: &str, a: &Args) -> anyhow::Result<riff_engine::ParametricEq> {
+    use riff_engine::dsp::headphone::{bundled_profile, correction, parse_apo, response_db, scaled_filters, HpParams, BUNDLED, DEFAULT_PROFILE};
+    let key = if p.eq_ignore_ascii_case("dt770") { DEFAULT_PROFILE } else { p };
+    let (name, eq) = match bundled_profile(key) {
+        Some(b) => (format!("{} ({}, bundled)", b.name, b.source), b.eq),
+        None if std::path::Path::new(p).is_file() => (p.to_string(), parse_apo(&std::fs::read_to_string(p)?)?),
+        None => anyhow::bail!(
+            "{p}: not a file and not a bundled profile ({})",
+            BUNDLED.iter().map(|b| b.key).collect::<Vec<_>>().join(", ")
+        ),
+    };
+    let fs = a.rate.unwrap_or(48000) as f64;
+    let filters = scaled_filters(&eq, a.hp_strength, a.hp_bass);
+    println!("headphone profile: {name}");
+    println!("  profile preamp {:+.1} dB, {} filters (strength {:.0}%, bass {:.0}%):", eq.preamp_db, eq.filters.len(), a.hp_strength * 100.0, a.hp_bass * 100.0);
+    for (f, s) in eq.filters.iter().zip(&filters) {
+        println!("    {:<9?} {:>7.0} Hz  Q {:>4.2}  {:+5.1} dB → {:+5.2} dB", f.kind, f.freq_hz, f.q, f.gain_db, s.gain_db);
+    }
+    let corr = correction(&HpParams::from_filters(&filters, fs), None, fs);
+    println!("  max boost {:+.2} dB → automatic headroom {:+.2} dB (at {fs} Hz)", corr.peak_db, corr.headroom_db);
+    let freqs: Vec<f64> = (0..31).map(|i| 20.0 * 2f64.powf(i as f64 / 3.0)).filter(|f| *f <= 20500.0).collect();
+    let r = response_db(&filters, &freqs, fs);
+    println!("  effective curve (incl. headroom):");
+    for (f, db) in freqs.iter().zip(r) {
+        let net = db + corr.headroom_db as f64;
+        let bar = "#".repeat(((net + 15.0).max(0.0) * 2.0) as usize);
+        println!("    {:>6.0} Hz {:+6.2} dB  {bar}", f, net);
+    }
+    Ok(eq)
+}
+
+fn run(a: &Args, file: PathBuf, hp: Option<riff_engine::ParametricEq>) -> anyhow::Result<()> {
     // Source info + decode-only speed.
     let t = Instant::now();
     let mut d = open_decoder(&file, a.start, a.end)?;
@@ -208,6 +265,10 @@ fn run(a: &Args, file: PathBuf) -> anyhow::Result<()> {
         PlayerOptions { backend, audio, ..Default::default() },
     );
     player.set_volume(a.volume.clamp(0.0, 1.0));
+    if hp.is_some() {
+        player.set_headphone_strength(a.hp_strength, a.hp_bass);
+        player.set_headphone_eq(hp);
+    }
     let t0 = Instant::now();
     player.play_context(PlayContext { source_id: "cli".into(), source_name: "cli".into(), track_ids: vec![1], index: 0 });
     player.sync();

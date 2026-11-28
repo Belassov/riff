@@ -569,3 +569,86 @@ fn viz_frames_flow_when_enabled() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(count(&r), n1, "viz stops when disabled");
 }
+
+fn win_peak(v: &[f32], a: usize, b: usize) -> f32 {
+    v[a..b].iter().fold(0f32, |m, x| m.max(x.abs()))
+}
+
+/// Per-track auto-EQ switches exactly at the (gapless) boundary; its boost is pre-attenuated.
+#[test]
+fn auto_eq_switches_at_gapless_boundary() {
+    let dir = temp_dir("autoeq");
+    const SR: u32 = 16000;
+    let n = 8000; // 0.5 s per track
+    let sine = |i: usize| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / SR as f32).sin() * 0.4;
+    let a = write_test_wav(&dir, "a.wav", SR, 1, n, move |i, _| sine(i));
+    let b = write_test_wav(&dir, "b.wav", SR, 1, n, move |i, _| sine(i + n));
+    let c = write_test_wav(&dir, "c.wav", SR, 1, n, move |i, _| sine(i + 2 * n));
+    let band = |db: f32| {
+        let mut e = AutoEq::default();
+        e.bands_db[5] = db; // 1 kHz
+        Some(e)
+    };
+    let dur = n as f64 / SR as f64;
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: a, duration: dur, album_id: Some(1), ..Default::default() });
+    m.insert(2, TrackSource { path: b, duration: dur, album_id: Some(1), auto_eq: band(-6.0), ..Default::default() });
+    m.insert(3, TrackSource { path: c, duration: dur, album_id: Some(1), auto_eq: band(6.0), ..Default::default() });
+    let cap = Arc::new(Mutex::new(Vec::new()));
+    let cfg = NullConfig { speed: 4.0, capture: Some(cap.clone()), ..Default::default() };
+    let r = player_with(m, cfg, AudioSettings { replay_gain: riff_core::ReplayGainMode::Off, ..Default::default() });
+    r.p.set_volume(1.0);
+    r.p.play_context(ctx(&[1, 2, 3], 0));
+    r.wait_stopped();
+    assert_eq!(r.started(), vec![1, 2, 3]);
+    let left: Vec<f32> = cap.lock().iter().step_by(2).copied().collect();
+    let first = left.iter().position(|v| v.abs() > 1e-4).unwrap();
+    let (b1, b2) = (first + n, first + 2 * n);
+    // Track 1: untouched, right up to the boundary frame.
+    let p = win_peak(&left, b1 - 800, b1);
+    assert!((p - 0.4).abs() < 0.005, "before boundary {p}");
+    // Track 2: −6 dB at 1 kHz once the 10 ms ramp + filter settled.
+    let p = win_peak(&left, b1 + 1200, b2 - 50);
+    assert!((p - 0.2).abs() < 0.01, "after boundary {p}");
+    // Nothing changed before the boundary: the switch starts on the boundary itself.
+    assert!((win_peak(&left, b1 - 40, b1) - 0.4).abs() < 0.005);
+    // Track 3: +6 dB band − 6 dB automatic headroom = unity at 1 kHz, no clipping/limiting.
+    let p = win_peak(&left, b2 + 1200, first + 3 * n - 50);
+    assert!((p - 0.4).abs() < 0.01, "boost + headroom {p}");
+}
+
+/// Headphone EQ applies to the playing track (smoothly) and `None` bypasses it again (A/B).
+#[test]
+fn headphone_eq_applies_live_and_bypasses() {
+    use riff_core::{PeqFilter, PeqKind};
+    let dir = temp_dir("hpeq");
+    const SR: u32 = 16000;
+    let n = SR as usize * 3;
+    let a = write_test_wav(&dir, "a.wav", SR, 1, n, |i, _| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / SR as f32).sin() * 0.4);
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: a, duration: 3.0, ..Default::default() });
+    let cap = Arc::new(Mutex::new(Vec::new()));
+    let cfg = NullConfig { speed: 1.0, capture: Some(cap.clone()), ..Default::default() };
+    let r = player_with(m, cfg, AudioSettings { replay_gain: riff_core::ReplayGainMode::Off, ..Default::default() });
+    r.p.set_volume(1.0);
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("audible", |r| r.p.state().position > 0.3);
+    let eq = ParametricEq { preamp_db: 0.0, filters: vec![PeqFilter { kind: PeqKind::Peaking, freq_hz: 1000.0, q: 1.41, gain_db: -6.0 }] };
+    r.p.set_headphone_eq(Some(eq.clone()));
+    r.wait("hp on", |r| r.p.state().position > 1.2);
+    r.p.set_headphone_strength(0.5, 1.0);
+    r.wait("half", |r| r.p.state().position > 2.0);
+    r.p.set_headphone_eq(None);
+    r.wait_stopped();
+    let left: Vec<f32> = cap.lock().iter().step_by(2).copied().collect();
+    let first = left.iter().position(|v| v.abs() > 1e-4).unwrap();
+    let v: Vec<f32> = left[first..].to_vec();
+    let at = |sec: f64| win_peak(&v, (sec * SR as f64) as usize, (sec * SR as f64) as usize + 400);
+    assert!((at(0.15) - 0.4).abs() < 0.005, "{}", at(0.15));
+    assert!((at(1.0) - 0.2).abs() < 0.01, "−6 dB {}", at(1.0));
+    assert!((at(1.8) - 0.283).abs() < 0.01, "−3 dB at half strength {}", at(1.8));
+    assert!((at(2.8) - 0.4).abs() < 0.005, "bypassed {}", at(2.8));
+    // Click-free: no sample step larger than the sine's own slope allows.
+    let max_step = v[..(2.9 * SR as f64) as usize].windows(2).map(|w| (w[0] - w[1]).abs()).fold(0f32, f32::max);
+    assert!(max_step < 0.2, "step {max_step}");
+}

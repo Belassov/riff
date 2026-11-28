@@ -22,6 +22,7 @@
 
 use crate::decode::{open_decoder, Decoder, SourceInfo};
 use crate::output::choose_exclusive_rate;
+use crate::dsp::TrackCorr;
 use crate::pipeline::{Marker, MarkerKind};
 use crate::resample::StreamProcessor;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
@@ -40,6 +41,8 @@ pub(crate) struct Item {
     pub end: Option<f64>,
     /// Linear ReplayGain factor.
     pub rg: f32,
+    /// Per-track correction (auto-EQ + headroom) for the `Start` marker.
+    pub corr: TrackCorr,
     /// Album identity for "gapless-adjacent" decisions (no crossfade inside an album).
     pub album: Option<i64>,
 }
@@ -380,7 +383,7 @@ impl St {
                     self.send_err(item.seq, "resampler setup failed".into());
                     return true;
                 }
-                self.push_marker(MarkerKind::Start { seq: item.seq, start_sec: start_sec.max(0.0), rg: item.rg });
+                self.push_marker(MarkerKind::Start { seq: item.seq, start_sec: start_sec.max(0.0), rg: item.rg, corr: item.corr });
                 self.cur = Some(Active { item, dec, eof: false });
             }
         }
@@ -562,9 +565,9 @@ impl St {
             let info = cur.dec.info().clone();
             cur.item = ns.item;
             cur.eof = false;
-            let (seq, rg) = (cur.item.seq, cur.item.rg);
+            let (seq, rg, corr) = (cur.item.seq, cur.item.rg, cur.item.corr);
             self.next_known = false;
-            self.push_marker(MarkerKind::Start { seq, start_sec: 0.0, rg });
+            self.push_marker(MarkerKind::Start { seq, start_sec: 0.0, rg, corr });
             let _ = self.msgs.send(DecMsg::Spliced { seq, info });
             return;
         }
@@ -585,8 +588,8 @@ impl St {
             self.end_stream();
             return;
         }
-        let (seq, rg) = (ns.item.seq, ns.item.rg);
-        self.push_marker(MarkerKind::Start { seq, start_sec: 0.0, rg });
+        let (seq, rg, corr) = (ns.item.seq, ns.item.rg, ns.item.corr);
+        self.push_marker(MarkerKind::Start { seq, start_sec: 0.0, rg, corr });
         self.cur = Some(Active { item: ns.item, dec, eof: false });
         self.next_known = false;
         let _ = self.msgs.send(DecMsg::Spliced { seq, info });
@@ -610,8 +613,8 @@ impl St {
         let src_rate = self.cur.as_ref().unwrap().dec.info().sample_rate;
         let total = (rem_src as f64 * o.fmt.rate as f64 / src_rate as f64).round().max(1.0) as u64;
         let ns = self.next.take().unwrap();
-        let (seq, rg) = (ns.item.seq, ns.item.rg);
-        self.push_marker(MarkerKind::Start { seq, start_sec: 0.0, rg });
+        let (seq, rg, corr) = (ns.item.seq, ns.item.rg, ns.item.corr);
+        self.push_marker(MarkerKind::Start { seq, start_sec: 0.0, rg, corr });
         self.next_known = false;
         let _ = self.msgs.send(DecMsg::Spliced { seq, info });
         let mut xa = Vec::new();

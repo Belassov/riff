@@ -9,6 +9,8 @@
 //! - `playlist_items` (playlist_id, pos) → track_id.
 //! - `waveforms`      track_id → little-endian f32 peaks blob.
 //! - `settings`       string key/value.
+//! - `album_eq`       album_id → computed Auto-EQ curve + explanation (v3).
+//! - `eq_overrides`   ('album'|'track', id) → user Auto-EQ override JSON (v3).
 //!
 //! To add a migration: append a new SQL string to `MIGRATIONS` (never edit old ones).
 
@@ -113,6 +115,31 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE tracks ADD COLUMN rg_calc_album_gain REAL;
     ALTER TABLE tracks ADD COLUMN rg_calc_album_peak REAL;
     ALTER TABLE tracks ADD COLUMN loudness_at        INTEGER;
+    "#,
+    // v3: per-album Auto-EQ (tonal balance correction, see autoeq.rs).
+    // tracks.spectrum = long-term average spectrum: 31 × f32 LE dBFS (1/3-octave bands 20 Hz–20 kHz),
+    // spectrum_secs = gated seconds (weight), spectrum_ver = algorithm version (NULL/older = pending;
+    // a failed analysis stores NULL spectrum with the current version so it is not retried).
+    // album_eq = computed per-album curve + explanation (rebuilt by `recompute_auto_eq`);
+    // eq_overrides = user overrides per album/track (JSON riff_core::AutoEqOverride).
+    r#"
+    ALTER TABLE tracks ADD COLUMN spectrum      BLOB;
+    ALTER TABLE tracks ADD COLUMN spectrum_secs REAL;
+    ALTER TABLE tracks ADD COLUMN spectrum_ver  INTEGER;
+    CREATE TABLE album_eq (
+        album_id    INTEGER PRIMARY KEY,
+        cluster     TEXT NOT NULL DEFAULT '',
+        spectrum    BLOB,
+        curve       TEXT,
+        explain     TEXT,
+        computed_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE eq_overrides (
+        kind  TEXT NOT NULL,
+        id    INTEGER NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (kind, id)
+    );
     "#,
 ];
 

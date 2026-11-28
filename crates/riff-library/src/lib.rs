@@ -13,10 +13,12 @@
 //!   `playlists:changed` after calling mutating methods.
 //!
 //! Module map: `db` (schema/migrations) · `scan` (walk/plan/read) · `store` (row writes, albums,
-//! snapshot) · `cue` · `tags` · `albums` · `covers` · `playlists` · `f2k` · `watch` · `util`.
+//! snapshot) · `cue` · `tags` · `albums` · `covers` · `playlists` · `f2k` · `watch` · `util` ·
+//! `loudness` (computed ReplayGain) · `autoeq` (spectra → per-album tonal-balance curves).
 //! See README.md for the schema and pipelines.
 
 pub mod albums;
+pub mod autoeq;
 pub mod covers;
 pub mod cue;
 pub mod db;
@@ -33,6 +35,7 @@ pub mod watch;
 #[cfg(test)]
 pub(crate) mod testutil;
 
+pub use autoeq::{AnalysisJob, AnalysisTrack, AutoEqPick, TrackSpectrum};
 pub use f2k::{F2kImportReport, F2kPlaylistReport};
 pub use loudness::{LoudnessJob, LoudnessTrack, TrackLoudness};
 pub use playlists::M3uImportStats;
@@ -114,6 +117,8 @@ pub struct Library {
     custom: RwLock<Arc<CustomCovers>>,
     custom_on: AtomicBool,
     art_memo: Mutex<HashMap<(String, bool), Option<ArtSource>>>,
+    /// Auto-EQ curves + overrides for the resolver (lazy; dropped on change).
+    auto_eq: RwLock<Option<Arc<autoeq::AutoEqCache>>>,
 }
 
 /// Moved/renamed file detection. A new path (no DB row) whose single whole-file row is about to
@@ -196,6 +201,7 @@ impl Library {
             custom: RwLock::new(custom),
             custom_on: AtomicBool::new(custom_on),
             art_memo: Mutex::new(HashMap::new()),
+            auto_eq: RwLock::new(None),
         })
     }
 

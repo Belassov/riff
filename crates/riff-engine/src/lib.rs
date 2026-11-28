@@ -4,7 +4,7 @@
 //!
 //! Module map:
 //! - [`decode`]     — `Decoder` trait; Symphonia primary path, `ffmpeg` pipe fallback (WavPack, DSD, APE, Opus…).
-//! - [`dsp`]        — EQ (RBJ biquads + presets), ReplayGain math, volume curve, smoothed DSP chain, limiter,
+//! - [`dsp`]        — EQ (RBJ biquads + presets), headphone correction + per-track auto-EQ (`dsp::headphone`), ReplayGain math, volume curve, smoothed DSP chain, limiter,
 //!   f32 → device sample conversion with dither.
 //! - [`resample`]   — channel mapping + rubato sinc resampler wrapper (`StreamProcessor`).
 //! - `pipeline`     — lock-free ring buffer + marker protocol between decoder thread and output thread.
@@ -14,10 +14,12 @@
 //! - [`viz`]        — 60 Hz spectrum/level analysis of the post-DSP signal.
 //! - [`waveform`]   — fast seekbar peaks (`compute_peaks`).
 //! - [`loudness`]   — EBU R128 analysis → ReplayGain 2.0 values (`analyze_loudness`, `analyze_album`).
+//! - [`analysis`]   — one-decode album analysis: loudness + long-term average spectrum (Auto-EQ input).
 //! - [`player`]     — `Player`: the thread-safe controller handle the Tauri glue talks to.
 //!
 //! The public surface the app needs is re-exported at the crate root.
 
+pub mod analysis;
 pub mod decode;
 pub mod dsp;
 pub mod loudness;
@@ -34,7 +36,11 @@ mod render;
 pub use decode::{open_decoder, register_decoder_scheme, Decoder, SchemeFactory, SourceInfo};
 pub use output::{list_output_devices, NullConfig, OutputBackend};
 pub use player::{EventSink, Player, PlayerEvent, PlayerOptions, TrackResolver, TrackSource};
+pub use dsp::{AutoEq, ParametricEq, PeqFilter, PeqKind};
 pub use loudness::{
     analyze_album, analyze_album_with, analyze_loudness, analyze_loudness_with, AlbumLoudness, AnalyzeOpts, Loudness, LoudnessItem,
+};
+pub use analysis::{
+    analyze_album_full_with, analyze_spectrum, spectrum_centers, AlbumAnalysis, AnalysisItem, Spectrum, SPECTRUM_BANDS, SPECTRUM_VERSION,
 };
 pub use waveform::compute_peaks;

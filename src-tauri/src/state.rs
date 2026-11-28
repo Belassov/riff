@@ -5,10 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use parking_lot::Mutex;
-use riff_core::{AudioSettings, EqState, LibraryPatch, PlayerState, ScanPhase, ScanProgress, TrackId};
+use parking_lot::{Mutex, RwLock};
+use riff_core::{AudioSettings, AutoEqCurve, AutoEqMode, AutoEqSettings, EqState, LibraryPatch, PlayerState, ScanPhase, ScanProgress, TrackId};
 use riff_engine::{Player, PlayerEvent, PlayerOptions, TrackResolver, TrackSource};
-use riff_library::{Library, RootWatcher};
+use riff_library::{AutoEqPick, Library, RootWatcher};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
@@ -19,6 +19,8 @@ pub struct AudioFile {
     pub audio: AudioSettings,
     pub eq: EqState,
     pub player: Option<PlayerState>,
+    /// Headphone correction (profile, on/off, strength).
+    pub headphones: riff_core::HeadphoneSettings,
 }
 
 pub struct AppState {
@@ -35,11 +37,28 @@ pub struct AppState {
     /// Serialized snapshot for `get_library`, keyed by `Library::generation()`.
     snap_json: Mutex<Option<(u64, Arc<String>)>>,
     pub analyzer: crate::analyze::Analyzer,
+    pub headphones: crate::headphones::Headphones,
+    /// Auto-EQ mode + strength (persisted in the library settings, key `auto_eq`).
+    pub auto_eq: Arc<RwLock<AutoEqSettings>>,
     #[cfg(windows)]
     pub smtc: Mutex<Option<crate::os::smtc::Smtc>>,
 }
 
-struct Resolver(Arc<Library>);
+struct Resolver(Arc<Library>, Arc<RwLock<AutoEqSettings>>);
+
+/// Library curve → engine curve. The engine scales every auto-EQ by the strength setting; user
+/// curves (album/track overrides) are meant to play as set, so they are pre-divided by it.
+fn engine_auto_eq(pick: AutoEqPick, strength: f32) -> riff_engine::AutoEq {
+    let (c, k): (AutoEqCurve, f32) = match pick {
+        AutoEqPick::Auto(c) => (c, 1.0),
+        AutoEqPick::User(c) => (c, if strength > 0.01 { 1.0 / strength } else { 1.0 }),
+    };
+    riff_engine::AutoEq {
+        bands_db: std::array::from_fn(|i| c.bands_db.get(i).copied().unwrap_or(0.0) * k),
+        preamp_db: c.preamp_db * k,
+    }
+}
+
 impl TrackResolver for Resolver {
     fn resolve(&self, id: TrackId) -> Option<TrackSource> {
         if id < 0 {
@@ -47,6 +66,8 @@ impl TrackResolver for Resolver {
         }
         let src = self.0.resolve_source(id).ok().flatten()?;
         let album_id = self.0.track(id).ok().flatten().map(|t| t.album_id);
+        // always filled (cheap, in-memory); the engine applies it only in mode «по альбомам»
+        let auto_eq = self.0.auto_eq_for(id, album_id.filter(|a| *a > 0)).map(|p| engine_auto_eq(p, self.1.read().strength));
         Some(TrackSource {
             path: src.path,
             cue_start: src.cue_start,
@@ -57,8 +78,19 @@ impl TrackResolver for Resolver {
             rg_album_peak: src.rg_album_peak,
             duration: src.duration,
             album_id,
+            auto_eq,
         })
     }
+}
+
+fn load_auto_eq_settings(lib: &Library) -> AutoEqSettings {
+    lib.get_setting("auto_eq").ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+}
+
+/// Mode «по альбомам» → the engine applies `TrackSource.auto_eq` at `strength`; otherwise bypassed.
+fn apply_auto_eq(player: &Player, s: &AutoEqSettings) {
+    player.set_auto_eq_strength(s.strength);
+    player.set_auto_eq_enabled(s.mode == AutoEqMode::Album);
 }
 
 pub fn audio_file_path() -> PathBuf {
@@ -100,11 +132,16 @@ impl AppState {
             }
         });
 
+        let auto_eq = Arc::new(RwLock::new(load_auto_eq_settings(&lib)));
         let player = Player::new(
-            Arc::new(Resolver(lib.clone())),
+            Arc::new(Resolver(lib.clone(), auto_eq.clone())),
             sink,
-            PlayerOptions { backend: Default::default(), eq: saved.eq.clone(), audio: saved.audio.clone() },
+            // RIFF_AUDIO=null / test mode → Null output (no device), otherwise WASAPI
+            PlayerOptions { backend: crate::testmode::output_backend(), eq: saved.eq.clone(), audio: saved.audio.clone() },
         );
+        let headphones = crate::headphones::Headphones::new(saved.headphones.clone());
+        headphones.apply(&player);
+        apply_auto_eq(&player, &auto_eq.read());
         if let Some(ps) = saved.player {
             // Always come back paused; drop ids that no longer exist.
             // (negative ids = non-library sources, e.g. Spotify: kept as they are)
@@ -124,6 +161,8 @@ impl AppState {
             last_saved: Mutex::new(Vec::new()),
             snap_json: Mutex::new(None),
             analyzer: Default::default(),
+            headphones,
+            auto_eq,
             #[cfg(windows)]
             smtc: Mutex::new(None),
         });
@@ -213,7 +252,12 @@ impl AppState {
 
     /// Write audio.json (compact; skipped when the bytes did not change).
     pub fn save_session(&self) {
-        let file = AudioFile { audio: self.player.audio_settings(), eq: self.player.eq(), player: Some(self.player.state()) };
+        let file = AudioFile {
+            audio: self.player.audio_settings(),
+            eq: self.player.eq(),
+            player: Some(self.player.state()),
+            headphones: self.headphones.settings(),
+        };
         let Ok(bytes) = serde_json::to_vec(&file) else { return };
         let mut last = self.last_saved.lock();
         if *last == bytes {
@@ -223,6 +267,17 @@ impl AppState {
             Ok(()) => *last = bytes,
             Err(e) => log::warn!("save session: {e}"),
         }
+    }
+
+    /// Auto-EQ mode/strength from the UI: persist + apply live.
+    pub fn set_auto_eq_settings(&self, mut s: AutoEqSettings) -> anyhow::Result<()> {
+        s.strength = if s.strength.is_finite() { s.strength.clamp(0.0, 1.0) } else { 0.6 };
+        if *self.auto_eq.read() == s {
+            return Ok(());
+        }
+        *self.auto_eq.write() = s;
+        apply_auto_eq(&self.player, &s);
+        self.lib.set_setting("auto_eq", Some(&serde_json::to_string(&s)?))
     }
 
     /// Structural library change → tiny `library:invalidated`; the UI pulls `get_library` over
@@ -269,7 +324,10 @@ impl AppState {
                 if let Err(e) = me.lib.prune_cover_cache() {
                     log::warn!("cover cache prune: {e:#}");
                 }
-                me.kick_analyzer();
+                // test mode: no automatic analysis unless RIFF_TEST_ANALYZE=1
+                if crate::testmode::analyze() {
+                    me.kick_analyzer();
+                }
             })
             .ok();
     }
