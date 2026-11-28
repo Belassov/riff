@@ -1,8 +1,12 @@
 /* Playlist view + shared track rows (also used by the library album page). DESIGN_BRIEF §3.3 */
 .pl-view{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
+/* the list glides up / down under the header while it folds (PlaylistView `onCompact`) */
+.pl-view.pl-fold{overflow:hidden}
 
 /* ---- header ---- */
-.pl-head{padding:20px 20px 16px 24px;display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line);flex:none}
+.pl-head{padding:20px 20px 16px 24px;display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line);flex:none;position:relative;z-index:3;background:var(--bg)}
+/* «Пауза / Продолжить» while this playlist plays: the button keeps its width when the word changes */
+.pl-play{min-width:108px;justify-content:center}
 .pl-head-l{flex:1;min-width:220px}
 .pl-h1{margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .pl-meta{margin-top:8px;font-size:13px;line-height:18px;color:var(--mu)}
@@ -52,6 +56,8 @@
 .tt-arrow{color:var(--acc-fg)}
 .tt-body{position:relative;width:100%}
 .tt-line{display:none;position:absolute;left:0;right:0;top:0;height:2px;background:var(--tx);z-index:3;pointer-events:none}
+/* fold / unfold lines for the playlist header (IntersectionObserver targets, TrackTable) */
+.tt-sentinel{position:absolute;left:0;width:1px;height:1px;opacity:0;pointer-events:none}
 
 /* row (playlist table). line-height is explicit so rows look the same in every style's UI font. */
 .tt-row{position:absolute;left:0;top:0;right:0;display:grid;grid-template-columns:var(--cols);column-gap:14px;align-items:center;height:var(--row-h);padding:0 16px 0 20px;border-bottom:1px solid var(--line);font-size:13.5px;line-height:18px;color:var(--tx);contain:layout style}
@@ -86,6 +92,11 @@
 .c-year{text-align:right;font-family:var(--font-mono);font-size:12px;color:var(--mu)}
 .c-dur{text-align:right;font-family:var(--font-mono);font-size:12.5px}
 .c-warn{display:inline-flex;vertical-align:-2px;margin-right:6px;color:var(--acc-fg)}
+/* filter hit through a hidden column: «Title · Album» with the matched part marked */
+.c-why{font-weight:400;color:var(--mu)}
+.c-why mark{background:none;color:var(--tx);text-decoration:underline;text-decoration-color:var(--acc-fg);text-underline-offset:2px}
+.playing .c-why{color:var(--row-play-mu)}
+.playing .c-why mark{color:inherit;text-decoration-color:currentColor}
 .playing .c-no,.playing .c-album,.playing .c-year{color:var(--row-play-mu)}
 .playing .c-title{color:var(--row-play-hi)}
 .playing .c-warn{color:inherit}
@@ -125,3 +136,23 @@
   .pl-chip{height:26px}
   .tt-empty{padding:20px 16px}
 }
+
+/* ---- the same one-line header while the list is scrolled (data-compact, set by PlaylistView; FLIP-animated there) ---- */
+.pl-head[data-compact]{padding:8px 12px 8px 16px;align-items:center;gap:10px;flex-wrap:nowrap}
+.pl-head[data-compact] .pl-head-l{min-width:0}
+.pl-head[data-compact] .label,.pl-head[data-compact] .pl-meta{display:none}
+.pl-head[data-compact] .pl-h1{margin:0;font-size:20px;line-height:24px;display:block;white-space:nowrap;text-overflow:ellipsis}
+.pl-head[data-compact] .pl-actions{flex:none;flex-wrap:nowrap;gap:6px}
+.pl-head[data-compact] .pl-actions .btn{height:32px}
+.pl-head[data-compact] :is(.pl-play,.pl-shuffle,.pl-goto){width:32px;min-width:0;padding:0;justify-content:center;gap:0}
+.pl-head[data-compact] :is(.pl-play,.pl-shuffle)>span{display:none}
+.pl-head[data-compact] .pl-filter{width:32px;height:32px;padding:0 8px;overflow:hidden;cursor:pointer;transition:width var(--dur-2) var(--ease-out)}
+.pl-head[data-compact] .pl-filter:focus-within,.pl-head[data-compact] .pl-filter:has(input:not(:placeholder-shown)){width:168px;cursor:text}
+.pl-head[data-compact] .pl-filter:not(:focus-within):not(:has(input:not(:placeholder-shown)))>button{display:none}
+@media (max-height:560px){ .pl-play{min-width:0} }
+
+/* Light themes: the column of «+» boxes is the loudest pattern in the table → icon only at rest, the box appears with the row's own affordance (hover / selected / queued / keyboard focus). */
+:root[data-mode="light"] .rb-q:not(.queued){border-color:transparent}
+:root[data-mode="light"] :is(.tt-row:hover,.al-row:hover,.sel) .rb-q:not(.queued),:root[data-mode="light"] .rb-q:focus-visible{border-color:var(--line2)}
+:root[data-mode="light"] .playing .rb-q:not(.queued){border-color:transparent}
+:root[data-mode="light"] .playing:is(.tt-row:hover,.al-row:hover,.sel) .rb-q:not(.queued),:root[data-mode="light"] .playing .rb-q:focus-visible{border-color:var(--row-play-fg)}

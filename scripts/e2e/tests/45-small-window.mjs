@@ -31,6 +31,9 @@ const table = (riff) => riff.eval(() => {
 test('playlist at 480×420 (the minimum window): one-line header, at least four rows', async ({ riff, assert, note }) => {
   await riff.eval(() => { const t = window.__riffTest; t.useSettings.getState().set({ density: 'medium' }); t.actions.openPlaylist('all'); });
   await riff.waitFor(() => document.querySelectorAll('.tt-row').length > 3);
+  // the list at its top (a scrolled list folds the header to one line in any window — 82-lists-round6)
+  await riff.eval(() => { document.querySelector('.tt-scroll').scrollTop = 0; });
+  await riff.waitFor(() => !document.querySelector('.pl-head').hasAttribute('data-compact'));
   const big = await table(riff);
   assert.ok(big.meta, 'the full header (meta line) is shown in a normal window');
 

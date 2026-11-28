@@ -54,6 +54,10 @@ export interface ListController {
   /** Keyboard reorder (Alt+↑ / Alt+↓): possible right now? */
   canMove(): boolean;
   moveSelected(dir: 1 | -1): void;
+  /** Track ids of the selected rows, in visible order (Q / Shift+Q / Ctrl+C). */
+  selectedIds(): TrackId[];
+  /** Esc with several rows selected: keep only the cursor row. False when there was nothing to drop. */
+  collapseSelection(): boolean;
 }
 
 /** «Find next / previous match» of the mounted playlist pane (F3 / Shift+F3); null when no pane is mounted. */
@@ -91,6 +95,11 @@ export function listHasFocus(): boolean {
   const el = active?.el(); if (!el) return false;
   const a = document.activeElement;
   return !a || a === document.body || el.contains(a);
+}
+/** Stricter: the keyboard focus is inside the list itself (Q / Ctrl+C must not act on a list the user is not in). */
+export function listFocusedStrict(): boolean {
+  const el = active?.el(), a = document.activeElement;
+  return !!el && !!a && a !== document.body && el.contains(a);
 }
 
 interface Hit { i: number; act?: string; btn?: HTMLElement }
@@ -213,6 +222,14 @@ export function useTrackList(opts: TrackListOptions) {
       menuAtCursor,
       canMove: () => !!cur().onMoveSelected && sel.size > 0,
       moveSelected: (dir) => { if (sel.size) cur().onMoveSelected?.(sel.list(), dir); },
+      selectedIds: () => idsOf(selectedKeys()),
+      collapseSelection: () => {
+        if (sel.size < 2) return false;
+        const k = sel.cursorKey;
+        sel.set(k >= 0 && sel.has(k) ? [k] : []);
+        sel.anchorKey = k;
+        return true;
+      },
     };
 
     const handlers = {

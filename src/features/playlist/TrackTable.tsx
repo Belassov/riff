@@ -27,11 +27,14 @@ import { useSettings } from '@/store/settings';
 import { toast, useUi } from '@/store/ui';
 import { LibraryEmpty, useLibraryIsEmpty } from '@/features/library/LibraryEmpty';
 import { runCommand } from '@/commands/registry';
-import { useLibrary } from '@/store/library';
+import { getTrack, useLibrary } from '@/store/library';
 import { restoredTrackId, usePlayer } from '@/store/player';
+import { motionOn } from '@/lib/motion';
 import { dupInfo, playingOcc, PlaylistRow } from './rows';
 import { insertAt, moveIndices, sameList } from './selection';
+import type { SelSummary } from './selSummary';
 import { flashRow, markRevealHandled, revealPending, useTrackList } from './trackList';
+import { useColumnFit } from './columnFit';
 
 /** Any track of the local library (Spotify tracks have negative ids and are not «missing files»). */
 function hasLocalTrack(tracks: ReadonlyMap<TrackId, unknown>): boolean {
@@ -88,7 +91,19 @@ interface Props {
   hits?: Set<number> | null;
   onClearFilter: () => void;
   onOpenLibrary: () => void;
+  /** Filter text in both filter modes + hidden columns (filterWhy.ts mask): rows that match only through a hidden column say so. */
+  matchQuery?: string;
+  hiddenCols?: number;
+  /** Selection count + duration for the header (PlaylistView). */
+  summary?: SelSummary;
+  /** The list scrolled past its first rows (true) / back to the top (false) — the playlist header folds to one line. `initial`: the state on mount. */
+  onCompact?: (compact: boolean, initial: boolean) => void;
 }
+
+/** Scroll offsets (below the sticky column header) where the playlist header folds / unfolds. */
+const COMPACT_AT = 48, EXPAND_AT = 4;
+/** «Курсор следует за воспроизведением» leaves the list alone this long after the user scrolled / clicked / typed in it. */
+const FOLLOW_QUIET_MS = 10_000;
 
 export const TrackTable = memo(function TrackTable(p: Props) {
   const t = useT();
@@ -214,6 +229,79 @@ export const TrackTable = memo(function TrackTable(p: Props) {
     return () => { off(); if (t) { clearTimeout(t); save(); } };
   }, [sel, p.playlistId]);
 
+  // ---- selection summary for the header: count + duration, coalesced to one sum per task ----
+  const { summary } = p;
+  useEffect(() => {
+    if (!summary) return;
+    let queued = false;
+    const update = () => {
+      queued = false;
+      const keys = sel.list(), base = idsRef.current;
+      let secs = 0;
+      if (keys.length > 1) for (const k of keys) secs += getTrack(base[k])?.duration ?? 0;
+      summary.set(keys.length, Math.round(secs));
+    };
+    const off = sel.subscribeAny(() => { if (!queued) { queued = true; queueMicrotask(update); } });
+    update();
+    return () => { off(); summary.set(0, 0); };
+  }, [sel, summary, ids]);
+
+  // ---- «Курсор следует за воспроизведением» (settings.followPlayback) ----
+  const follow = useSettings((s) => s.followPlayback);
+  const orderRef = useRef(order); orderRef.current = order;
+  const userAt = useRef(0);
+  useEffect(() => {
+    const el = scrollRef.current; if (!el) return;
+    const mark = () => { userAt.current = Date.now(); };
+    el.addEventListener('wheel', mark, { passive: true });
+    el.addEventListener('pointerdown', mark, { passive: true });
+    el.addEventListener('keydown', mark);
+    return () => { el.removeEventListener('wheel', mark); el.removeEventListener('pointerdown', mark); el.removeEventListener('keydown', mark); };
+  }, []);
+  useEffect(() => {
+    if (!follow) return;
+    return usePlayer.subscribe((s, prev) => {
+      if (s.trackId == null || s.trackId === prev.trackId || s.context?.sourceId !== p.playlistId) return;
+      if (Date.now() - userAt.current < FOLLOW_QUIET_MS) return;
+      const u = useUi.getState(); if (u.menu || u.modal) return;
+      const o = orderRef.current, base = idsRef.current, id = s.trackId;
+      const occ = dups ? playingOcc(s, id, p.playlistId) : 0;
+      let i = occ > 0 ? o.findIndex((k) => base[k] === id && dups!.occ[k] === occ) : -1;
+      if (i < 0) i = o.findIndex((k) => base[k] === id);
+      if (i < 0) return;
+      // The cursor moves along; a multi-row selection the user made stays as it is.
+      if (sel.size <= 1) controller.selectIndex(i);
+      const el = scrollRef.current; if (!el) return;
+      const top = headH + i * rowH;
+      if (top >= el.scrollTop + headH && top + rowH <= el.scrollTop + el.clientHeight) return; // already in view
+      v.scrollToIndex(i, { align: 'center', behavior: motionOn() ? 'smooth' : 'auto' });
+    });
+  }, [follow, p.playlistId, dups, sel, controller, v, headH, rowH]);
+
+  // ---- the playlist header folds to one line once the list is scrolled (two sentinels, no scroll handler) ----
+  const foldRef = useRef<HTMLDivElement>(null), unfoldRef = useRef<HTMLDivElement>(null);
+  const { onCompact } = p;
+  const onCompactRef = useRef(onCompact); onCompactRef.current = onCompact;
+  const hasCompact = !!onCompact;
+  useEffect(() => {
+    const root = scrollRef.current, fold = foldRef.current, unfold = unfoldRef.current;
+    if (!hasCompact || !root || !fold || !unfold) return;
+    let compact: boolean | null = null;
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        const top = e.rootBounds?.top ?? 0;
+        // folded: the fold line went up out of view; unfolded: the top line is back in view
+        const next = e.target === fold ? (!e.isIntersecting && e.boundingClientRect.top < top ? true : null) : (e.isIntersecting ? false : null);
+        if (next === null || next === compact) continue;
+        const initial = compact === null;
+        compact = next;
+        onCompactRef.current?.(next, initial);
+      }
+    }, { root, rootMargin: `-${headH}px 0px 0px 0px` });
+    io.observe(fold); io.observe(unfold);
+    return () => io.disconnect();
+  }, [hasCompact, headH]);
+
   // ---- filter: new text → top of the results; cleared → cursor row centred ----
   const prevQuery = useRef(p.query);
   useLayoutEffect(() => {
@@ -303,6 +391,8 @@ export const TrackTable = memo(function TrackTable(p: Props) {
   const items = v.getVirtualItems();
   const cols = gridTemplate(p.cols, widths);
   const empty = order.length === 0;
+  // Rows explain hits through hidden columns only while a filter is typed and something is hidden.
+  const whyQ = p.hiddenCols && p.matchQuery?.trim() ? p.matchQuery : '';
 
   return (
     <div className="tt-scroll" ref={scrollRef} tabIndex={0} data-dnd-scroll data-reorder={reorderable ? '' : undefined}
@@ -311,6 +401,8 @@ export const TrackTable = memo(function TrackTable(p: Props) {
       onKeyDown={(e) => {
         // Esc in the table clears an active filter first (the global Esc only blurs).
         if (e.key === 'Escape' && (p.query || p.hits) && !e.ctrlKey && !e.altKey) { e.preventDefault(); p.onClearFilter(); }
+        // … then a multi-row selection («Выделено 4 · Esc — снять» in the header): back to the cursor row.
+        else if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && controller.collapseSelection()) { e.preventDefault(); e.stopPropagation(); }
         else handlers.onKeyDown(e); // Menu key / Shift+F10 → the row menu
       }}
       onPointerDown={handlers.onPointerDown} onMouseDown={handlers.onMouseDown} onClick={handlers.onClick}
@@ -324,6 +416,10 @@ export const TrackTable = memo(function TrackTable(p: Props) {
         <HeadCell k="dur" label={t('playlist.table.colTime')} right sort={p.sort} onSort={p.onSort} />
         <span aria-hidden /><span aria-hidden />
       </div>
+      {hasCompact && <>
+        <div className="tt-sentinel" ref={unfoldRef} aria-hidden style={{ top: headH + EXPAND_AT }} />
+        <div className="tt-sentinel" ref={foldRef} aria-hidden style={{ top: headH + COMPACT_AT }} />
+      </>}
       {empty ? (
         libraryEmpty && !query ? <LibraryEmpty /> : (
           <div className="tt-empty">
@@ -356,7 +452,8 @@ export const TrackTable = memo(function TrackTable(p: Props) {
             return (
               <PlaylistRow key={it.key} i={it.index} k={k} id={ids[k]} top={it.start - headH} sel={sel}
                 showNo={p.cols.no} showAlbum={p.cols.album} showYear={p.cols.year}
-                src={p.playlistId} dup={dups ? dups.occ[k] : 0} dupN={dups ? dups.cnt[k] : 1} hit={p.hits ? p.hits.has(k) : false} />
+                src={p.playlistId} dup={dups ? dups.occ[k] : 0} dupN={dups ? dups.cnt[k] : 1} hit={p.hits ? p.hits.has(k) : false}
+                mq={whyQ} hidden={whyQ ? p.hiddenCols : 0} />
             );
           })}
           <div className="tt-line" ref={lineRef} />
@@ -370,10 +467,13 @@ export const TrackTable = memo(function TrackTable(p: Props) {
 function openColumnsMenu(x: number, y: number) {
   const st = useSettings.getState(), c = st.columns;
   const flip = (k: keyof typeof c) => () => { const cur = useSettings.getState(); cur.set({ columns: { ...cur.columns, [k]: !cur.columns[k] } }); };
+  // a column that is on but does not fit the list says so (it is not on screen)
+  const fit = useColumnFit.getState();
+  const name = (k: 'album' | 'year', label: string) => (c[k] && !fit[k] ? `${label} — ${t('playlist.table.autoHidden')}` : label);
   useUi.setState({ menu: { kind: 'custom', x, y, title: t('playlist.table.columnsMenu'), items: [
     { label: t('playlist.table.colNo'), mark: c.no ? '✓' : undefined, run: flip('no') },
-    { label: t('playlist.table.colAlbum'), mark: c.album ? '✓' : undefined, run: flip('album') },
-    { label: t('playlist.table.colYear'), mark: c.year ? '✓' : undefined, run: flip('year') },
+    { label: name('album', t('playlist.table.colAlbum')), mark: c.album ? '✓' : undefined, run: flip('album') },
+    { label: name('year', t('playlist.table.colYear')), mark: c.year ? '✓' : undefined, run: flip('year') },
     { t: 'sep' },
     { label: t('playlist.table.resetWidths'), disabled: !Object.keys(st.colWidths).length, run: () => useSettings.getState().set({ colWidths: {} }) },
   ] } });

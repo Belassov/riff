@@ -6,8 +6,9 @@
  * Duplicates: a playlist may hold the same track several times. Only the copy the player is actually on
  * (the play context's index → "n-th occurrence of this id") shows as playing; see `playingOcc`.
  */
-import { memo } from 'react';
-import type { PlayerState, TrackId } from '@/api/types';
+import { memo, useMemo } from 'react';
+import type { PlayerState, Track, TrackId } from '@/api/types';
+import { Bars } from '@/components/Bars';
 import { Icon } from '@/components/Icon';
 import { useT } from '@/i18n';
 import { formatTime } from '@/lib/format';
@@ -15,10 +16,10 @@ import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { usePlayFail } from '@/features/transport/playerErrors';
 import { useCursorRow, useSelected, type Selection } from './selection';
+import { hiddenHit } from './filterWhy';
 
-export function Bars({ paused }: { paused?: boolean }) {
-  return <span className={paused ? 'bars paused' : 'bars'} aria-hidden><i /><i /><i /></span>;
-}
+// «now playing» bars: JS-driven at 12 fps, not a CSS animation (components/Bars.tsx explains why)
+export { Bars };
 
 /**
  * One player subscription per row: play state (0 = not current, 1 = current but paused/stopped,
@@ -102,9 +103,25 @@ export interface PlaylistRowProps {
   dupN?: number;
   /** Filter «подсветка» mode: this row matches the query. */
   hit?: boolean;
+  /** Filter text + hidden-column mask (filterWhy.ts): a row matching only through a hidden column shows that field. */
+  mq?: string;
+  hidden?: number;
 }
 
-export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showNo, showAlbum, showYear, src, dup, dupN, hit }: PlaylistRowProps) {
+/** «· All Hope Is Gone» after the title: the hidden field the filter matched, the matched part marked. */
+function Why({ t, q, hidden }: { t: Track | undefined; q: string; hidden: number }) {
+  const tr = useT();
+  const h = useMemo(() => hiddenHit(t, q, hidden), [t, q, hidden]);
+  if (!h) return null;
+  const at = h.text.toLocaleLowerCase().indexOf(h.token);
+  return (
+    <span className="c-why" title={tr(h.field === 'album' ? 'playlist.row.whyAlbum' : 'playlist.row.whyYear')}>
+      {' · '}{at < 0 ? h.text : <>{h.text.slice(0, at)}<mark>{h.text.slice(at, at + h.token.length)}</mark>{h.text.slice(at + h.token.length)}</>}
+    </span>
+  );
+}
+
+export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showNo, showAlbum, showYear, src, dup, dupN, hit, mq, hidden }: PlaylistRowProps) {
   const tr = useT();
   const t = useLibrary((s) => s.tracks.get(id));
   const selected = useSelected(sel, k);
@@ -115,7 +132,7 @@ export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showN
     <div className={rowClass('tt-row', playing, selected, cursor, !!bad) + (hit ? ' hit' : '')} data-i={i} role="row" aria-rowindex={i + 2} aria-selected={selected} aria-current={playing ? 'true' : undefined} style={{ transform: `translateY(${top}px)` }}>
       {showNo && <div className="c-no" role="gridcell">{playing ? <Bars paused={playing === 1} /> : k + 1}</div>}
       <div className="c-artist ellipsis" role="gridcell">{t?.artist ?? '—'}</div>
-      <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title ?? tr('playlist.row.notInLibrary')}</div>
+      <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title ?? tr('playlist.row.notInLibrary')}{mq && hidden ? <Why t={t} q={mq} hidden={hidden} /> : null}</div>
       {showAlbum && <div className="c-album ellipsis" role="gridcell">{t?.album}</div>}
       {showYear && <div className="c-year" role="gridcell">{t?.year ?? ''}</div>}
       <div className="c-dur" role="gridcell">{t ? dur(t.duration) : ''}</div>
@@ -132,10 +149,15 @@ export const AlbumRow = memo(function AlbumRow({ i, k, id, sel }: AlbumRowProps)
   const cursor = useCursorRow(sel, k);
   const [playing, q] = useRowPlayer(id);
   const bad = useUnplayable(id, t?.missing);
+  // Compilations / «feat.» tracks: the track artist after the title when it is not the album's artist.
+  const albumArtist = useLibrary((s) => (t ? s.albums.get(t.albumId)?.artist : undefined));
+  const other = t && t.artist.trim() && albumArtist !== undefined && t.artist.trim().toLocaleLowerCase() !== albumArtist.trim().toLocaleLowerCase() ? t.artist : null;
   return (
     <div className={rowClass('al-row', playing, selected, cursor, !!bad)} data-i={i} role="row" aria-rowindex={i + 1} aria-selected={selected} aria-current={playing ? 'true' : undefined}>
       <div className="c-no" role="gridcell">{playing ? <Bars paused={playing === 1} /> : (t?.trackNo ?? k + 1)}</div>
-      <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title}</div>
+      {other
+        ? <div className="c-title al-t" role="gridcell" title={`${t!.title} · ${other}`}>{bad && <Warn why={bad} />}<span className="al-t-name ellipsis">{t!.title}</span><span className="al-t-artist ellipsis">{other}</span></div>
+        : <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title}</div>}
       <div className="c-dur" role="gridcell">{t ? dur(t.duration) : ''}</div>
       <RowButtons q={q} />
     </div>

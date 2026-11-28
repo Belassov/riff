@@ -3,18 +3,23 @@
  * mounted track list (playlist table or album page) — see trackList.ts `getActiveList()` —
  * and only when focus is in that list (or nowhere), so they never fire in the sidebar/inputs.
  */
-import { playPlaylist } from '@/actions';
+import { enqueue, playNext, playPlaylist } from '@/actions';
 import { registerCommands } from '@/commands/registry';
 import { t } from '@/i18n';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
-import { toast, useUi } from '@/store/ui';
+import { openOverlay, toast, useUi } from '@/store/ui';
 import type { SortKey } from '@/lib/search';
-import { finder, getActiveList, listHasFocus, sorter } from './trackList';
+import { finder, getActiveList, listFocusedStrict, listHasFocus, sorter } from './trackList';
+import { copyTracks } from './trackActions';
 
 /** No menu / modal / overlay on top (they own the keyboard then). */
 const noLayer = () => { const u = useUi.getState(); return !u.menu && !u.modal && !u.overlay; };
 const listOk = () => noLayer() && listHasFocus() && !!getActiveList()?.hasRows();
+/** The focus is in the list and some rows are selected. */
+const selOk = () => noLayer() && listFocusedStrict() && (getActiveList()?.selectedIds().length ?? 0) > 0;
+/** Text selected on the page (track details, a path): Ctrl+C is the browser's copy then. */
+const textSelected = () => { const s = window.getSelection?.(); return !!s && !s.isCollapsed && s.toString().trim() !== ''; };
 const L = () => getActiveList()!;
 const inPlaylistView = () => useSettings.getState().view === 'playlist';
 const activePlaylist = () => usePlaylists.getState().byId(useUi.getState().activePlaylistId);
@@ -78,6 +83,19 @@ registerCommands([
   // Keyboard twin of drag-to-reorder (a normal playlist shown in its own order, no filter).
   { id: 'playlist.moveUp', title: () => t('playlist.cmd.moveUp'), group: 'playlist', keys: ['Alt+ArrowUp'], hidden: true, enabled: () => listOk() && L().canMove(), run: () => L().moveSelected(-1) },
   { id: 'playlist.moveDown', title: () => t('playlist.cmd.moveDown'), group: 'playlist', keys: ['Alt+ArrowDown'], hidden: true, enabled: () => listOk() && L().canMove(), run: () => L().moveSelected(1) },
+  // Queue / copy the selection. Only with the focus inside the list (a bare letter or Ctrl+C anywhere else must not
+  // act on rows the user is not looking at), and Ctrl+C leaves a real text selection to the native copy.
+  { id: 'list.enqueue', title: () => t('playlist.cmd.enqueue'), group: 'playlist', keys: ['Q'], hidden: true, enabled: selOk, run: () => enqueue(L().selectedIds()) },
+  { id: 'list.playNext', title: () => t('playlist.cmd.playNext'), group: 'playlist', keys: ['Shift+Q'], hidden: true, enabled: selOk, run: () => playNext(L().selectedIds()) },
+  { id: 'list.copy', title: () => t('playlist.cmd.copy'), group: 'playlist', keys: ['Ctrl+C'], hidden: true, enabled: () => selOk() && !textSelected(), run: () => copyTracks(L().selectedIds(), 'names') },
+  { id: 'list.copyPaths', title: () => t('playlist.cmd.copyPaths'), group: 'playlist', keys: ['Ctrl+Shift+C'], hidden: true, enabled: () => selOk() && !textSelected(), run: () => copyTracks(L().selectedIds(), 'paths') },
+  {
+    id: 'playlist.followPlayback', title: () => t('playlist.cmd.followPlayback'), group: 'playlist', keywords: () => t('playlist.cmd.followPlaybackKw'),
+    run: () => {
+      const s = useSettings.getState(); const on = !s.followPlayback; s.set({ followPlayback: on });
+      toast(on ? t('playlist.cmd.followOnToast') : t('playlist.cmd.followOffToast'), { label: t('common.action.configure'), run: () => openOverlay('layout') });
+    },
+  },
 
   // ---- sorting (the table header is mouse-only; these are its keyboard / palette twins) ----
   ...SORTS.map(([key, by, kw]) => ({

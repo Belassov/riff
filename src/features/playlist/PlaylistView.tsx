@@ -14,14 +14,15 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { flushSync } from 'react-dom';
 import { api } from '@/api';
 import type { Playlist, TrackId } from '@/api/types';
-import { addToPlaylist, goToPlaying, openPlaylist, playPlaylist, playTracks, startIndex } from '@/actions';
+import { addToPlaylist, goToPlaying, openPlaylist, playPlaylist, playTracks, startIndex, togglePlay } from '@/actions';
 import { Icon } from '@/components/Icon';
 import { useLayout } from '@/hooks/useLayout';
 import { t, useT } from '@/i18n';
 import { useDropTarget } from '@/lib/dnd';
 import { computeOrder, filterOrder, nextSort, NO_SORT, type SortKey, type SortState } from '@/lib/search';
 import { useRowHeight } from '@/lib/theme';
-import { tracksGen } from '@/lib/format';
+import { formatTotal, tracksGen } from '@/lib/format';
+import { flipFrom, glide, motionOn } from '@/lib/motion';
 import { getTrack, useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { autoKindLabel, usePlaylists } from '@/store/playlists';
@@ -30,6 +31,9 @@ import { toast, useUi } from '@/store/ui';
 import { listMeta, metaLine, usePlaylistIds } from './data';
 import { finder, getActiveList, sorter } from './trackList';
 import { TrackTable, type TableCols } from './TrackTable';
+import { fitsFor, useColumnFit } from './columnFit';
+import { HIDE_ALBUM, HIDE_YEAR } from './filterWhy';
+import { SelSummary, useSelSummary } from './selSummary';
 import { LibraryEmpty, useLibraryIsEmpty } from '@/features/library/LibraryEmpty';
 import './playlist.css';
 
@@ -52,18 +56,53 @@ function useDebounced<T>(value: T, ms: number): [T, (v: T) => void] {
   return [v, setV];
 }
 
-/** Main-area width flags via ResizeObserver (re-renders only when a breakpoint is crossed). */
+/**
+ * Main-area width flags via ResizeObserver (re-renders only when a breakpoint is crossed). Mirrored into
+ * `useColumnFit`, so the columns menu and the «Оформление» drawer can say a column is hidden for lack of room.
+ */
 function useWidthFlags(ref: React.RefObject<HTMLElement | null>) {
   const [f, setF] = useState({ album: true, year: true });
   useLayoutEffect(() => {
     const el = ref.current; if (!el) return;
-    const apply = (w: number) => setF((o) => (o.album === w >= 720 && o.year === w >= 560 ? o : { album: w >= 720, year: w >= 560 }));
+    const apply = (w: number) => {
+      const n = fitsFor(w);
+      setF((o) => (o.album === n.album && o.year === n.year ? o : n));
+      const c = useColumnFit.getState();
+      if (c.album !== n.album || c.year !== n.year) useColumnFit.setState(n);
+    };
     apply(el.clientWidth);
     const ro = new ResizeObserver(([e]) => apply(e.contentRect.width));
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); useColumnFit.setState({ album: true, year: true }); };
   }, [ref]);
   return f;
+}
+
+/**
+ * The header folds into its one-line form while the list is scrolled (TrackTable `onCompact`). Header and list are
+ * moved with FLIP / `translate` (compositor only, motion off → instant); the layout is read once per fold, never in
+ * a scroll handler.
+ */
+function useFoldingHeader(rootRef: React.RefObject<HTMLElement | null>, headRef: React.RefObject<HTMLElement | null>) {
+  return useCallback((on: boolean, initial: boolean) => {
+    const head = headRef.current, root = rootRef.current; if (!head || !root) return;
+    if (on === head.hasAttribute('data-compact')) return;
+    const sc = root.querySelector<HTMLElement>('.tt-scroll');
+    // A list only a little taller than its box would lose its scroll range by folding and unfold at once: keep it.
+    if (on && sc && sc.scrollHeight - sc.clientHeight < head.offsetHeight + 64) return;
+    const animate = !initial && motionOn();
+    const title = head.querySelector<HTMLElement>('.pl-h1'), acts = head.querySelector<HTMLElement>('.pl-actions');
+    const h0 = animate ? head.offsetHeight : 0;
+    const r1 = animate ? title?.getBoundingClientRect() ?? null : null, r2 = animate ? acts?.getBoundingClientRect() ?? null : null;
+    head.toggleAttribute('data-compact', on);
+    if (!animate) return;
+    const dy = h0 - head.offsetHeight;
+    flipFrom(title, r1, { scale: false });
+    flipFrom(acts, r2, { scale: false });
+    title?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' });
+    // the list (and the chips strip) slide into the room the header gave up / took back
+    if (dy) for (const el of root.querySelectorAll<HTMLElement>(':scope > .pl-chips, :scope > .tt-scroll')) glide(el, 0, dy);
+  }, [rootRef, headRef]);
 }
 
 const openLibrary = () => { useSettings.getState().set({ view: 'library' }); useUi.setState({ library: { artist: null, albumId: null } }); };
@@ -137,10 +176,15 @@ function PlaylistPane({ p }: { p: Playlist }) {
   /** Apply the typed filter now (no debounce) and move the keyboard to the table. */
   const commitFilter = useCallback(() => { flushSync(() => setQuery(text)); focusTable(); }, [setQuery, text]);
   const visibleIds = (): TrackId[] => order.map((k) => ids[k]);
+  const summary = useMemo(() => new SelSummary(), []);
+  const headRef = useRef<HTMLDivElement>(null);
+  const onCompact = useFoldingHeader(rootRef, headRef);
+  // filter hits through columns that are not on screen explain themselves (rows.tsx `Why`)
+  const hiddenCols = (cols.album ? 0 : HIDE_ALBUM) | (cols.year ? 0 : HIDE_YEAR);
 
   return (
-    <div className="pl-view" ref={rootRef}>
-      <PlaylistHeader p={p} ids={ids} shown={query ? (hits ? hits.size : order.length) : -1} highlight={highlight}
+    <div className="pl-view pl-fold" ref={rootRef}>
+      <PlaylistHeader p={p} ids={ids} shown={query ? (hits ? hits.size : order.length) : -1} highlight={highlight} summary={summary} headRef={headRef}
         onPlay={() => { const v = visibleIds(); void playTracks(v, startIndex(v.length), p.id, p.name); }}
         onShuffle={() => {
           const v = visibleIds(); if (!v.length) return;
@@ -151,7 +195,8 @@ function PlaylistPane({ p }: { p: Playlist }) {
         filter={text} setFilter={setText} onClear={clearFilter} onCommit={commitFilter} />
       <ChipsGate activeId={p.id} />
       <TrackTable playlistId={p.id} playlistName={p.name} normal={p.kind === 'normal'} ids={ids} order={order}
-        sort={sort} onSort={onSort} cols={cols} rowH={rowH} query={highlight ? '' : query} hits={hits} onClearFilter={clearFilter} onOpenLibrary={openLibrary} />
+        sort={sort} onSort={onSort} cols={cols} rowH={rowH} query={highlight ? '' : query} hits={hits} onClearFilter={clearFilter} onOpenLibrary={openLibrary}
+        matchQuery={query} hiddenCols={hiddenCols} summary={summary} onCompact={onCompact} />
     </div>
   );
 }
@@ -165,23 +210,50 @@ interface HeaderProps {
   onClear: () => void; onCommit: () => void;
   /** «Подсветка» mode is on (matches are marked instead of filtering). */
   highlight: boolean;
+  summary: SelSummary;
+  headRef: React.RefObject<HTMLDivElement | null>;
 }
 
-function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, onClear, onCommit, highlight }: HeaderProps) {
+/** Meta line: the selection while several rows are selected, else the filter count, else the playlist's own meta. */
+function HeaderMeta({ ids, shown, summary }: { ids: TrackId[]; shown: number; summary: SelSummary }) {
   const t = useT();
   const version = useLibrary((s) => s.version);
   const meta = useMemo(() => metaLine(listMeta(ids)), [ids, version, t]);
+  const [count, seconds] = useSelSummary(summary);
+  return (
+    <div className="pl-meta">
+      {count > 1 ? <span className="pl-found pl-selsum">{t('playlist.header.selection', { n: count, dur: formatTotal(seconds) })}</span>
+        : shown >= 0 ? <span className="pl-found">{t('playlist.header.found', { n: shown, total: tracksGen(ids.length) })}</span> : meta}
+    </div>
+  );
+}
+
+/** Right-click on «Пауза / Продолжить»: the old «Слушать» (from the start). */
+function openFromStartMenu(e: React.MouseEvent, onPlay: () => void) {
+  e.preventDefault();
+  useUi.setState({ menu: { kind: 'custom', x: e.clientX, y: e.clientY, items: [{ label: t('playlist.header.fromStart'), run: onPlay }] } });
+}
+
+function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, onClear, onCommit, highlight, summary, headRef }: HeaderProps) {
+  const t = useT();
   const kind = p.kind === 'normal' ? t('playlist.header.kindPlaylist') : autoKindLabel(p.rule) ?? t('playlist.header.kindSmart');
   const hasTrack = usePlayer((s) => s.trackId != null);
+  // This playlist is the playback context: the primary button pauses / resumes instead of restarting from track 1.
+  const mine = usePlayer((s) => (s.trackId != null && s.context?.sourceId === p.id ? (s.status === 'playing' ? 2 : 1) : 0));
+  const playLabel = mine === 2 ? t('playlist.header.pause') : mine === 1 ? t('playlist.header.resume') : t('playlist.header.play');
   return (
-    <div className="pl-head view-enter">
+    <div className="pl-head view-enter" ref={headRef}>
       <div className="pl-head-l">
         <div className="label">{kind}</div>
         <h1 className="h1 pl-h1" title={p.name}>{p.name}</h1>
-        <div className="pl-meta">{shown >= 0 ? <span className="pl-found">{t('playlist.header.found', { n: shown, total: tracksGen(ids.length) })}</span> : meta}</div>
+        <HeaderMeta ids={ids} shown={shown} summary={summary} />
       </div>
       <div className="pl-actions">
-        <button className="btn btn-primary pl-play" onClick={onPlay} disabled={!ids.length} title={t('playlist.header.play')}><Icon name="playSmall" size={14} /><span>{t('playlist.header.play')}</span></button>
+        <button className="btn btn-primary pl-play" onClick={mine ? () => void togglePlay() : onPlay} disabled={!ids.length} data-state={mine === 2 ? 'playing' : mine === 1 ? 'paused' : undefined}
+          title={mine === 2 ? t('playlist.header.playingTitle') : mine === 1 ? t('playlist.header.pausedTitle') : playLabel}
+          onContextMenu={mine ? (e) => openFromStartMenu(e, onPlay) : undefined}>
+          <Icon name={mine === 2 ? 'pause' : 'playSmall'} size={14} /><span>{playLabel}</span>
+        </button>
         <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title={t('playlist.header.shuffleTitle')}><Icon name="shuffle" size={15} /><span>{t('playlist.header.shuffle')}</span></button>
         {hasTrack && <button className="btn pl-goto" onClick={goToPlaying} title={t('playlist.header.goto')} aria-label={t('playlist.header.gotoAria')}><Icon name="target" size={15} /></button>}
         <label className="field pl-filter">

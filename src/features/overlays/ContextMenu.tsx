@@ -1,5 +1,5 @@
 /**
- * Context menus (250 px, DESIGN_BRIEF §3.4) for `useUi().menu`: kinds 'tracks' | 'playlist' | 'album'.
+ * Context menus (250 px, DESIGN_BRIEF §3.4) for `useUi().menu`: kinds 'tracks' | 'playlist' | 'album' | 'artist'.
  * Opens at the cursor and flips to stay inside the window. Keyboard: ↑↓ Home End PgUp PgDn, Enter/Space, a letter jumps
  * to the next item starting with it, → opens a submenu, ← / Esc closes it; Esc (app.escape) closes the menu.
  * The panel takes focus as soon as it is placed, and keeps every plain key to itself (no play/pause, shuffle or
@@ -19,6 +19,11 @@ import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
 import { openAlbumEq, toast, useUi } from '@/store/ui';
 import { isSmartRule } from '@/features/smart/evaluate';
 import { openSmartBuilder } from '@/features/smart/open';
+import * as LA from '@/features/library/libActions';
+import * as PA from '@/features/sidebar/playlistActions';
+import { copyTracks, stopsAfter, toggleStopAfter } from '@/features/playlist/trackActions';
+import { normalize, swapLayout } from '@/lib/searchIndex';
+import { useSettings } from '@/store/settings';
 
 export interface Entry {
   t: 'item' | 'sep' | 'label';
@@ -29,21 +34,58 @@ export interface Entry {
   tone?: 'accent' | 'muted';
   run?: () => void;
   sub?: Entry[];
+  /** A submenu with a type-to-filter field on top: `build(query)` returns its entries for what is typed. */
+  filter?: MenuFilter;
   /** Part of the scrolling block (playlist targets, max 240 px). */
   scroll?: boolean;
   disabled?: boolean;
 }
+export interface MenuFilter { placeholder: string; build: (query: string) => Entry[] }
 
 const W = 250;
 const closeMenu = () => useUi.setState({ menu: null });
+const hasSub = (e: Entry) => !!(e.sub || e.filter);
 
-function playlistTargets(ids: TrackId[], scroll: boolean): Entry[] {
+/** Name match for the playlist filter; a query typed in the wrong keyboard layout is tried as well. */
+function nameMatcher(q: string): ((name: string) => boolean) | null {
+  const a = normalize(q); if (!a) return null;
+  const b = normalize(swapLayout(q));
+  return (name) => { const n = normalize(name); return n.includes(a) || (!!b && b !== a && n.includes(b)); };
+}
+
+/**
+ * «Добавить в плейлист ▸» (tracks / albums): a filter field, the recently used playlists first, then the rest
+ * (one scrolling block), «Новый плейлист…» at the bottom. While typing: only the matching playlists.
+ */
+export function addToPlaylistEntry(ids: TrackId[]): Entry {
+  const newPl: Entry = { t: 'item', label: t('overlays.menu.newPlaylist'), run: () => void A.createPlaylist(ids) };
+  const label = t('overlays.menu.addToPlaylist');
   const normals = usePlaylists.getState().list.filter((p) => p.kind === 'normal');
-  return normals.map((p) => {
+  if (!normals.length) return { t: 'item', label, sub: [newPl] };
+  const target = (p: Playlist, scroll: boolean): Entry => {
     const have = new Set(p.trackIds);
     const all = ids.length > 0 && ids.every((id) => have.has(id));
-    return { t: 'item', label: p.name, scroll, tone: all ? 'muted' : undefined, mark: all ? '✓' : undefined, run: () => void A.addToPlaylist(p.id, ids) } as Entry;
-  });
+    return { t: 'item', label: p.name, scroll, tone: all ? 'muted' : undefined, mark: all ? '✓' : undefined, run: () => void A.addToPlaylist(p.id, ids) };
+  };
+  const build = (q: string): Entry[] => {
+    const recentIds = useSettings.getState().recentPlaylists ?? [];
+    const rank = (id: string) => { const i = recentIds.indexOf(id); return i < 0 ? Infinity : i; };
+    const match = nameMatcher(q);
+    if (match) {
+      const hits = normals.filter((p) => match(p.name)).sort((a, b) => rank(a.id) - rank(b.id));
+      return hits.length ? [...hits.map((p) => target(p, true)), { t: 'sep' }, newPl] : [{ t: 'label', label: t('playlist.menu.noPlaylistMatch') }, { t: 'sep' }, newPl];
+    }
+    const recent = recentIds.map((id) => normals.find((p) => p.id === id)).filter((p): p is Playlist => !!p);
+    // A short list needs no «recent» section: everything is in sight anyway.
+    if (normals.length <= 6 || !recent.length) return [...normals.map((p) => target(p, true)), { t: 'sep' }, newPl];
+    const rest = normals.filter((p) => !recent.includes(p));
+    return [
+      { t: 'label', label: t('playlist.menu.recent') }, ...recent.map((p) => target(p, false)),
+      { t: 'label', label: t('playlist.menu.allPlaylists') }, ...rest.map((p) => target(p, true)),
+      { t: 'sep' }, newPl,
+    ];
+  };
+  return { t: 'item', label, filter: { placeholder: t('playlist.menu.filterPlaceholder'), build } };
 }
 
 async function setLovedAll(ids: TrackId[], loved: boolean) {
@@ -85,20 +127,29 @@ function trackEntries(req: MenuRequest): { title: string; entries: Entry[] } {
   }
   const entries: Entry[] = [
     { t: 'item', label: t('common.action.play'), hint: 'Enter', run: () => void playSelection(req, ids) },
-    { t: 'item', label: t('overlays.menu.playNext'), run: () => void A.playNext(ids) },
-    { t: 'item', label: t('overlays.menu.enqueue'), hint: '+', run: () => void A.enqueue(ids) },
+    { t: 'item', label: t('overlays.menu.playNext'), hint: 'Shift Q', run: () => void A.playNext(ids) },
+    { t: 'item', label: t('overlays.menu.enqueue'), hint: 'Q', run: () => void A.enqueue(ids) },
     // «Радио по треку»: a mix of similar tracks starting with this one (features/listening)
     ...(ids.length === 1 ? [{ t: 'item', label: t('overlays.menu.radio'), run: () => void import('@/features/listening/actions').then((m) => m.playRadio(ids[0])) } as Entry] : []),
-    { t: 'label', label: t('overlays.menu.addToPlaylist') },
-    ...playlistTargets(ids, true),
-    { t: 'item', label: t('overlays.menu.newPlaylist'), run: () => void A.createPlaylist(ids) },
+    addToPlaylistEntry(ids),
   ];
   if (from && from.kind === 'normal' && req.fromIndices?.length) {
     entries.push({ t: 'item', label: t('overlays.menu.removeFrom', { name: from.name }), tone: 'accent', hint: 'Del', run: () => void A.removeFromPlaylist(from.id, req.fromIndices!) });
   }
   entries.push({ t: 'sep' });
   if (first) entries.push({ t: 'item', label: t('overlays.menu.goToAlbum'), run: () => A.openAlbum(first.albumId) });
+  // one artist across the selection → its library page (A.openArtist also finds the album artist of a «feat.» track)
+  if (first && tracks.every((x) => x.artist === first.artist) && first.artist.trim()) {
+    entries.push({ t: 'item', label: t('playlist.menu.goToArtist'), run: () => { A.openArtist(first.artist); } });
+  }
+  if (ids.length === 1 && first) {
+    entries.push({ t: 'item', label: t('playlist.menu.stopAfter'), mark: stopsAfter(first.id) ? '✓' : undefined, run: () => void toggleStopAfter(first.id) });
+  }
   entries.push({ t: 'item', label: allLoved ? t('overlays.menu.unlove') : t('overlays.menu.love'), mark: allLoved ? '♥' : undefined, run: () => void setLovedAll(ids, !allLoved) });
+  entries.push({ t: 'item', label: t('playlist.menu.copy'), sub: [
+    { t: 'item', label: t('playlist.menu.copyNames'), hint: 'Ctrl C', run: () => void copyTracks(ids, 'names') },
+    { t: 'item', label: tracks.length === 1 ? t('playlist.menu.copyPath') : t('playlist.menu.copyPaths'), hint: 'Ctrl Shift C', run: () => void copyTracks(ids, 'paths') },
+  ] });
   if (first) {
     entries.push({ t: 'item', label: t('overlays.menu.props'), run: () => useUi.setState({ detailsTrackId: first.id, overlay: 'details' }) });
     entries.push({ t: 'item', label: t('overlays.menu.reveal'), run: () => void api.revealInExplorer(first.path) });
@@ -136,6 +187,7 @@ function playlistEntries(req: MenuRequest): { title: string; entries: Entry[] } 
   if (p.kind === 'normal') {
     entries.push(
       { t: 'item', label: t('common.action.rename'), hint: 'F2', run: () => void A.renamePlaylist(p.id) },
+      { t: 'item', label: t('sidebar.menu.duplicate'), run: () => void PA.duplicatePlaylist(p.id) },
       {
         t: 'item', label: t('overlays.menu.eqPreset'), hint: p.eqPreset, sub: [
           { t: 'item', label: t('overlays.menu.noPreset'), mark: !p.eqPreset ? '✓' : undefined, run: () => void bindEq(p, null) },
@@ -152,13 +204,19 @@ function playlistEntries(req: MenuRequest): { title: string; entries: Entry[] } 
     entries.push(
       { t: 'item', label: t('overlays.menu.editRules'), run: () => openSmartBuilder(p.id) },
       { t: 'item', label: t('common.action.rename'), hint: 'F2', run: () => void A.renamePlaylist(p.id) },
+      { t: 'item', label: t('sidebar.menu.duplicate'), run: () => void PA.duplicatePlaylist(p.id) },
+      { t: 'item', label: t('sidebar.menu.freeze'), run: () => void PA.freezePlaylist(p.id) },
       { t: 'item', label: t('overlays.menu.export'), run: () => void exportPlaylist(p) },
       { t: 'sep' },
       { t: 'item', label: t('common.action.delete'), tone: 'accent', run: () => void A.deletePlaylist(p.id) },
     );
   } else {
     // built-in smart playlists («Все треки», «Любимые» …): nothing to edit, but they export like any other
-    entries.push({ t: 'item', label: t('overlays.menu.export'), run: () => void exportPlaylist(p) });
+    // and can be kept as they are today (a dated normal playlist)
+    entries.push(
+      { t: 'item', label: t('sidebar.menu.snapshot'), run: () => void PA.snapshotPlaylist(p.id), disabled: !n },
+      { t: 'item', label: t('overlays.menu.export'), run: () => void exportPlaylist(p) },
+    );
   }
   return { title: `${p.name} · ${tracksWord(n)}`, entries };
 }
@@ -171,12 +229,35 @@ function albumEntries(req: MenuRequest): { title: string; entries: Entry[] } | n
     title: `${a.title} · ${a.artist}`,
     entries: [
       { t: 'item', label: t('common.action.listen'), run: () => void A.playTracks(ids, 0, `album:${a.id}`, a.title) },
+      { t: 'item', label: t('overlays.menu.shuffle'), run: () => void LA.playShuffled(ids, `album:${a.id}`, a.title), disabled: !ids.length },
       { t: 'item', label: t('overlays.menu.playNext'), run: () => void A.playNext(ids) },
       { t: 'item', label: t('overlays.menu.enqueue'), hint: '+', run: () => void A.enqueue(ids) },
-      { t: 'item', label: t('overlays.menu.addToPlaylist'), sub: [...playlistTargets(ids, false), { t: 'sep' }, { t: 'item', label: t('overlays.menu.newPlaylist'), run: () => void A.createPlaylist(ids) }] },
+      addToPlaylistEntry(ids),
       { t: 'sep' },
+      { t: 'item', label: t('library.menu.goToArtist'), run: () => { A.openArtist(a.artist); } },
       { t: 'item', label: t('overlays.menu.albumAutoEq'), run: () => openAlbumEq(a.id) },
-      { t: 'item', label: t('overlays.menu.firstTrackProps'), run: () => useUi.setState({ detailsTrackId: ids[0], overlay: 'details' }), disabled: !ids.length },
+      // the album's first track stands for the album: its tags / its folder
+      { t: 'item', label: t('overlays.menu.props'), run: () => useUi.setState({ detailsTrackId: ids[0], overlay: 'details' }), disabled: !ids.length },
+      { t: 'item', label: t('overlays.menu.reveal'), run: () => { const f = getTrack(ids[0]); if (f) void api.revealInExplorer(f.path); }, disabled: !ids.length },
+    ],
+  };
+}
+
+/** Artist page «⋯» / right-click on an artist in the artists column. */
+function artistEntries(req: MenuRequest): { title: string; entries: Entry[] } | null {
+  const name = req.artist;
+  if (name == null) return null;
+  const ids = LA.artistTrackIds(name);
+  const label = name || t('library.noArtist');
+  return {
+    title: `${label} · ${tracksWord(ids.length)}`,
+    entries: [
+      { t: 'item', label: t('common.action.listen'), run: () => void LA.playArtist(name), disabled: !ids.length },
+      { t: 'item', label: t('overlays.menu.shuffle'), run: () => void LA.playArtist(name, true), disabled: !ids.length },
+      { t: 'item', label: t('overlays.menu.playNext'), run: () => void LA.playArtistNext(name), disabled: !ids.length },
+      { t: 'item', label: t('overlays.menu.enqueue'), run: () => void LA.enqueueArtist(name), disabled: !ids.length },
+      { t: 'item', label: t('library.menu.artistRadio'), run: () => void LA.playArtistRadio(name), disabled: !ids.length },
+      addToPlaylistEntry(ids),
     ],
   };
 }
@@ -191,7 +272,7 @@ export function ContextMenu() {
   usePlaylists((s) => s.list); useLibrary((s) => s.version);
   if (!req) return null;
   const built = req.kind === 'custom' ? { title: req.title, entries: (req.items ?? []).map(toEntry) }
-    : req.kind === 'tracks' ? trackEntries(req) : req.kind === 'playlist' ? playlistEntries(req) : albumEntries(req);
+    : req.kind === 'tracks' ? trackEntries(req) : req.kind === 'playlist' ? playlistEntries(req) : req.kind === 'artist' ? artistEntries(req) : albumEntries(req);
   if (!built) return null;
   return <MenuPanel key={`${req.kind}:${req.x}:${req.y}`} x={req.x} y={req.y} title={built.title} entries={built.entries} root />;
 }
@@ -201,17 +282,34 @@ const isItem = (e: Entry) => e.t === 'item' && !e.disabled;
 const SCROLL_GRACE_MS = 200;
 
 /** Exported for reuse (e.g. a "⋯" button can render its own static menu). */
-export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anchor, autoFocus = true }: {
+export function MenuPanel({ x, y, title, entries: given, filter, root, onClose = closeMenu, anchor, autoFocus = true }: {
   x: number; y: number; title?: string; entries: Entry[]; root?: boolean; onClose?: () => void; autoFocus?: boolean;
   /** Submenus: the parent item rect, to flip left when there's no room on the right. */
   anchor?: DOMRect;
+  /** Type-to-filter field on top; the entries come from `filter.build(query)` instead of `entries`. */
+  filter?: MenuFilter;
 }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [q, setQ] = useState('');
+  const entries = filter ? filter.build(q) : given;
   const [pos, setPos] = useState<{ left: number; top: number; origin: string } | null>(null);
   const [active, setActive] = useState(-1);
   const [sub, setSub] = useState<{ i: number; rect: DOMRect; focus: boolean } | null>(null);
   const items = entries.map((e, i) => (isItem(e) ? i : -1)).filter((i) => i >= 0);
+  // Filter: what is typed puts the first match under the cursor (Enter takes it).
+  const firstItem = items[0] ?? -1;
+  useEffect(() => { if (filter) { setActive(firstItem); setSub(null); } }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A submenu that had the keyboard closed (the pointer moved on to another item): the keyboard comes back here.
+  const hadSub = useRef(false);
+  useEffect(() => {
+    if (sub) { hadSub.current = true; return; }
+    if (!hadSub.current) return;
+    hadSub.current = false;
+    const a = document.activeElement;
+    if (!a || a === document.body) ref.current?.focus({ preventScroll: true });
+  }, [sub]);
 
   useLayoutEffect(() => {
     const el = ref.current!; const w = el.offsetWidth, h = el.offsetHeight, M = 8;
@@ -234,7 +332,7 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
   const placed = pos !== null;
   useLayoutEffect(() => {
     if (!placed || !autoFocus) return;
-    ref.current?.focus({ preventScroll: true });
+    (inputRef.current ?? ref.current)?.focus({ preventScroll: true });
     // Opened from the keyboard (submenu via → / Enter): start on the first item.
     if (anchor) setActive((a) => (a === -1 ? items[0] ?? -1 : a));
     // `items` / `anchor` are read once, on placement.
@@ -269,7 +367,7 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
 
   const choose = (i: number, viaKey: boolean) => {
     const e = entries[i]; if (!e || !isItem(e)) return;
-    if (e.sub) { const el = ref.current?.querySelector<HTMLElement>(`[data-i="${i}"]`); if (el) setSub({ i, rect: el.getBoundingClientRect(), focus: viaKey }); return; }
+    if (hasSub(e)) { const el = ref.current?.querySelector<HTMLElement>(`[data-i="${i}"]`); if (el) setSub({ i, rect: el.getBoundingClientRect(), focus: viaKey || !!e.filter }); return; }
     closeMenu();
     e.run?.();
   };
@@ -286,17 +384,24 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
     ref.current?.querySelector<HTMLElement>(`[data-i="${n}"]`)?.scrollIntoView({ block: 'nearest' });
   };
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.target !== ref.current) return; // events from an open submenu are handled there
+    const fromInput = !!inputRef.current && e.target === inputRef.current;
+    if (e.target !== ref.current && !fromInput) return; // events from an open submenu are handled there
     const k = e.key;
     // Root Esc bubbles to the global app.escape command (closes the menu); Ctrl/Alt combos stay global (Ctrl+K …).
     if ((k === 'Escape' && root) || e.ctrlKey || e.metaKey || e.altKey) return;
     // Every other key belongs to the menu: nothing leaks to play/pause, shuffle or the list underneath.
     e.stopPropagation();
+    if (fromInput) {
+      // The filter field types; only the menu keys move the cursor. Esc clears the text first, then closes.
+      if (k === 'Escape' && q) { e.preventDefault(); setQ(''); return; }
+      const menuKey = k === 'ArrowDown' || k === 'ArrowUp' || k === 'Enter' || k === 'Tab' || k === 'PageUp' || k === 'PageDown' || k === 'Escape' || (k === 'ArrowLeft' && !q);
+      if (!menuKey) return;
+    }
     if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); move(k === 'ArrowDown' ? 1 : -1); }
     else if (k === 'Home' || k === 'PageUp') { e.preventDefault(); jump(items[0]); }
     else if (k === 'End' || k === 'PageDown') { e.preventDefault(); jump(items[items.length - 1]); }
     else if (k === 'Enter' || k === ' ') { e.preventDefault(); if (active >= 0) choose(active, true); }
-    else if (k === 'ArrowRight') { e.preventDefault(); if (active >= 0 && entries[active].sub) choose(active, true); }
+    else if (k === 'ArrowRight') { e.preventDefault(); if (active >= 0 && hasSub(entries[active])) choose(active, true); }
     else if (k === 'ArrowLeft' || k === 'Escape') { e.preventDefault(); if (!root) onClose(); }
     else if (k === 'Tab') { e.preventDefault(); move(e.shiftKey ? -1 : 1); }
     else if (k.length === 1) {
@@ -323,14 +428,17 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
     return (
       <button
         key={i} data-i={i} type="button" role="menuitem" tabIndex={-1} disabled={e.disabled}
-        aria-haspopup={e.sub ? 'menu' : undefined} aria-expanded={e.sub ? sub?.i === i : undefined}
+        aria-haspopup={hasSub(e) ? 'menu' : undefined} aria-expanded={hasSub(e) ? sub?.i === i : undefined}
         className={`cm-item ${active === i ? 'on' : ''} ${e.tone ?? ''}`}
-        onMouseEnter={(ev) => { setActive(i); if (e.sub && !e.disabled) setSub({ i, rect: ev.currentTarget.getBoundingClientRect(), focus: false }); else setSub(null); }}
+        // A filterable submenu takes the keyboard even when the pointer opened it: hover «Добавить в плейлист», type.
+        // Mouse MOVE, not enter: a menu that opens under a resting pointer gets a synthetic `mouseenter` on the item
+        // there, which stole the keyboard cursor (↓ + Enter on the sidebar «+» ran the wrong item).
+        onMouseMove={(ev) => { if (active === i && (!hasSub(e) || e.disabled || sub?.i === i)) return; setActive(i); if (hasSub(e) && !e.disabled) { if (sub?.i !== i) setSub({ i, rect: ev.currentTarget.getBoundingClientRect(), focus: !!e.filter }); } else setSub(null); }}
         onClick={() => choose(i, false)}
       >
         <span className="ellipsis">{e.label}</span>
         {e.mark ? <span className="cm-mark mono">{e.mark}</span> : e.hint ? <span className="cm-hint mono">{e.hint}</span> : null}
-        {e.sub && <Icon name="chevronRight" size={13} style={{ color: 'var(--mu)', marginLeft: e.hint || e.mark ? -4 : 0 }} />}
+        {hasSub(e) && <Icon name="chevronRight" size={13} style={{ color: 'var(--mu)', marginLeft: e.hint || e.mark ? -4 : 0 }} />}
       </button>
     );
   };
@@ -339,12 +447,19 @@ export function MenuPanel({ x, y, title, entries, root, onClose = closeMenu, anc
     <div ref={ref} className={`cm surface ${anchor ? 'cm-sub' : ''} ${pos?.origin.endsWith('right') ? 'from-right' : ''}`} role="menu" aria-label={title ?? t('overlays.menu.aria')} tabIndex={-1} style={style} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}
       onMouseLeave={() => { if (!sub) setActive(-1); }}>
       {title && <div className="cm-title ellipsis">{title}</div>}
+      {filter && (
+        <label className="field cm-filter">
+          <Icon name="filter" size={13} />
+          <input ref={inputRef} value={q} placeholder={filter.placeholder} aria-label={filter.placeholder} spellCheck={false} data-cm-filter
+            onChange={(e) => setQ(e.target.value)} />
+        </label>
+      )}
       {blocks.map((b) => (b.scroll
         ? <div key={`s${b.idx[0]}`} className="cm-scroll">{b.idx.map(renderEntry)}</div>
         : b.idx.map(renderEntry)))}
-      {sub && entries[sub.i]?.sub && (
+      {sub && entries[sub.i] && hasSub(entries[sub.i]) && (
         // Rendered inside the parent panel (hovering into it doesn't count as leaving), positioned fixed.
-        <MenuPanel key={sub.i} x={sub.rect.right} y={sub.rect.top} anchor={sub.rect} entries={entries[sub.i].sub!} autoFocus={sub.focus}
+        <MenuPanel key={sub.i} x={sub.rect.right} y={sub.rect.top} anchor={sub.rect} entries={entries[sub.i].sub ?? []} filter={entries[sub.i].filter} autoFocus={sub.focus}
           onClose={() => { setSub(null); ref.current?.focus({ preventScroll: true }); }} />
       )}
     </div>

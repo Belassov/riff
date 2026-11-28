@@ -119,7 +119,8 @@ test('keyboard: Enter on the sidebar «+» opens its menu; a new playlist is cre
   // Enter on «+» used to be taken by the sidebar's «to the track table» key
   await riff.eval(() => document.querySelector('.sb-add').focus());
   await riff.press('Enter');
-  await riff.waitFor(() => window.__riffTest.useUi.getState().menu?.kind === 'custom' && !!document.querySelector('.cm'));
+  // the menu takes the keyboard once it is placed (a frame after it appears)
+  await riff.waitFor(() => window.__riffTest.useUi.getState().menu?.kind === 'custom' && !!document.activeElement?.closest('.cm'));
   await riff.press('ArrowDown'); await riff.press('Enter');
   await riff.waitFor(() => window.__riffTest.useUi.getState().modal?.kind === 'input');
   await riff.type('kbd-order'); await riff.press('Enter');
@@ -417,7 +418,7 @@ test('edge data: a 200-char album title and a nameless artist stay inside the pa
     // playing the 300-char track: no horizontal scroll, the transport title is cut with an ellipsis
     await riff.eval(async () => { const r = window.__riffTest; const ids = r.useLibrary.getState().allIds; const long = [...r.useLibrary.getState().tracks.values()].find((t) => t.title.length >= 300).id; r.useSettings.getState().set({ view: 'playlist' }); r.actions.openPlaylist('all'); await r.actions.playTracks(ids, ids.indexOf(long), 'all', 'Все треки'); });
     await riff.waitFor(() => window.__riffTest.usePlayer.getState().status === 'playing' && !!document.querySelector('.tr-title'));
-    const lay = await riff.eval(() => { const t = document.querySelector('.tr-title'), tr = t.closest('.tr, .transport') ?? document.body; return { overflowX: document.documentElement.scrollWidth > innerWidth + 1, cut: t.scrollWidth > t.clientWidth, inside: t.getBoundingClientRect().right <= tr.getBoundingClientRect().right + 1 }; });
+    const lay = await riff.eval(() => { const t = document.querySelector('.tr-title .tr-name'), tr = t.closest('.tr, .transport') ?? document.body; return { overflowX: document.documentElement.scrollWidth > innerWidth + 1, cut: t.scrollWidth > t.clientWidth, inside: t.getBoundingClientRect().right <= tr.getBoundingClientRect().right + 1 }; });
     note('playing', lay);
     assert.deepEqual(lay, { overflowX: false, cut: true, inside: true });
     await riff.eval(() => window.__riffTest.api.pause());

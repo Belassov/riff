@@ -21,7 +21,7 @@ export interface MenuItem {
 
 export interface MenuRequest {
   /** 'custom' = a small static menu given by `items` (e.g. the sidebar «+»). */
-  kind: 'tracks' | 'playlist' | 'album' | 'custom';
+  kind: 'tracks' | 'playlist' | 'album' | 'artist' | 'custom';
   x: number; y: number;
   /** kind 'custom': menu title + entries. */
   title?: string;
@@ -29,6 +29,8 @@ export interface MenuRequest {
   trackIds?: TrackId[];
   playlistId?: PlaylistId;
   albumId?: AlbumId;
+  /** kind 'artist': the library artist (album artist) name; '' = the tracks without an artist tag. */
+  artist?: string;
   /** Playlist the tracks were picked from (enables "Убрать из «X»"). */
   fromPlaylistId?: PlaylistId;
   /** Indices within the source playlist (for removal of duplicates correctly). */
