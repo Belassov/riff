@@ -90,6 +90,7 @@ import { t } from './i18n';
 import { coverKeepStats } from './lib/coverKeep';
 import { initZoom } from './lib/zoom';
 import { migrateTimeMode } from './features/transport/timeMode';
+import { FILES_ADDED } from './features/nowplaying/contextName';
 import { initLanguageEarly, switchLanguage } from './i18n/boot';
 import * as i18n from './i18n';
 
@@ -124,7 +125,7 @@ async function boot() {
     if (play || !trackIds.length) return;
     const pl = usePlaylists.getState().byId(useUi.getState().activePlaylistId);
     if (pl?.kind === 'normal' && useSettings.getState().view === 'playlist') void addToPlaylist(pl.id, trackIds);
-    else toast(t('app.toast.filesAdded', { n: trackIds.length }), { label: t('common.action.play'), run: () => void playTracks(trackIds, 0, 'files', t('app.toast.filesSource')) });
+    else toast(t('app.toast.filesAdded', { n: trackIds.length }), { label: t('common.action.play'), run: () => void playTracks(trackIds, 0, FILES_ADDED, t('app.toast.filesSource')) });
   });
   // A scan could not read some folders / files (drive dropped, access denied): nothing was removed for them.
   api.on('library:scanIssues', () => toast(t('app.toast.scanIssues')));

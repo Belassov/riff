@@ -37,6 +37,7 @@ export const player = {
     unmute: 'Rétablir le son (M)',
     popTip: 'Volume {v} — clique pour modifier\u00A0· molette\u00A0±5 %',
     popTipMuted: 'Volume {v}\u00A0· son coupé — clique pour modifier\u00A0· molette\u00A0±5 %',
+    labelMuted: 'Volume {v} · coupé',
   },
   badge: {
     device: 'Périphérique',
@@ -114,6 +115,7 @@ export const player = {
     next: 'À suivre',
     queue: 'File d’attente',
     sameTrack: 'ce titre à nouveau (répétition)',
+    stopAfter: 'arrêt après ce titre',
     volume: 'Volume {v}',
     cardTip: 'Double-clic — vue complète\u00A0· molette — volume',
     expand: 'Vue complète',
@@ -153,6 +155,7 @@ export const player = {
     empty: 'La file d’attente est vide.\u00A0«\u00A0+\u00A0» sur un titre l’ajoute à la fin de la file, Ctrl + clic sur\u00A0«\u00A0+\u00A0» le lit ensuite. Tu peux aussi y glisser des titres.',
     nextFrom: 'À suivre depuis\u00A0«\u00A0{name}\u00A0»',
     repeatOne: 'Répétition du titre\u00A0: ce titre sera relu (R — changer de mode). Ensuite, dans l’ordre\u00A0:',
+    stopAfter: 'La lecture s’arrêtera après ce titre (Ctrl Maj S — annuler). Ensuite, dans l’ordre :',
     queueFirst: 'La file d’attente passe en premier.',
     lastTrack: 'C’est le dernier titre.',
     rowTip: 'Double-clic — lire maintenant\u00A0· glisse pour réorganiser',
@@ -179,6 +182,7 @@ export const player = {
     bgTheme: 'couleur du thème',
     empty: 'Choisis un titre dans une playlist — Échap revient à l’affichage normal.',
     again: 'ce titre sera relu',
+    stopAfter: 'la lecture s’arrêtera après ce titre',
     label: {
       coverBg: 'Fond selon la pochette',
       bgLive: 'Fond animé',

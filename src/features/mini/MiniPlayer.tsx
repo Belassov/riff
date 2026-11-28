@@ -15,7 +15,7 @@
  * and the kicker line shows «Громкость 72 %» for a second.
  */
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { api, isTauri } from '@/api';
+import { isTauri } from '@/api';
 import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
@@ -27,6 +27,8 @@ import { PlayControls } from '@/features/transport/Controls';
 import { TimeText } from '@/features/transport/TimeText';
 import { Waveform } from '@/features/transport/Waveform';
 import { Viz } from '@/features/nowplaying/Viz';
+import { headFromQueue, nextNote, type NextNote } from '@/features/nowplaying/upNext';
+import { wheelVolume } from '@/features/transport/volumeStep';
 import '@/features/transport/transport.css';
 import './mini.css';
 
@@ -42,12 +44,14 @@ const startWindowDrag = () => {
 };
 
 const STATUS = { playing: 'player.status.playing', paused: 'player.status.paused', stopped: 'player.status.stopped' } as const satisfies Record<string, Key>;
+const NOTE = { again: 'player.mini.sameTrack', stopAfter: 'player.mini.stopAfter' } as const satisfies Record<NextNote, Key>;
 
 export function MiniPlayer() {
   const t = useT();
   const trackId = usePlayer((s) => s.trackId);
   const status = usePlayer((s) => s.status);
   const trk = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
+  const muted = usePlayer((s) => s.muted);
 
   // Wheel over the card = volume ±5 % (non-passive listener: the stage must not scroll); brief readout in the kicker.
   const cardRef = useRef<HTMLDivElement>(null);
@@ -58,8 +62,8 @@ export function MiniPlayer() {
     const onWheel = (e: WheelEvent) => {
       if (!e.deltaY || e.ctrlKey) return;
       e.preventDefault();
-      const v = Math.max(0, Math.min(1, Math.round((usePlayer.getState().volume + (e.deltaY < 0 ? 0.05 : -0.05)) * 100) / 100));
-      void api.setVolume(v);
+      // volumeStep.ts: steps add up before the engine answers, touchpad slices make whole steps
+      const v = wheelVolume(e); if (v == null) return;
       setVolShown(Math.round(v * 100));
       clearTimeout(hide); hide = setTimeout(() => setVolShown(null), 1100);
     };
@@ -86,7 +90,7 @@ export function MiniPlayer() {
               <Cover coverKey={trk?.coverKey ?? null} size={104} artist={trk?.artist} album={trk?.album ?? 'Riff'} year={trk?.year} />
             </div>
             <div className="mini-meta">
-              <div className={`label mini-kicker ${status === 'playing' || volShown != null ? 'on' : ''}`} aria-live="polite">{volShown != null ? t('player.mini.volume', { v: t('common.unit.percent', { v: String(volShown) }) }) : trk ? t(STATUS[status]) : 'Riff //'}</div>
+              <div className={`label mini-kicker ${status === 'playing' || volShown != null ? 'on' : ''}`} aria-live="polite">{volShown != null ? t(muted ? 'player.volume.labelMuted' : 'player.mini.volume', { v: t('common.unit.percent', { v: String(volShown) }) }) : trk ? t(STATUS[status]) : 'Riff //'}</div>
               <div className="mini-title" title={trk?.title}>{trk?.title ?? t('player.mini.nothing')}</div>
               <div className="mini-artist ellipsis">{trk?.artist ?? t('player.mini.pick')}</div>
               {trk && <div className="mini-album ellipsis">{trk.album}{trk.year ? ` · ${trk.year}` : ''}</div>}
@@ -112,15 +116,16 @@ export function MiniPlayer() {
 
 const UpNext = memo(function UpNext() {
   const t = useT();
-  // the engine's promise (`upNext`: queue first, then the real play order — shuffle too)
-  const nextId = usePlayer((s) => (s.queue.length || s.repeat !== 'one' ? s.upNext[0] ?? null : null));
-  const note = usePlayer((s) => (s.queue.length ? null : s.repeat === 'one' ? ('player.mini.sameTrack' as const) : null));
-  const fromQueue = usePlayer((s) => s.queue.length > 0);
+  // the engine's promise (`upNext`: queue first, then the real play order — shuffle too); stop-after-current and
+  // repeat-one decide the end of this track before the queue does (engine `compute_next`) → their note instead
+  const note = usePlayer(nextNote);
+  const nextId = usePlayer((s) => (nextNote(s) ? null : s.upNext[0] ?? null));
+  const fromQueue = usePlayer((s) => !nextNote(s) && headFromQueue(s));
   const trk = useLibrary((s) => (nextId != null ? s.tracks.get(nextId) : undefined));
   return (
     <div className="mini-next ellipsis">
       <span className="label mini-next-label">{fromQueue ? t('player.mini.queue') : t('player.mini.next')}</span>
-      <span className="mini-next-name">{trk ? `${trk.artist} — ${trk.title}` : note ? t(note) : '—'}</span>
+      <span className="mini-next-name">{note ? t(NOTE[note]) : trk ? `${trk.artist} — ${trk.title}` : '—'}</span>
     </div>
   );
 });

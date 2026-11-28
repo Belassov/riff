@@ -37,6 +37,7 @@ export const player = {
     unmute: 'Reativar o som (M)',
     popTip: 'Volume {v} — clique para alterar · roda do mouse ±5 %',
     popTipMuted: 'Volume {v} · sem som — clique para alterar · roda do mouse ±5 %',
+    labelMuted: 'Volume {v} · mudo',
   },
   badge: {
     device: 'Dispositivo',
@@ -114,6 +115,7 @@ export const player = {
     next: 'A seguir',
     queue: 'Fila',
     sameTrack: 'esta faixa de novo (repetir)',
+    stopAfter: 'parar após esta faixa',
     volume: 'Volume {v}',
     cardTip: 'Clique duplo — janela completa · roda do mouse — volume',
     expand: 'Janela completa',
@@ -153,6 +155,7 @@ export const player = {
     empty: 'A fila está vazia. O «+» em uma faixa a adiciona ao fim da fila; Ctrl + clique no «+» — toca em seguida. Você também pode arrastar faixas para cá.',
     nextFrom: 'A seguir de «{name}»',
     repeatOne: 'Repetir faixa: esta faixa vai tocar de novo (R — mudar o modo). Depois, em ordem:',
+    stopAfter: 'Vai parar após esta faixa (Ctrl Shift S — cancelar). Depois, em ordem:',
     queueFirst: 'A fila toca primeiro.',
     lastTrack: 'Esta é a última faixa.',
     rowTip: 'Clique duplo — tocar agora · arraste para reordenar',
@@ -179,6 +182,7 @@ export const player = {
     bgTheme: 'cor do tema',
     empty: 'Escolha uma faixa em uma playlist — Esc volta à exibição normal.',
     again: 'esta faixa vai tocar de novo',
+    stopAfter: 'vai parar após esta faixa',
     label: {
       coverBg: 'Fundo da capa',
       bgLive: 'Fundo animado',

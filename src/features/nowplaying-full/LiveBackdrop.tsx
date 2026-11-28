@@ -163,7 +163,15 @@ interface Gl {
 function initGl(canvas: HTMLCanvasElement): Gl | null {
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, powerPreference: 'low-power', preserveDrawingBuffer: false });
   if (!gl || gl.isContextLost()) return null;
-  const sh =(type: number, src: string) => {
+  try { return setupGl(gl); } catch (e) {
+    // a broken shader path must not keep the context alive until GC (the browser caps live contexts at ≈16)
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    throw e;
+  }
+}
+
+function setupGl(gl: WebGLRenderingContext): Gl {
+  const sh = (type: number, src: string) => {
     const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`live backdrop shader: ${gl.getShaderInfoLog(s)}`);
     return s;

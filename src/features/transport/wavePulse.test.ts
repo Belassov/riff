@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VizFrame } from '@/api/types';
-import { bandContrast, barHeight, PulseDetector, WAVE_BAR } from './wavePulse';
+import { audioJumped, bandContrast, barHeight, PulseDetector, WAVE_BAR } from './wavePulse';
 
 const F = 1 / 60;
 const rng = (seed: { v: number }) => { seed.v = (seed.v * 16807) % 2147483647; return seed.v / 2147483647; };
@@ -131,5 +131,29 @@ describe('waveform bar motion', () => {
     const range = (w: number) => barHeight(26, 16, 1, w, 1, 1, 0.5) - barHeight(26, 16, 0, w, 1, 0, 0.5);
     expect(range(0.45)).toBeLessThan(range(1) * 0.6);
     expect(range(0.45)).toBeGreaterThan(range(1) * 0.25);
+  });
+});
+
+describe('audioJumped (when the shared detector re-warms)', () => {
+  const st = (o: Partial<Parameters<typeof audioJumped>[0]> = {}) =>
+    ({ trackId: 1, status: 'playing' as const, loading: false, position: 10, positionAt: 100_000, ...o });
+  it('playing on: the position follows the clock → no jump, also with jitter', () => {
+    expect(audioJumped(st(), st({ position: 12, positionAt: 102_000 }))).toBe(false);
+    expect(audioJumped(st(), st({ position: 12.3, positionAt: 102_000 }))).toBe(false);
+    expect(audioJumped(st(), st({ status: 'paused', position: 11, positionAt: 101_000 }))).toBe(false); // pause
+    expect(audioJumped(st({ status: 'paused' }), st({ positionAt: 160_000 }))).toBe(false); // resume after a minute
+  });
+  it('a seek (wheel ±5 s, Ctrl+→, a click on the waveform) or another track is a jump', () => {
+    expect(audioJumped(st(), st({ position: 15, positionAt: 100_050 }))).toBe(true);
+    expect(audioJumped(st(), st({ position: 4, positionAt: 100_050 }))).toBe(true);
+    expect(audioJumped(st({ status: 'paused' }), st({ status: 'paused', position: 40, positionAt: 101_000 }))).toBe(true);
+    expect(audioJumped(st(), st({ trackId: 2, position: 0, positionAt: 100_020 }))).toBe(true);
+    expect(audioJumped(st(), st({ trackId: null, status: 'stopped', position: 0 }))).toBe(false); // stop: nothing to warm
+  });
+  it('the detector: a seek jump right after a re-warm is no beat (what beat.ts does on a jump)', () => {
+    const d = new PulseDetector(); const seed = { v: 21 };
+    for (let k = 0; k < 120; k++) d.frame(engineFrame(k, 1e9, seed), F);
+    if (audioJumped(st(), st({ position: 30, positionAt: 100_016 }))) d.rewarm();
+    expect(d.frame({ ...engineFrame(0, 1e9, seed), onset: 9 }, F)).toBe(false);
   });
 });

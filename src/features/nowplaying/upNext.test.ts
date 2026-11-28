@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createMockBackend } from '@/api/mock';
 import type { PlayerState, ShuffleMode } from '@/api/types';
-import { upNextContext } from './upNext';
+import { headFromQueue, nextNote, upNextContext } from './upNext';
 
 describe('upNextContext (the «Далее» part of PlayerState.upNext)', () => {
   it('drops the queue entries by count, keeps the rest in order with their upNext index', () => {
@@ -11,6 +11,22 @@ describe('upNextContext (the «Далее» part of PlayerState.upNext)', () => 
     // a track the decoder already took in stands before the queue
     expect(upNextContext({ queue: [9], upNext: [4, 9, 5] })).toEqual([{ index: 0, trackId: 4 }, { index: 2, trackId: 5 }]);
     expect(upNextContext({ queue: [], upNext: [1, 2, 3, 4, 5, 6] }, 3).length).toBe(3);
+  });
+});
+
+describe('nextNote / headFromQueue (what the «Далее» line says)', () => {
+  it('stop-after-current wins over repeat-one, both over the promise; nothing playing → no note', () => {
+    expect(nextNote({ trackId: 1, repeat: 'one', stopAfterCurrent: true })).toBe('stopAfter');
+    expect(nextNote({ trackId: 1, repeat: 'one', stopAfterCurrent: false })).toBe('again');
+    expect(nextNote({ trackId: 1, repeat: 'all', stopAfterCurrent: false })).toBeNull();
+    expect(nextNote({ trackId: null, repeat: 'one', stopAfterCurrent: true })).toBeNull();
+  });
+  it('the head is a queue entry only when the decoder has not taken a context track in before it', () => {
+    expect(headFromQueue({ queue: [9], upNext: [9, 1, 2] })).toBe(true);
+    expect(headFromQueue({ queue: [9], upNext: [4, 9, 5] })).toBe(false);
+    expect(headFromQueue({ queue: [], upNext: [1, 2] })).toBe(false);
+    expect(headFromQueue({ queue: [9], upNext: [] })).toBe(false);
+    expect(headFromQueue({ queue: [9, 8], upNext: [9, 8] })).toBe(true);
   });
 });
 

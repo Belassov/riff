@@ -38,6 +38,7 @@ export const player = {
     unmute: 'Unmute (M)',
     popTip: 'Volume {v} — click to change · wheel ±5%',
     popTipMuted: 'Volume {v} · muted — click to change · wheel ±5%',
+    labelMuted: 'Volume {v} · muted',
   },
   badge: {
     device: 'Device',
@@ -115,6 +116,7 @@ export const player = {
     next: 'Up next',
     queue: 'Queue',
     sameTrack: 'this track again (repeat)',
+    stopAfter: 'stop after this track',
     volume: 'Volume {v}',
     cardTip: 'Double-click — full view · wheel — volume',
     expand: 'Full view',
@@ -154,6 +156,7 @@ export const player = {
     empty: 'The queue is empty. «+» on a track adds it to the end of the queue, Ctrl + click on «+» — plays it next. You can also drag tracks here.',
     nextFrom: 'Up next from «{name}»',
     repeatOne: 'Repeat track: this track will play again (R — change mode). Then in order:',
+    stopAfter: 'Playback stops after this track (Ctrl Shift S — cancel). Then in order:',
     queueFirst: 'The queue plays first.',
     lastTrack: 'This is the last track.',
     rowTip: 'Double-click — play now · drag to reorder',
@@ -180,6 +183,7 @@ export const player = {
     bgTheme: 'theme colour',
     empty: 'Pick a track in a playlist — Esc returns to the normal view.',
     again: 'this track will play again',
+    stopAfter: 'playback stops after this track',
     label: {
       coverBg: 'Cover background',
       bgLive: 'Live background',

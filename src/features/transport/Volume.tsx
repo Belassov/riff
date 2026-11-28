@@ -11,12 +11,15 @@ import { api } from '@/api';
 import { Icon } from '@/components/Icon';
 import { t, useT } from '@/i18n';
 import { usePlayer } from '@/store/player';
+import { setVolumeTo, targetVolume, wheelVolume } from './volumeStep';
 
 const VOLUME_STEP = 0.05;
 /** «72 %» (ru) / «72%» (en). */
 const pctText = (v: number) => t('common.unit.percent', { v: String(v) });
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-const setVol = (v: number) => void api.setVolume(clamp01(Math.round(v * 100) / 100));
+// Every write goes through volumeStep.ts: quick steps (wheel, held keys) start from the value asked for last, not
+// from the store, which lags behind the engine's throttled state events.
+const setVol = (v: number) => void setVolumeTo(v);
 
 /** Wheel needs a non-passive listener to preventDefault (React's onWheel is passive). */
 function useVolumeWheel(ref: React.RefObject<HTMLElement | null>) {
@@ -25,7 +28,7 @@ function useVolumeWheel(ref: React.RefObject<HTMLElement | null>) {
     const onWheel = (e: WheelEvent) => {
       if (!e.deltaY) return;
       e.preventDefault();
-      setVol(usePlayer.getState().volume + (e.deltaY < 0 ? VOLUME_STEP : -VOLUME_STEP));
+      wheelVolume(e, VOLUME_STEP);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -61,13 +64,13 @@ const VolumeSlider = memo(function VolumeSlider({ autoFocus }: { autoFocus?: boo
     if (knobRef.current) knobRef.current.style.left = pct;
     if (sliderRef.current) { sliderRef.current.title = t('player.volume.label', { v: pctText(Math.round(v * 100)) }); sliderRef.current.ariaValueNow = String(Math.round(v * 100)); }
   };
-  useLayoutEffect(() => { if (!drag.current) paint(volume); }, [volume]);
+  useLayoutEffect(() => { if (!drag.current) paint(volume); }, [volume, t]); // `t`: the tooltip is text
   useEffect(() => { if (autoFocus) sliderRef.current?.focus({ preventScroll: true }); }, [autoFocus]);
 
   const valueAt = (clientX: number) => { const r = sliderRef.current!.getBoundingClientRect(); return clamp01((clientX - r.left) / r.width); };
   const send = () => {
     const d = drag.current; if (!d || d.raf) return;
-    d.raf = requestAnimationFrame(() => { if (drag.current) { drag.current.raf = 0; void api.setVolume(drag.current.v); } });
+    d.raf = requestAnimationFrame(() => { if (drag.current) { drag.current.raf = 0; setVol(drag.current.v); } });
   };
   return (
     <div
@@ -81,13 +84,14 @@ const VolumeSlider = memo(function VolumeSlider({ autoFocus }: { autoFocus?: boo
         drag.current = { v, raf: 0 }; paint(v); send();
       }}
       onPointerMove={(e) => { const d = drag.current; if (!d) return; d.v = valueAt(e.clientX); paint(d.v); send(); }}
-      onPointerUp={() => { const d = drag.current; if (!d) return; cancelAnimationFrame(d.raf); drag.current = null; void api.setVolume(d.v); }}
-      onLostPointerCapture={() => { const d = drag.current; if (d) { cancelAnimationFrame(d.raf); drag.current = null; void api.setVolume(d.v); } }}
-      onDoubleClick={() => void api.setVolume(1)}
+      onPointerUp={() => { const d = drag.current; if (!d) return; cancelAnimationFrame(d.raf); drag.current = null; setVol(d.v); }}
+      onLostPointerCapture={() => { const d = drag.current; if (d) { cancelAnimationFrame(d.raf); drag.current = null; setVol(d.v); } }}
+      onDoubleClick={() => setVol(1)}
       onKeyDown={(e) => {
         const k = e.key;
-        const to = k === 'ArrowRight' || k === 'ArrowUp' ? volume + VOLUME_STEP : k === 'ArrowLeft' || k === 'ArrowDown' ? volume - VOLUME_STEP
-          : k === 'PageUp' ? volume + 0.2 : k === 'PageDown' ? volume - 0.2 : k === 'Home' ? 0 : k === 'End' ? 1 : null;
+        const from = targetVolume(); // held keys repeat faster than the engine answers
+        const to = k === 'ArrowRight' || k === 'ArrowUp' ? from + VOLUME_STEP : k === 'ArrowLeft' || k === 'ArrowDown' ? from - VOLUME_STEP
+          : k === 'PageUp' ? from + 0.2 : k === 'PageDown' ? from - 0.2 : k === 'Home' ? 0 : k === 'End' ? 1 : null;
         if (to == null || e.ctrlKey || e.altKey || e.metaKey) return;
         e.preventDefault(); // also stops the global seek / list hotkeys
         setVol(to);

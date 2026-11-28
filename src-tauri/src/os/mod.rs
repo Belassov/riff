@@ -3,6 +3,7 @@
 //! callers never touch raw handles; failures are returned or logged, nothing panics.
 pub mod autostart;
 pub mod chrome;
+pub mod instance; // the running instance seen from a second process: `--quit` + wait, log rotation
 pub mod registry;
 pub mod smtc;
 pub mod taskbar;

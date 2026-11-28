@@ -18,7 +18,7 @@
  * soft rock, OST, replayed through this class against percussive onsets of a full-rate HPSS analysis); the numbers
  * live in `PULSE_TUNING` below.
  */
-import type { VizFrame } from '@/api/types';
+import type { PlayerState, VizFrame } from '@/api/types';
 
 export interface PulseTuning {
   /** Threshold = running mean + K × running deviation of the onset strength. */
@@ -211,4 +211,19 @@ export class PulseDetector {
   rewarm() { this.warm = 0; this.hasPrev = false; }
 
   reset() { this.env = 0; this.kick = 0; this.kickTarget = 0; this.kickVel = 0; this.breathe = 0; this.target = 0; this.hasPrev = false; this.mean = 0; this.dev = 0; this.engine = null; this.warm = 0; this.armed = true; }
+}
+
+/** A position jump bigger than this between two player states (beyond the time that passed) is a seek. */
+export const SEEK_JUMP_S = 0.5;
+
+type Jump = Pick<PlayerState, 'trackId' | 'status' | 'loading' | 'position' | 'positionAt'>;
+/**
+ * Did the audio jump between two player states — another track, or a seek? Then the next frames' onset jump is the
+ * cut, not a beat (`PulseDetector.rewarm`). Pure; `beat.ts` runs it on every `player:state`.
+ */
+export function audioJumped(prev: Jump, next: Jump): boolean {
+  if (next.trackId !== prev.trackId) return next.trackId != null;
+  if (next.trackId == null) return false;
+  const ran = prev.status === 'playing' && !prev.loading ? Math.max(0, (next.positionAt - prev.positionAt) / 1000) : 0;
+  return Math.abs(next.position - (prev.position + ran)) > SEEK_JUMP_S;
 }

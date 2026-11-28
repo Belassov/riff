@@ -38,6 +38,7 @@ export const player: typeof En = {
     unmute: '取消静音 (M)',
     popTip: '音量 {v}，单击调整 · 滚轮 ±5%',
     popTipMuted: '音量 {v} · 已静音，单击调整 · 滚轮 ±5%',
+    labelMuted: '音量 {v} · 已静音',
   },
   badge: {
     device: '设备',
@@ -113,6 +114,7 @@ export const player: typeof En = {
     next: '接下来',
     queue: '队列',
     sameTrack: '再次播放此曲目（循环）',
+    stopAfter: '本曲结束后停止',
     volume: '音量 {v}',
     cardTip: '双击：完整视图 · 滚轮：音量',
     expand: '完整视图',
@@ -152,6 +154,7 @@ export const player: typeof En = {
     empty: '队列为空。点击曲目上的“+”可将其添加到队列末尾，按住 Ctrl 点击“+”则下一首播放。你也可以把曲目拖到这里。',
     nextFrom: '接下来来自“{name}”',
     repeatOne: '单曲循环：此曲目将再播放一次（按 R 切换模式）。之后依次播放：',
+    stopAfter: '本曲播完后将停止（按 Ctrl Shift S 取消）。之后依次播放：',
     queueFirst: '先播放队列中的曲目。',
     lastTrack: '这是最后一首。',
     rowTip: '双击：立即播放 · 拖动可调整顺序',
@@ -178,6 +181,7 @@ export const player: typeof En = {
     bgTheme: '主题颜色',
     empty: '请在播放列表中选择曲目。按 Esc 返回普通视图。',
     again: '此曲目将再播放一次',
+    stopAfter: '本曲播完后将停止',
     label: {
       coverBg: '封面背景',
       bgLive: '动态背景',

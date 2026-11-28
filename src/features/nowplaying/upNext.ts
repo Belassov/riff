@@ -28,6 +28,24 @@ export function upNextContext(s: Pick<PlayerState, 'upNext' | 'queue'>, n = UP_N
 }
 
 /**
+ * What the natural end of the current track does that `upNext` does not say: the engine's promise ignores
+ * stop-after-current and repeat-one (`compute_next` checks them first, in this order). Surfaces show the note
+ * instead of «next: <track>».
+ */
+export type NextNote = 'stopAfter' | 'again';
+export function nextNote(s: Pick<PlayerState, 'trackId' | 'repeat' | 'stopAfterCurrent'>): NextNote | null {
+  if (s.trackId == null) return null;
+  if (s.stopAfterCurrent) return 'stopAfter';
+  return s.repeat === 'one' ? 'again' : null;
+}
+
+/** Is `upNext[0]` a user-queue entry (and not a context track the decoder has already taken in)? */
+export function headFromQueue(s: Pick<PlayerState, 'upNext' | 'queue'>): boolean {
+  if (!s.upNext.length || !s.queue.length) return false;
+  return upNextContext(s, 1)[0]?.index !== 0;
+}
+
+/**
  * Indices into context.trackIds of the next tracks in CONTEXT order (respects repeat-all wrap) — not the play order
  * when shuffling. Superseded by `PlayerState.upNext`; kept for older importers.
  */

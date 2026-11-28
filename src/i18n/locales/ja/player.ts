@@ -37,6 +37,7 @@ export const player = {
     unmute: 'ミュート解除 (M)',
     popTip: '音量 {v} — クリックで変更 · ホイールで ±5%',
     popTipMuted: '音量 {v} · ミュート中 — クリックで変更 · ホイールで ±5%',
+    labelMuted: '音量 {v} · ミュート中',
   },
   badge: {
     device: 'デバイス',
@@ -112,6 +113,7 @@ export const player = {
     next: '次に再生',
     queue: '再生キュー',
     sameTrack: 'もう一度この曲（リピート）',
+    stopAfter: 'この曲のあとで停止',
     volume: '音量 {v}',
     cardTip: 'ダブルクリックでフルビュー · ホイールで音量',
     expand: 'フルビュー',
@@ -151,6 +153,7 @@ export const player = {
     empty: '再生キューは空です。曲の「+」で再生キューの末尾に追加、Ctrl + 「+」クリックで次に再生します。曲をここにドラッグすることもできます。',
     nextFrom: '「{name}」から次に再生',
     repeatOne: '1 曲リピート：この曲がもう一度再生されます（R でモード変更）。そのあとは順番に再生します：',
+    stopAfter: 'この曲のあとで停止します（Ctrl Shift S で取り消し）。そのあとは順番に再生します：',
     queueFirst: '再生キューが先に再生されます。',
     lastTrack: 'これが最後の曲です。',
     rowTip: 'ダブルクリックで今すぐ再生 · ドラッグで並べ替え',
@@ -177,6 +180,7 @@ export const player = {
     bgTheme: 'テーマカラー',
     empty: 'プレイリストで曲を選んでください。Esc で通常の表示に戻ります。',
     again: 'この曲がもう一度再生されます',
+    stopAfter: 'この曲のあとで停止します',
     label: {
       coverBg: 'カバーを背景にする',
       bgLive: 'ライブ背景',

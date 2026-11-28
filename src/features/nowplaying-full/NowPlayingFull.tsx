@@ -37,9 +37,11 @@ import { Viz } from '@/features/nowplaying/Viz';
 import { PlayControls } from '@/features/transport/Controls';
 import { TimeText } from '@/features/transport/TimeText';
 import { Volume } from '@/features/transport/Volume';
+import { volumeBy, volumeText, wheelVolume } from '@/features/transport/volumeStep';
 import { Waveform } from '@/features/transport/Waveform';
 import '@/features/transport/transport.css';
 import { useContextName } from '@/features/nowplaying/contextName';
+import { nextNote, type NextNote } from '@/features/nowplaying/upNext';
 import { LiveBackdrop } from './LiveBackdrop';
 import { closeNpFull } from './store';
 import './npfull.css';
@@ -49,12 +51,12 @@ const IDLE_MS = 3000;
 const BARS = 72;
 const STATUS = { playing: 'player.status.playing', paused: 'player.status.paused', stopped: 'player.status.stopped' } as const satisfies Record<string, Key>;
 const BG_LABEL = { live: 'player.npfull.bgLive', cover: 'player.npfull.bgCover', theme: 'player.npfull.bgTheme' } as const satisfies Record<string, Key>;
+const NOTE = { again: 'player.npfull.again', stopAfter: 'player.npfull.stopAfter' } as const satisfies Record<NextNote, Key>;
 
 export function NowPlayingFull() {
   const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const osdRef = useRef<HTMLDivElement>(null);
-  const tRef = useRef(t); tRef.current = t; // the key / wheel handlers live in a mount-once effect
   const trackId = usePlayer((s) => s.trackId);
   const trk = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
   const coverBg = useSettings((s) => s.npCoverBg);
@@ -74,16 +76,14 @@ export function NowPlayingFull() {
     const arm = () => { clearTimeout(timer); timer = setTimeout(sleep, IDLE_MS); };
     const wake = () => { el.classList.remove('idle'); arm(); };
     // Volume from anywhere in this view (user request): wheel over the background, ↑ / ↓ keys; a short readout.
+    // Steps go through volumeStep.ts (they add up before the engine answers; mute stays, the readout says so).
     let osdTimer: ReturnType<typeof setTimeout> | undefined;
     const showVolume = (v: number) => {
       const osd = osdRef.current; if (!osd) return;
-      osd.textContent = tRef.current('player.volume.label', { v: tRef.current('common.unit.percent', { v: String(Math.round(v * 100)) }) });
+      osd.textContent = volumeText(v);
       osd.classList.add('on'); clearTimeout(osdTimer); osdTimer = setTimeout(() => osd.classList.remove('on'), 1100);
     };
-    const nudge = (d: number) => {
-      const v = Math.max(0, Math.min(1, Math.round((usePlayer.getState().volume + d) * 100) / 100));
-      void api.setVolume(v); showVolume(v);
-    };
+    const nudge = (d: number) => showVolume(volumeBy(d));
     const onKey = (e: KeyboardEvent) => {
       wake();
       if (e.defaultPrevented) return;
@@ -97,6 +97,8 @@ export function NowPlayingFull() {
         return;
       }
       if (e.key !== 'Escape') return;
+      // the narrow-window volume popover closes first (its own Esc handler runs after this window-capture one)
+      if (el.querySelector('.tr-vol-pop')) return;
       e.preventDefault(); e.stopPropagation();
       closeNpFull();
     };
@@ -105,7 +107,8 @@ export function NowPlayingFull() {
       // the seekbar (wheel = seek), the volume slider and «Далее» keep their own wheel
       if ((e.target as HTMLElement | null)?.closest('.npf-wave, .tr-vol, .tr-vol-pop, .npf-next')) return;
       e.preventDefault();
-      nudge(e.deltaY < 0 ? 0.05 : -0.05);
+      const v = wheelVolume(e); // touchpad slices add up to whole steps
+      if (v != null) showVolume(v);
     };
     window.addEventListener('keydown', onKey, true);
     el.addEventListener('wheel', onWheel, { passive: false });
@@ -264,14 +267,15 @@ const Meta = memo(function Meta({ t: trk }: { t: Track }) {
 const UpNext = memo(function UpNext() {
   const t = useT();
   // `upNext` is the engine's promise (queue first, then the real play order — shuffle included).
-  const ids = usePlayer(useShallow((s): TrackId[] => (s.repeat === 'one' ? [] : (s.upNext ?? []).slice(0, 3))));
-  const note = usePlayer((s) => (s.trackId == null ? null : s.repeat === 'one' ? ('player.npfull.again' as const) : null));
+  // Stop-after-current / repeat-one: the promise is not what happens at the end of this track → a note instead.
+  const note = usePlayer(nextNote);
+  const ids = usePlayer(useShallow((s): TrackId[] => (nextNote(s) ? [] : (s.upNext ?? []).slice(0, 3))));
   if (!ids.length && !note) return <span />;
   return (
     <div className="npf-next">
       <div className="label npf-next-label">{t('player.mini.next')}</div>
       {ids.map((id, i) => <NextRow key={`${i}:${id}`} id={id} />)}
-      {note && <div className="npf-next-row npf-next-note">{t(note)}</div>}
+      {note && <div className="npf-next-row npf-next-note">{t(NOTE[note])}</div>}
     </div>
   );
 });

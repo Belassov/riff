@@ -15,6 +15,7 @@ import { tracksWord } from '@/lib/format';
 import { t } from '@/i18n';
 import { computeOrder } from '@/lib/search';
 import { cancelScanFeedback, expectScanFeedback, scanFeedbackPending } from '@/features/header/scanFeedback';
+import { volumeBy as stepVolume } from '@/features/transport/volumeStep';
 
 /** Play `ids` starting at `index`; `sourceId` = playlist id / 'album:<id>' / 'search'. Applies Auto-EQ. */
 export async function playTracks(ids: TrackId[], index: number, sourceId: string, sourceName: string) {
@@ -54,7 +55,8 @@ export async function playPlaylist(id: PlaylistId, shuffle?: boolean) {
 
 export const togglePlay = () => api.togglePlay();
 export const seekBy = (delta: number) => api.seek(getPosition() + delta);
-export const volumeBy = (delta: number) => { const s = usePlayer.getState(); return api.setVolume(Math.max(0, Math.min(1, s.volume + delta))); };
+/** Ctrl+↑ / ↓: steps add up even before the engine has answered the previous one (`transport/volumeStep.ts`). */
+export const volumeBy = (delta: number) => { stepVolume(delta); };
 export const cycleRepeat = () => { const r = usePlayer.getState().repeat; return api.setRepeat(r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'); };
 
 export async function toggleQueue(id: TrackId) {

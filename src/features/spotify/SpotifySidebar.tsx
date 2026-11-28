@@ -83,6 +83,7 @@ const FixedItem = memo(function FixedItem({ k, icon, name, meta, on }: { k: stri
 });
 
 const PlaylistItem = memo(function PlaylistItem({ id, on }: { id: string; on: boolean }) {
+  useT(); // the track count is text: re-render on a language switch
   const p = useSpotify((s) => s.playlists.find((x) => x.id === id));
   const playing = usePlayingFrom(`playlist:${id}`);
   if (!p) return null;

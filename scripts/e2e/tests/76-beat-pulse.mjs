@@ -61,8 +61,11 @@ test('viz frames carry onsets; the shared beat state finds the beat and the wave
   assert.ok(r.levelJump > 0.1, `fast band levels snap up (max one-frame rise ${r.levelJump.toFixed(2)})`);
   // the waveform repaints with the pulse while playing
   const shot = () => riff.eval(() => document.querySelector('.tr-wave .wf-canvas').toDataURL());
-  const a = await shot(); await riff.sleep(120); const b = await shot();
-  assert.notEqual(a, b, 'waveform canvas repaints');
+  // (a few looks over ≈0.6 s: on a loaded machine one 120 ms window can fall between two repaints / into a quiet bar)
+  const a = await shot();
+  let repainted = false;
+  for (let i = 0; i < 5 && !repainted; i++) { await riff.sleep(120); repainted = (await shot()) !== a; }
+  assert.ok(repainted, 'waveform canvas repaints');
   const box = await page.locator('.tr-wave').boundingBox();
   if (box) await riff.screenshot('shots/beat-pulse', { clip: { x: Math.max(0, box.x - 10), y: Math.max(0, box.y - 12), width: box.width + 20, height: box.height + 24 } });
   await riff.eval(() => window.__riffTest.api.pause());

@@ -27,7 +27,7 @@ import { usePlayer } from '@/store/player';
 import { useUi } from '@/store/ui';
 import { clearQueue, insertIntoQueue, playQueueItem, removeQueueItem } from './queueActions';
 import { isNoopGap, moveToGap } from './reorder';
-import { upNextContext, upNextIndices } from './upNext';
+import { nextNote, upNextContext, upNextIndices } from './upNext';
 import { useContextName } from './contextName';
 
 // Kept for older importers (fullscreen now-playing); new code imports from './upNext'.
@@ -71,7 +71,7 @@ function useQueueFlip(list: React.RefObject<HTMLDivElement | null>, keys: string
 export function QueueTab() {
   const t = useT();
   const queue = usePlayer(useShallow((s) => s.queue));
-  const repeatOne = usePlayer((s) => s.repeat === 'one');
+  const note = usePlayer(nextNote); // stop-after-current / repeat-one: what the end of this track really does
   const ctxName = useContextName();
   // The engine's promise (`upNext`, the real shuffle order too) minus the queue rows above.
   // One selector: [upNextIndex, trackId, upNextIndex, trackId, …].
@@ -216,12 +216,12 @@ export function QueueTab() {
       {ctxName != null && (
         <>
           <div className="label np-next-label ellipsis">{ctxName ? t('player.queue.nextFrom', { name: ctxName }) : t('player.mini.next')}</div>
-          {repeatOne && <div className="np-next-note">{t('player.queue.repeatOne')}</div>}
+          {note && <div className="np-next-note">{t(note === 'stopAfter' ? 'player.queue.stopAfter' : 'player.queue.repeatOne')}</div>}
           {next.length ? (
             Array.from({ length: next.length / 2 }, (_, k) => <UpNextRow key={`${next[2 * k]}:${next[2 * k + 1]}`} index={next[2 * k]} trackId={next[2 * k + 1]} />)
           ) : longQueue ? (
             <div className="np-next-note">{t('player.queue.queueFirst')}</div>
-          ) : !repeatOne ? (
+          ) : !note ? (
             <div className="np-next-note">{t('player.queue.lastTrack')}</div>
           ) : null}
         </>

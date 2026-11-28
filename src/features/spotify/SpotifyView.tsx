@@ -129,7 +129,7 @@ interface HeaderProps {
 function Header({ label, title, sub, ids, shown, busy, onPlay, onShuffle, onRefresh, filter, setFilter }: HeaderProps) {
   const t = useT();
   const version = useLibrary((s) => s.version);
-  const meta = useMemo(() => metaLine(listMeta(ids)), [ids, version]);
+  const meta = useMemo(() => metaLine(listMeta(ids)), [ids, version, t]);
   return (
     <div className="pl-head">
       <div className="pl-head-l">

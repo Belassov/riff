@@ -15,7 +15,7 @@ import { api } from '@/api';
 import type { VizFrame } from '@/api/types';
 import { usePlayer } from '@/store/player';
 import { createLevels, stepLevels } from '@/features/nowplaying/vizMath';
-import { PulseDetector } from './wavePulse';
+import { audioJumped, PulseDetector } from './wavePulse';
 
 export interface BeatState {
   /** 0..1 beat envelope: jumps to the beat's strength (≈10 ms attack), decays in ≈220 ms. */
@@ -61,6 +61,10 @@ const QUEUE_MAX = 30; // ½ s of frames: more means nobody is consuming
 let lastArrival = 0, lastNow = 0;
 /** Arrival time of the previous frame fed to the detector (detects real gaps vs. IPC bunching). */
 let lastFed = 0;
+/** A seek / another track since the last frame: the viz stream flows on through it, but the cut in the signal
+ *  reads as a huge onset — re-warm before the next frame (a stream gap > 0.5 s does it as well). */
+let jumped = false;
+usePlayer.subscribe((n, p) => { if (audioJumped(p, n)) jumped = true; });
 
 api.on('player:viz', (f) => {
   if (queue.length >= QUEUE_MAX) queue.shift();
@@ -74,7 +78,7 @@ const smooth = (v: number, to: number, dt: number) => v + (to - v) * (1 - Math.e
 function feed(f: VizFrame, arrivedGap: number) {
   // Frames are 1/60 s of audio apart; arrival gaps are IPC jitter unless the stream really paused.
   const dt = arrivedGap > 0.05 ? Math.min(0.1, arrivedGap) : 1 / 60;
-  if (arrivedGap > 0.5) detector.rewarm();
+  if (arrivedGap > 0.5 || jumped) { detector.rewarm(); jumped = false; }
   detector.frame(f, dt);
   const b = f.bands, s = state.spectrum, n = Math.min(b.length, s.length);
   let lo = 0, mi = 0, hi = 0;

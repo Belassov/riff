@@ -37,6 +37,7 @@ export const player = {
     unmute: 'Stummschaltung aufheben (M)',
     popTip: 'Lautstärke {v} – klicken zum Ändern · Mausrad ±5 %',
     popTipMuted: 'Lautstärke {v} · stumm – klicken zum Ändern · Mausrad ±5 %',
+    labelMuted: 'Lautstärke {v} · stumm',
   },
   badge: {
     device: 'Gerät',
@@ -114,6 +115,7 @@ export const player = {
     next: 'Als Nächstes',
     queue: 'Warteschlange',
     sameTrack: 'dieser Titel noch einmal (Wiederholen)',
+    stopAfter: 'Stopp nach diesem Titel',
     volume: 'Lautstärke {v}',
     cardTip: 'Doppelklick – Vollansicht · Mausrad – Lautstärke',
     expand: 'Vollansicht',
@@ -153,6 +155,7 @@ export const player = {
     empty: 'Die Warteschlange ist leer. „+“ an einem Titel hängt ihn ans Ende der Warteschlange, Strg + Klick auf „+“ spielt ihn als Nächstes. Du kannst Titel auch hierher ziehen.',
     nextFrom: 'Als Nächstes aus „{name}“',
     repeatOne: 'Titel wiederholen: Dieser Titel läuft noch einmal (R – Modus ändern). Danach der Reihe nach:',
+    stopAfter: 'Stopp nach diesem Titel (Strg Umschalt S – aufheben). Danach der Reihe nach:',
     queueFirst: 'Zuerst läuft die Warteschlange.',
     lastTrack: 'Das ist der letzte Titel.',
     rowTip: 'Doppelklick – jetzt abspielen · ziehen zum Umsortieren',
@@ -179,6 +182,7 @@ export const player = {
     bgTheme: 'Designfarbe',
     empty: 'Wähle einen Titel in einer Playlist – Esc führt zurück zur normalen Ansicht.',
     again: 'dieser Titel läuft noch einmal',
+    stopAfter: 'nach diesem Titel wird gestoppt',
     label: {
       coverBg: 'Cover-Hintergrund',
       bgLive: 'Live-Hintergrund',

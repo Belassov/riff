@@ -81,14 +81,16 @@ pub fn since_start_ms() -> u128 {
     START.get_or_init(Instant::now).elapsed().as_millis()
 }
 
-pub fn init() {
+/// `rotate`: false in a second launch that will only hand its arguments to the running instance —
+/// renaming the file under the instance that is still writing it would split its log.
+pub fn init(rotate: bool) {
     START.get_or_init(Instant::now);
     let dir = riff_core::paths::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("riff.log");
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     let mut written = size;
-    if size > START_ROTATE_BYTES {
+    if rotate && size > START_ROTATE_BYTES {
         let _ = std::fs::rename(&path, dir.join("riff.log.1"));
         written = 0;
     }

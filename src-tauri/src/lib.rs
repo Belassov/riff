@@ -97,6 +97,8 @@ fn handle_external_files(app: &tauri::AppHandle, paths: Vec<String>, play: bool)
                 st.emit_library();
                 if play {
                     st.player.play_context(riff_core::PlayContext {
+                        // the UI shows this context under its own translation of the name (it may be made
+                        // here during startup, before the UI has reported its language): contextName.ts
                         source_id: "files".into(),
                         source_name: riff_core::i18n::tr("sources.openedFiles", "Opened files"),
                         track_ids: ids.clone(),
@@ -167,6 +169,10 @@ fn start_backend(handle: &tauri::AppHandle) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// How long `Riff.exe --quit` waits for the running instance to end: its orderly shutdown is bounded
+/// at ≈ 8 s (lifecycle.rs) plus `lifecycle::EXIT_GRACE`.
+const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+
 pub fn run() {
     // E2E test mode (RIFF_TEST_MODE=1, see testmode.rs): refuses to start without its own data dir.
     testmode::guard();
@@ -176,7 +182,16 @@ pub fn run() {
     if std::env::var_os("RIFF_DATA_DIR").is_none() {
         std::env::set_var("RIFF_DATA_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/../data"));
     }
-    logging::init();
+    // `Riff.exe --quit` (updates): hand it to the running instance and wait until that process is gone,
+    // so the exe can be replaced as soon as this returns (exit code 1 = still running after the wait).
+    // Never builds Tauri here and never touches riff.log.
+    if !test && std::env::args().skip(1).any(|a| a == "--quit") {
+        if let Some(gone) = os::instance::quit_running(QUIT_WAIT) {
+            std::process::exit(if gone { 0 } else { 1 });
+        }
+    }
+    // a second launch only forwards its arguments: it must not rotate the running instance's log
+    logging::init(test || !os::instance::other_instance_running());
     recover::install_panic_hook(); // every panic → data/riff.log (the release build has no console)
 
     // Test instances run next to the user's live one: no single-instance hand-off.
@@ -212,7 +227,8 @@ pub fn run() {
         })
         .setup(move |app| {
             log::info!("startup: setup begins{}", if test { " [TEST MODE]" } else { "" });
-            // `--quit` with no instance running: nothing to close, do not start one.
+            // `--quit` with no instance running: nothing to close, do not start one. (On Windows `run()` has
+            // handled `--quit` before Tauri; this and the hand-off in the single-instance callback are the rest.)
             if !test && std::env::args().skip(1).any(|a| a == "--quit") {
                 log::info!("startup: --quit and no running instance, exiting");
                 std::process::exit(0);

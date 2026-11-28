@@ -37,6 +37,7 @@ export const player: typeof En = {
     unmute: 'Activar sonido (M)',
     popTip: 'Volumen {v}: haz clic para cambiarlo · rueda ±5 %',
     popTipMuted: 'Volumen {v} · silenciado: haz clic para cambiarlo · rueda ±5 %',
+    labelMuted: 'Volumen {v} · silenciado',
   },
   badge: {
     device: 'Dispositivo',
@@ -114,6 +115,7 @@ export const player: typeof En = {
     next: 'A continuación',
     queue: 'Cola',
     sameTrack: 'esta pista otra vez (repetir)',
+    stopAfter: 'parar tras esta pista',
     volume: 'Volumen {v}',
     cardTip: 'Doble clic: vista completa · rueda: volumen',
     expand: 'Vista completa',
@@ -153,6 +155,7 @@ export const player: typeof En = {
     empty: 'La cola está vacía. El «+» de una pista la añade al final de la cola; Ctrl + clic en «+» la reproduce a continuación. También puedes arrastrar pistas aquí.',
     nextFrom: 'A continuación, de «{name}»',
     repeatOne: 'Repetir pista: esta pista volverá a sonar (R cambia el modo). Después, en orden:',
+    stopAfter: 'Se detendrá tras esta pista (Ctrl Shift S cancela). Después, en orden:',
     queueFirst: 'Primero suena la cola.',
     lastTrack: 'Esta es la última pista.',
     rowTip: 'Doble clic: reproducir ahora · arrastra para reordenar',
@@ -179,6 +182,7 @@ export const player: typeof En = {
     bgTheme: 'color del tema',
     empty: 'Elige una pista en una lista: Esc vuelve a la vista normal.',
     again: 'esta pista volverá a sonar',
+    stopAfter: 'se detendrá tras esta pista',
     label: {
       coverBg: 'Fondo con la carátula',
       bgLive: 'Fondo animado',
