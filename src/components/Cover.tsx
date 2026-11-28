@@ -23,7 +23,8 @@ export interface CoverProps {
 export const Cover = memo(function Cover({ coverKey, size, artist = '', album = '', year, fluid, className }: CoverProps) {
   const [failed, setFailed] = useState<string | null>(null);
   const slot = coverSlot(album || artist || '?');
-  const style = fluid ? undefined : { width: size, height: size };
+  // Fixed covers get px padding from their own size (a % padding would resolve against the PARENT width).
+  const style = fluid ? undefined : { width: size, height: size, padding: Math.round(size * 0.08) };
   const src = coverKey && failed !== coverKey ? api.coverUrl(coverKey, Math.ceil(size * (window.devicePixelRatio || 1))) : '';
   if (src) {
     return <img className={`cover ${className ?? ''}`} style={style} src={src} loading="lazy" decoding="async" alt="" onError={() => setFailed(coverKey)} draggable={false} />;

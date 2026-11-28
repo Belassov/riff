@@ -1,5 +1,6 @@
 .cover{display:block;flex:none;border-radius:var(--r);object-fit:cover;background:var(--s3);aspect-ratio:1;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1)}
 img.cover{width:100%}
+/* padding % is relative to the parent width — fine for fluid covers (parent ≈ cover); fixed covers set px inline. */
 .cover-ph{position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;padding:8%;width:100%}
 .cover-dots{position:absolute;inset:0;background-image:radial-gradient(currentColor 1px,transparent 1.4px);opacity:.16;-webkit-mask-image:linear-gradient(135deg,#000 10%,transparent 75%);mask-image:linear-gradient(135deg,#000 10%,transparent 75%)}
 :root[data-style="riso"] .cover-dots{background-image:radial-gradient(currentColor .8px,transparent 1.2px);opacity:.22}
