@@ -6,14 +6,12 @@
  */
 import { useSyncExternalStore } from 'react';
 import { api } from '@/api';
-import type { Mode, StyleName } from '@/store/settings';
+import type { Mode } from '@/store/settings';
 import { useSettings } from '@/store/settings';
+import type { StyleName } from './styles';
 
-export const STYLES: Array<{ id: StyleName; name: string; swatch: [string, string, string] }> = [
-  { id: 'kinetic', name: 'Kinetic', swatch: ['#e3242b', '#ffd23f', '#0d0d0d'] },
-  { id: 'riso', name: 'Riso', swatch: ['#93a24f', '#f0562f', '#f2c230'] },
-  { id: 'acid', name: 'Acid', swatch: ['#f2e30c', '#29d0e3', '#090a0a'] },
-];
+// The theme registry lives in ./styles (import-free); re-exported here for existing call sites.
+export { STYLES, isStyleName, type StyleDef, type StyleName } from './styles';
 
 type Density = 'medium' | 'compact';
 
@@ -58,6 +56,7 @@ export function applyTheme(style: StyleName, mode: Mode, density: Density) {
   el.dataset.style = style; el.dataset.mode = mode; el.dataset.density = density;
   el.style.setProperty('--row-h', `${rowHeight(density)}px`);
   el.style.setProperty('--head-h', `${headHeight()}px`);
+  // Window chrome is generic: every palette defines --s1 / --tx / --line2 as hex.
   const cs = getComputedStyle(el);
   const v = (k: string) => cs.getPropertyValue(k).trim();
   void api.setWindowChrome({ caption: v('--s1'), text: v('--tx'), border: v('--line2'), dark: mode === 'dark' });

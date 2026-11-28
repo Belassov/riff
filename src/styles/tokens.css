@@ -1,13 +1,16 @@
-/* Riff design tokens — 3 styles × 2 modes.
- * Generated from the original F2K design prototype; edit freely.
- * Add a theme: add a [data-style="x"] shape block + two [data-style="x"][data-mode="…"] colour blocks,
- * then register it in src/lib/theme.ts. --row-h / --head-h are overridden at runtime with
+/* Riff design tokens — 8 styles × 2 modes.
+ * Kinetic / Riso / Acid come from the original F2K design prototype; Swiss / Phantom / Vinyl / Midnight / Mono were added later.
+ * Add a theme (see AGENTS.md «Themes»): a [data-style="x"] shape block (radii + fonts) + two
+ * [data-style="x"][data-mode="dark|light"] colour blocks defining EVERY colour token below, an entry in STYLES
+ * (src/lib/styles.ts), font imports in src/main.tsx. src/lib/themeContrast.test.ts checks all palettes for
+ * completeness + contrast. --row-h / --head-h are overridden at runtime with
  * device-pixel-snapped values (lib/theme.ts applyTheme). Never hardcode colours in components — use var(--token). */
 
 :root{
   --font-mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
   --row-h:38px;
   --head-h:34px;
+  --fdi:normal; /* display font-style (Phantom: italic) */
 }
 :root[data-density="compact"]{--row-h:30px}
 
@@ -207,5 +210,345 @@
   --cv4:#d6d9ce;
   --cv4i:#0b0c0c;
   --ov:rgba(10,12,12,.4);
+}
+
+/* Swiss — International Typographic Style zine (reference 04): cream paper, black rules, one red-orange accent;
+ * square corners everywhere. Blue/yellow live only in placeholder covers, meters and the format badge. */
+:root[data-style="swiss"]{--r:0px;--r2:0px;--rp:0px;--fd:'Wix Madefor Display',sans-serif;--fds:100%;--fdw:800;--fu:'Wix Madefor Text',system-ui,sans-serif}
+:root[data-style="swiss"][data-mode="dark"]{
+  color-scheme:dark;
+  --bg:#131313;
+  --s1:#1a1a1a;
+  --s2:#222222;
+  --s3:#2c2c2c;
+  --line:#2c2c2c;
+  --line2:#66625a;
+  --tx:#f2ede2;
+  --mu:#a29d92;
+  --acc:#ff5a2e;
+  --acc-ink:#111111;
+  --acc-fg:#ff6e45;
+  --acc2:#5b85ff;
+  --sel:#2e1d16;
+  --bdg-bg:#f5c638;
+  --bdg-ink:#111111;
+  --bdg-bd:#f5c638;
+  --btn-bd:#ff5a2e;
+  --vu1:#5b85ff;
+  --vu2:#f5c638;
+  --vu3:#ff5a2e;
+  --cv1:#ff5a2e;
+  --cv1i:#111111;
+  --cv2:#f5c638;
+  --cv2i:#111111;
+  --cv3:#3a63e0;
+  --cv3i:#ffffff;
+  --cv4:#f2ede2;
+  --cv4i:#111111;
+  --ov:rgba(0,0,0,.6);
+}
+:root[data-style="swiss"][data-mode="light"]{
+  color-scheme:light;
+  --bg:#ece6d8;
+  --s1:#f7f3ea;
+  --s2:#ece6d8;
+  --s3:#e0d9c8;
+  --line:#d6cfbd;
+  --line2:#111111;
+  --tx:#111111;
+  --mu:#57524a;
+  --acc:#e8461e;
+  --acc-ink:#111111;
+  --acc-fg:#b3300c; /* ≥4.5:1 on --bg/--sel; --acc is a fill, not text */
+  --acc2:#2348c0;
+  --sel:#f5dccd;
+  --bdg-bg:#f2c12e;
+  --bdg-ink:#111111;
+  --bdg-bd:#111111;
+  --btn-bd:#111111;
+  --vu1:#2348c0;
+  --vu2:#111111;
+  --vu3:#e8461e;
+  --cv1:#e8461e;
+  --cv1i:#111111;
+  --cv2:#f2c12e;
+  --cv2i:#111111;
+  --cv3:#2348c0;
+  --cv3i:#ffffff;
+  --cv4:#111111;
+  --cv4i:#f2c12e;
+  --ov:rgba(17,17,17,.4);
+}
+
+/* Phantom — heist-thriller poster (reference 06): ink black + crimson, red panel rules, slanted condensed headings,
+ * white meters, a hazard-yellow format badge. Sharp corners. */
+:root[data-style="phantom"]{--r:2px;--r2:3px;--rp:2px;--fd:'Fira Sans Extra Condensed',sans-serif;--fds:100%;--fdw:800;--fdi:italic;--fu:'Fira Sans Condensed',system-ui,sans-serif}
+:root[data-style="phantom"][data-mode="dark"]{
+  color-scheme:dark;
+  --bg:#0b0909;
+  --s1:#141011;
+  --s2:#1d1617;
+  --s3:#291e20;
+  --line:#2b2022;
+  --line2:#7a1820;
+  --tx:#f6f1f1;
+  --mu:#aa9d9e;
+  --acc:#e0101f;
+  --acc-ink:#ffffff;
+  --acc-fg:#ff4a56;
+  --acc2:#f6f1f1;
+  --sel:#3a0d12;
+  --bdg-bg:#ffe033;
+  --bdg-ink:#0b0909;
+  --bdg-bd:#ffe033;
+  --btn-bd:#e0101f;
+  --vu1:#f6f1f1;
+  --vu2:#ffe033;
+  --vu3:#e0101f;
+  --cv1:#e0101f;
+  --cv1i:#ffffff;
+  --cv2:#f6f1f1;
+  --cv2i:#0b0909;
+  --cv3:#ffe033;
+  --cv3i:#0b0909;
+  --cv4:#2a1a1c;
+  --cv4i:#ff4a56;
+  --ov:rgba(6,0,1,.66);
+}
+:root[data-style="phantom"][data-mode="light"]{
+  color-scheme:light;
+  --bg:#efe9e9;
+  --s1:#fbf8f8;
+  --s2:#f1ecec;
+  --s3:#e5dcdc;
+  --line:#ddd2d2;
+  --line2:#b3121d;
+  --tx:#100b0c;
+  --mu:#5f5456;
+  --acc:#c80d1b;
+  --acc-ink:#ffffff;
+  --acc-fg:#a90a16;
+  --acc2:#100b0c;
+  --sel:#f6d3d5;
+  --bdg-bg:#ffe033;
+  --bdg-ink:#100b0c;
+  --bdg-bd:#100b0c;
+  --btn-bd:#100b0c;
+  --vu1:#100b0c;
+  --vu2:#8e1620;
+  --vu3:#e0101f;
+  --cv1:#c80d1b;
+  --cv1i:#ffffff;
+  --cv2:#100b0c;
+  --cv2i:#fbf8f8;
+  --cv3:#ffe033;
+  --cv3i:#100b0c;
+  --cv4:#e5dcdc;
+  --cv4i:#a90a16;
+  --ov:rgba(16,11,12,.45);
+}
+
+/* Vinyl — record shop / hi-fi: walnut and smoked black, amber meter-lamp accent, cream sleeve paper in light mode;
+ * soft corners, a round play button (a record). Serif display headings. */
+:root[data-style="vinyl"]{--r:5px;--r2:10px;--rp:50%;--fd:'Playfair Display',serif;--fds:100%;--fdw:700;--fu:'Commissioner',system-ui,sans-serif}
+:root[data-style="vinyl"][data-mode="dark"]{
+  color-scheme:dark;
+  --bg:#15100c;
+  --s1:#1c1611;
+  --s2:#241c16;
+  --s3:#2f251d;
+  --line:#30261e;
+  --line2:#4a3b2e;
+  --tx:#f1e6d2;
+  --mu:#ab9a82;
+  --acc:#f0a030;
+  --acc-ink:#1a120b;
+  --acc-fg:#f4ae45;
+  --acc2:#e0552b;
+  --sel:#3a2817;
+  --bdg-bg:transparent;
+  --bdg-ink:#f4ae45;
+  --bdg-bd:#8a6a3e;
+  --btn-bd:#f0a030;
+  --vu1:#d8c39a;
+  --vu2:#f0a030;
+  --vu3:#e0552b;
+  --cv1:#f0a030;
+  --cv1i:#1a120b;
+  --cv2:#b8432a;
+  --cv2i:#f1e6d2;
+  --cv3:#f1e6d2;
+  --cv3i:#1a120b;
+  --cv4:#3a2b1f;
+  --cv4i:#f0a030;
+  --ov:rgba(8,5,3,.62);
+}
+:root[data-style="vinyl"][data-mode="light"]{
+  color-scheme:light;
+  --bg:#f1e8d6;
+  --s1:#faf4e8;
+  --s2:#f1e8d6;
+  --s3:#e6dac3;
+  --line:#ddcfb4;
+  --line2:#b49c78;
+  --tx:#2a1d12;
+  --mu:#6b5947;
+  --acc:#cc7812;
+  --acc-ink:#2a1d12;
+  --acc-fg:#94470a; /* amber is too light for text on cream */
+  --acc2:#b5401f;
+  --sel:#f2d9b3;
+  --bdg-bg:#2a1d12;
+  --bdg-ink:#f4c27a;
+  --bdg-bd:#2a1d12;
+  --btn-bd:#2a1d12;
+  --vu1:#6b5947;
+  --vu2:#b87010;
+  --vu3:#b5401f;
+  --cv1:#cc7812;
+  --cv1i:#2a1d12;
+  --cv2:#2a1d12;
+  --cv2i:#f1e8d6;
+  --cv3:#b5401f;
+  --cv3i:#ffffff;
+  --cv4:#e6dac3;
+  --cv4i:#2a1d12;
+  --ov:rgba(42,29,18,.4);
+}
+
+/* Midnight — calm long-session night mode: deep ink-navy, low-glare off-white text, one periwinkle accent;
+ * soft paper-blue light mode. Rounded, unhurried. */
+:root[data-style="midnight"]{--r:6px;--r2:12px;--rp:14px;--fd:'Comfortaa',sans-serif;--fds:100%;--fdw:700;--fu:'Manrope',system-ui,sans-serif}
+:root[data-style="midnight"][data-mode="dark"]{
+  color-scheme:dark;
+  --bg:#0c1020;
+  --s1:#111628;
+  --s2:#171d33;
+  --s3:#1f2640;
+  --line:#1f2640;
+  --line2:#2e3757;
+  --tx:#dfe5f4;
+  --mu:#8f98b8;
+  --acc:#7c8cff;
+  --acc-ink:#0c1020;
+  --acc-fg:#9aa6ff;
+  --acc2:#56c8f0;
+  --sel:#1f2550;
+  --bdg-bg:transparent;
+  --bdg-ink:#9aa6ff;
+  --bdg-bd:#3c4680;
+  --btn-bd:#7c8cff;
+  --vu1:#4f7fe0;
+  --vu2:#7c8cff;
+  --vu3:#c792ff;
+  --cv1:#7c8cff;
+  --cv1i:#0c1020;
+  --cv2:#2a3566;
+  --cv2i:#dfe5f4;
+  --cv3:#56c8f0;
+  --cv3i:#0c1020;
+  --cv4:#a9b3d9;
+  --cv4i:#111628;
+  --ov:rgba(4,6,14,.62);
+}
+:root[data-style="midnight"][data-mode="light"]{
+  color-scheme:light;
+  --bg:#e6eaf3;
+  --s1:#f1f4fa;
+  --s2:#e6eaf3;
+  --s3:#d9dfec;
+  --line:#cfd6e6;
+  --line2:#a7b1c9;
+  --tx:#141a2e;
+  --mu:#4f5974;
+  --acc:#4a55d6;
+  --acc-ink:#ffffff;
+  --acc-fg:#3a44c0;
+  --acc2:#1f7fa8;
+  --sel:#d8dcf7;
+  --bdg-bg:transparent;
+  --bdg-ink:#3a44c0;
+  --bdg-bd:#3a44c0;
+  --btn-bd:#4a55d6;
+  --vu1:#3f72d8;
+  --vu2:#4a55d6;
+  --vu3:#8d3fd0;
+  --cv1:#4a55d6;
+  --cv1i:#ffffff;
+  --cv2:#141a2e;
+  --cv2i:#e6eaf3;
+  --cv3:#9fd8ec;
+  --cv3i:#141a2e;
+  --cv4:#d9dfec;
+  --cv4i:#3a44c0;
+  --ov:rgba(20,26,46,.35);
+}
+
+/* Mono — distraction-free: graphite / e-ink paper, everything grey except one small signal-green accent
+ * (now playing + primary action only). Monospaced display, book-serif UI. */
+:root[data-style="mono"]{--r:3px;--r2:6px;--rp:50%;--fd:'Martian Mono',monospace;--fds:100%;--fdw:600;--fu:'Literata',Georgia,serif}
+:root[data-style="mono"][data-mode="dark"]{
+  color-scheme:dark;
+  --bg:#121212;
+  --s1:#181818;
+  --s2:#1f1f1f;
+  --s3:#292929;
+  --line:#262626;
+  --line2:#3a3a3a;
+  --tx:#e8e6e1;
+  --mu:#9a978f;
+  --acc:#6ad49a;
+  --acc-ink:#0f1a13;
+  --acc-fg:#6ad49a;
+  --acc2:#e8e6e1;
+  --sel:#2a2a2a;
+  --bdg-bg:transparent;
+  --bdg-ink:#b5b2aa;
+  --bdg-bd:#4a4a4a;
+  --btn-bd:#6ad49a;
+  --vu1:#77746e;
+  --vu2:#b5b2aa;
+  --vu3:#e8e6e1;
+  --cv1:#e8e6e1;
+  --cv1i:#121212;
+  --cv2:#3a3a3a;
+  --cv2i:#e8e6e1;
+  --cv3:#8a8781;
+  --cv3i:#121212;
+  --cv4:#232323;
+  --cv4i:#a8a59e;
+  --ov:rgba(0,0,0,.62);
+}
+:root[data-style="mono"][data-mode="light"]{
+  color-scheme:light;
+  --bg:#e9e8e3;
+  --s1:#f3f2ee;
+  --s2:#e9e8e3;
+  --s3:#dddcd6;
+  --line:#d3d2cb;
+  --line2:#9a9890;
+  --tx:#1a1a1a;
+  --mu:#57564f;
+  --acc:#1a6a42;
+  --acc-ink:#ffffff;
+  --acc-fg:#1a6a42;
+  --acc2:#1a1a1a;
+  --sel:#dad9d2;
+  --bdg-bg:transparent;
+  --bdg-ink:#1a1a1a;
+  --bdg-bd:#1a1a1a;
+  --btn-bd:#1a6a42;
+  --vu1:#77756f;
+  --vu2:#3d3c38;
+  --vu3:#1a1a1a;
+  --cv1:#1a1a1a;
+  --cv1i:#f3f2ee;
+  --cv2:#cfcec7;
+  --cv2i:#1a1a1a;
+  --cv3:#76746d;
+  --cv3i:#ffffff;
+  --cv4:#f3f2ee;
+  --cv4i:#1a1a1a;
+  --ov:rgba(26,26,26,.35);
 }
 

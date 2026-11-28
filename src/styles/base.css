@@ -22,8 +22,8 @@ img{-webkit-user-drag:none}
 /* ---- typography ---- */
 .mono{font-family:var(--font-mono)}
 .label{font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu)}
-.display{font-family:var(--fd);font-stretch:var(--fds);font-weight:var(--fdw);text-transform:uppercase}
-.h1{margin:0;font-family:var(--fd);font-stretch:var(--fds);font-weight:var(--fdw);font-size:34px;line-height:1;text-transform:uppercase;letter-spacing:-.005em;text-wrap:balance}
+.display{font-family:var(--fd);font-stretch:var(--fds);font-weight:var(--fdw);font-style:var(--fdi);text-transform:uppercase}
+.h1{margin:0;font-family:var(--fd);font-stretch:var(--fds);font-weight:var(--fdw);font-style:var(--fdi);font-size:34px;line-height:1;text-transform:uppercase;letter-spacing:-.005em;text-wrap:balance}
 .ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .muted{color:var(--mu)}
 
