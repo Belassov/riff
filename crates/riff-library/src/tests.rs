@@ -1,0 +1,331 @@
+//! Integration tests of `Library` on temp dirs with generated WAV files.
+
+use super::*;
+use crate::testutil::{write_wav, write_wav_tagged};
+
+fn lib_in(dir: &Path) -> Library {
+    Library::open(LibraryPaths::in_dir(&dir.join("data"))).unwrap()
+}
+
+fn root_of(dir: &Path) -> String {
+    dir.join("music").to_string_lossy().into_owned()
+}
+
+fn by_title<'a>(s: &'a LibrarySnapshot, t: &str) -> &'a Track {
+    s.tracks.iter().find(|x| x.title == t).unwrap_or_else(|| panic!("no track {t}"))
+}
+
+#[test]
+fn incremental_scan_keeps_ids_and_detects_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music");
+    write_wav_tagged(&m.join("A - Album1").join("01.wav"), 44100, 0.5, &[(b"INAM", "One"), (b"IART", "Art A"), (b"IPRD", "Album1"), (b"ITRK", "1")]);
+    write_wav_tagged(&m.join("A - Album1").join("02.wav"), 44100, 0.5, &[(b"INAM", "Two"), (b"IART", "Art A"), (b"IPRD", "Album1"), (b"ITRK", "2")]);
+    write_wav(&m.join("Loose Folder").join("untagged song.wav"), 48000, 0.3);
+    let lib = lib_in(tmp.path());
+    let roots = vec![root_of(tmp.path())];
+    lib.set_roots(&roots).unwrap();
+
+    let r1 = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(r1.audio_files, 3);
+    assert_eq!(r1.added, 3);
+    let s1 = lib.snapshot().unwrap();
+    assert_eq!(s1.tracks.len(), 3);
+    assert_eq!(s1.albums.len(), 2);
+    assert_eq!(s1.roots, roots);
+    let one = by_title(&s1, "One").clone();
+    assert_eq!(one.artist, "Art A");
+    assert_eq!(one.album, "Album1");
+    assert_eq!(one.track_no, Some(1));
+    assert_eq!(one.codec, "WAV");
+    // fallbacks: title ← file name, album ← folder name
+    let loose = by_title(&s1, "untagged song");
+    assert_eq!(loose.album, "Loose Folder");
+    assert_eq!(loose.sample_rate, 48000);
+    let al = s1.albums.iter().find(|a| a.title == "Album1").unwrap();
+    assert_eq!(al.track_ids, vec![one.id, by_title(&s1, "Two").id]);
+    assert_eq!(al.artist, "Art A");
+
+    // stats survive rescans
+    lib.record_play(one.id).unwrap();
+    lib.set_loved(one.id, true).unwrap();
+    assert_eq!(lib.track(one.id).unwrap().unwrap().play_count, 1);
+
+    // no-change rescan: nothing read
+    let r2 = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(r2.read_files, 0);
+    assert_eq!(r2.unchanged, 3);
+
+    // modify one, add one, delete one
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_wav_tagged(&m.join("A - Album1").join("02.wav"), 44100, 0.7, &[(b"INAM", "Two v2"), (b"IART", "Art A"), (b"IPRD", "Album1"), (b"ITRK", "2")]);
+    write_wav_tagged(&m.join("A - Album1").join("03.wav"), 44100, 0.2, &[(b"IPRD", "Album1")]);
+    std::fs::remove_file(m.join("Loose Folder").join("untagged song.wav")).unwrap();
+    let r3 = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(r3.read_files, 2);
+    assert_eq!(r3.added, 1);
+    assert_eq!(r3.updated, 1);
+    assert_eq!(r3.removed, 1);
+    let s3 = lib.snapshot().unwrap();
+    assert_eq!(s3.tracks.len(), 3);
+    let two = by_title(&s3, "Two v2");
+    assert_eq!(two.id, by_title(&s1, "Two").id, "id stable across rescans");
+    let one3 = by_title(&s3, "One");
+    assert_eq!(one3.id, one.id);
+    assert!(one3.loved);
+    assert_eq!(one3.play_count, 1);
+    assert_eq!(s3.albums.len(), 1);
+
+    // deleting a precious (loved) file marks it missing instead of deleting
+    std::fs::remove_file(m.join("A - Album1").join("01.wav")).unwrap();
+    let r4 = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(r4.marked_missing, 1);
+    let t = lib.track(one.id).unwrap().unwrap();
+    assert!(t.missing);
+    assert!(!lib.snapshot().unwrap().albums[0].track_ids.contains(&one.id));
+    // it comes back with the same id
+    write_wav_tagged(&m.join("A - Album1").join("01.wav"), 44100, 0.5, &[(b"INAM", "One"), (b"IART", "Art A"), (b"IPRD", "Album1"), (b"ITRK", "1")]);
+    lib.rescan(false, |_| {}).unwrap();
+    let t = lib.track(one.id).unwrap().unwrap();
+    assert!(!t.missing);
+
+    // offline root: nothing is removed
+    let r5 = lib.scan(&[tmp.path().join("nope").to_string_lossy().into_owned(), root_of(tmp.path())], false, |_| {}).unwrap();
+    assert_eq!(r5.removed, 0);
+
+    // full rescan rereads everything but keeps ids
+    let r6 = lib.rescan(true, |_| {}).unwrap();
+    assert_eq!(r6.read_files, 3);
+    assert_eq!(by_title(&lib.snapshot().unwrap(), "One").id, one.id);
+}
+
+const CUE: &str = "PERFORMER \"Cue Artist\"\nTITLE \"Cue Album\"\nREM DATE 1999\nREM GENRE Rock\nFILE \"image.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"First\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Second\"\n    PERFORMER \"Guest\"\n    INDEX 00 00:00:50\n    INDEX 01 00:01:00\n  TRACK 03 AUDIO\n    TITLE \"Third\"\n    INDEX 01 00:02:00\n";
+
+#[test]
+fn cue_image_becomes_virtual_tracks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music").join("Cue Album");
+    // cue says image.wav, the real file is image.wv? we use a wav named differently by case.
+    write_wav(&m.join("Image.WAV"), 44100, 3.0);
+    std::fs::write(m.join("album.cue"), CUE).unwrap();
+    // split-files cue next to normal files is ignored
+    let s = tmp.path().join("music").join("Split");
+    write_wav(&s.join("01 a.wav"), 44100, 0.2);
+    write_wav(&s.join("02 b.wav"), 44100, 0.2);
+    std::fs::write(s.join("split.cue"), "FILE \"01 a.wav\" WAVE\n TRACK 01 AUDIO\n  INDEX 01 00:00:00\nFILE \"02 b.wav\" WAVE\n TRACK 02 AUDIO\n  INDEX 01 00:00:00\n").unwrap();
+
+    let lib = lib_in(tmp.path());
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    let r = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(r.cue_images, 1);
+    assert_eq!(r.cue_tracks, 3);
+    let snap = lib.snapshot().unwrap();
+    assert_eq!(snap.tracks.len(), 5, "3 virtual + 2 split, image hidden");
+    let first = by_title(&snap, "First");
+    let second = by_title(&snap, "Second");
+    let third = by_title(&snap, "Third");
+    assert_eq!(first.cue_start, Some(0.0));
+    assert_eq!(first.cue_end, Some(1.0));
+    assert!((first.duration - 1.0).abs() < 1e-6);
+    assert_eq!(second.artist, "Guest");
+    assert_eq!(second.album_artist, "Cue Artist");
+    assert_eq!(third.cue_end, None);
+    assert!((third.duration - 1.0).abs() < 0.05, "{}", third.duration);
+    assert_eq!(first.year, Some(1999));
+    assert_eq!(first.genre, "Rock");
+    assert_eq!(first.album, "Cue Album");
+    let album = snap.albums.iter().find(|a| a.title == "Cue Album").unwrap();
+    assert_eq!(album.track_ids, vec![first.id, second.id, third.id]);
+    assert_eq!(album.artist, "Cue Artist");
+    let src = lib.resolve_source(second.id).unwrap().unwrap();
+    assert_eq!(src.cue_start, Some(1.0));
+    assert!(src.path.to_string_lossy().ends_with("Image.WAV"));
+
+    // unchanged rescan keeps virtual ids; editing the cue rereads
+    let r2 = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(r2.read_files, 0);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(m.join("album.cue"), CUE.replace("\"Third\"", "\"Third (edit)\"")).unwrap();
+    let r3 = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(r3.read_files, 1);
+    let snap = lib.snapshot().unwrap();
+    assert_eq!(by_title(&snap, "Third (edit)").id, third.id);
+
+    // removing the cue turns the image back into one normal track
+    std::fs::remove_file(m.join("album.cue")).unwrap();
+    lib.rescan(false, |_| {}).unwrap();
+    let snap = lib.snapshot().unwrap();
+    assert_eq!(snap.tracks.len(), 3);
+    assert!(snap.tracks.iter().any(|t| t.title == "Image" && t.cue_start.is_none()));
+}
+
+#[test]
+fn playlists_crud_and_m3u_roundtrip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music").join("Alb");
+    write_wav(&m.join("a.wav"), 44100, 0.2);
+    write_wav(&m.join("b.wav"), 44100, 0.2);
+    let lib = lib_in(tmp.path());
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    lib.rescan(false, |_| {}).unwrap();
+
+    // auto playlists exist once
+    let pls = lib.playlists().unwrap();
+    let ids: Vec<&str> = pls.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["all", "hires", "recent", "most", "loved"]);
+    assert_eq!(pls[3].rule.as_deref(), Some("most-played"));
+    assert_eq!(pls[0].kind, riff_core::PlaylistKind::Auto);
+    drop(lib);
+    let lib = lib_in(tmp.path());
+    assert_eq!(lib.playlists().unwrap().len(), 5);
+
+    let snap = lib.snapshot().unwrap();
+    let a = by_title(&snap, "a").id;
+    let b = by_title(&snap, "b").id;
+    let p = lib.create_playlist("Mine", &[b, a]).unwrap();
+    assert_eq!(p.id.len(), 8);
+    lib.rename_playlist(&p.id, "Renamed").unwrap();
+    lib.set_playlist_eq_preset(&p.id, Some("Rock")).unwrap();
+    lib.set_playlist_tracks(&p.id, &[a, b, a]).unwrap();
+    lib.set_playlist_order(&[p.id.clone(), "all".into()]).unwrap();
+    let pls = lib.playlists().unwrap();
+    assert_eq!(pls[0].id, p.id);
+    assert_eq!(pls[1].id, "all");
+    assert_eq!(pls[0].name, "Renamed");
+    assert_eq!(pls[0].eq_preset.as_deref(), Some("Rock"));
+    assert_eq!(pls[0].track_ids, vec![a, b, a]);
+    assert!(lib.set_playlist_tracks("all", &[a]).is_err());
+
+    // export → import
+    let out = tmp.path().join("out.m3u8");
+    lib.export_playlist(&p.id, &out).unwrap();
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains("#EXTINF:0,a") || text.contains("#EXTINF:0, - a") || text.contains("a.wav"));
+    let imported = lib.import_playlist_files(std::slice::from_ref(&out)).unwrap();
+    assert_eq!(imported[0].name, "Renamed");
+    assert_eq!(imported[0].track_ids, vec![a, b, a]);
+
+    // relative paths + a file outside the roots (gets indexed, in_library = false)
+    let outside = tmp.path().join("elsewhere").join("x.wav");
+    write_wav(&outside, 44100, 0.2);
+    let lst = tmp.path().join("music").join("rel.m3u");
+    std::fs::write(&lst, "#EXTM3U\nAlb\\b.wav\n../elsewhere/x.wav\nmissing.wav\n").unwrap();
+    let (pl, st) = lib.import_m3u(&lst, None, None).unwrap();
+    assert_eq!(pl.name, "rel");
+    assert_eq!(st.entries, 3);
+    assert_eq!(st.matched, 2);
+    assert_eq!(st.indexed, 1);
+    assert_eq!(st.not_found.len(), 1);
+    assert_eq!(pl.track_ids.len(), 2);
+    assert_eq!(pl.track_ids[0], b);
+    let snap = lib.snapshot().unwrap();
+    let x = by_title(&snap, "x");
+    assert!(!snap.albums.iter().any(|al| al.track_ids.contains(&x.id)), "out-of-library track not in albums");
+    // outside track survives rescans (referenced by a playlist)
+    lib.rescan(false, |_| {}).unwrap();
+    assert!(lib.track(x.id).unwrap().is_some());
+
+    lib.delete_playlist(&p.id).unwrap();
+    assert!(lib.playlists().unwrap().iter().all(|q| q.id != p.id));
+    assert!(lib.delete_playlist(&p.id).is_err());
+}
+
+#[test]
+fn import_paths_returns_ids_in_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music").join("Alb");
+    write_wav(&m.join("1.wav"), 44100, 0.1);
+    write_wav(&m.join("2.wav"), 44100, 0.1);
+    let drop_dir = tmp.path().join("drop");
+    write_wav(&drop_dir.join("b.wav"), 44100, 0.1);
+    write_wav(&drop_dir.join("a.wav"), 44100, 0.1);
+    let lib = lib_in(tmp.path());
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    lib.rescan(false, |_| {}).unwrap();
+    let known = lib.snapshot().unwrap().tracks.iter().find(|t| t.title == "2").unwrap().id;
+    let ids = lib.import_paths(&[m.join("2.wav"), drop_dir.clone()]).unwrap();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ids[0], known);
+    let snap = lib.snapshot().unwrap();
+    let t = |id: TrackId| snap.tracks.iter().find(|t| t.id == id).unwrap().title.clone();
+    assert_eq!(t(ids[1]), "a");
+    assert_eq!(t(ids[2]), "b");
+    // second import does not duplicate
+    assert_eq!(lib.import_paths(std::slice::from_ref(&drop_dir)).unwrap(), ids[1..].to_vec());
+}
+
+#[test]
+fn waveforms_settings_details_covers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music").join("Alb");
+    write_wav_tagged(&m.join("1.wav"), 44100, 0.1, &[(b"INAM", "T"), (b"IGNR", "Jazz")]);
+    // folder cover
+    let mut img = image::RgbImage::new(600, 600);
+    for p in img.pixels_mut() {
+        *p = image::Rgb([200, 30, 30]);
+    }
+    img.save(m.join("cover.jpg")).unwrap();
+    let lib = lib_in(tmp.path());
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    lib.rescan(false, |_| {}).unwrap();
+    let snap = lib.snapshot().unwrap();
+    let t = &snap.tracks[0];
+    lib.put_waveform(t.id, &[0.0, 0.5, 1.0]).unwrap();
+    assert_eq!(lib.get_waveform(t.id).unwrap(), Some(vec![0.0, 0.5, 1.0]));
+    assert_eq!(lib.get_waveform(9999).unwrap(), None);
+    lib.set_setting("k", Some("v")).unwrap();
+    assert_eq!(lib.get_setting("k").unwrap().as_deref(), Some("v"));
+    let d = lib.track_details(t.id).unwrap();
+    assert!(d.file_size > 0);
+    assert!(d.tags.values().flatten().any(|v| v == "Jazz"), "{:?}", d.tags);
+
+    let key = t.cover_key.clone().expect("cover key");
+    let (mime, bytes) = lib.cover_bytes(&key, 100).unwrap();
+    assert_eq!(mime, "image/jpeg");
+    let im = image::load_from_memory(&bytes).unwrap();
+    assert_eq!(im.width(), 128);
+    // cache hit is identical
+    assert_eq!(lib.cover_bytes(&key, 128).unwrap().1, bytes);
+    assert!(lib.cover_bytes("a99999-0", 128).is_none());
+}
+
+#[test]
+fn reads_do_not_block_during_scan() {
+    let tmp = tempfile::tempdir().unwrap();
+    for i in 0..40 {
+        write_wav(&tmp.path().join("music").join(format!("A{}", i % 4)).join(format!("{i:02}.wav")), 8000, 0.05);
+    }
+    let lib = Arc::new(lib_in(tmp.path()));
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    let l2 = lib.clone();
+    let h = std::thread::spawn(move || l2.rescan(true, |_| {}).unwrap());
+    for _ in 0..50 {
+        let _ = lib.snapshot().unwrap();
+        let _ = lib.playlists().unwrap();
+    }
+    let rep = h.join().unwrap();
+    assert_eq!(rep.audio_files, 40);
+    assert_eq!(lib.snapshot().unwrap().tracks.len(), 40);
+}
+
+#[test]
+fn watcher_reports_new_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("music");
+    std::fs::create_dir_all(&root).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _w = watch::watch_roots(&[root.to_string_lossy().into_owned()], std::time::Duration::from_millis(200), move |p| {
+        let _ = tx.send(p);
+    })
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    write_wav(&root.join("new.wav"), 8000, 0.05);
+    let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("watcher event");
+    assert!(got.is_empty() || got.iter().any(|p| p.to_string_lossy().contains("new.wav")), "{got:?}");
+}
+
+#[test]
+fn library_is_send_sync() {
+    fn assert_ss<T: Send + Sync>() {}
+    assert_ss::<Library>();
+}

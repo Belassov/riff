@@ -1,0 +1,139 @@
+# riff-library
+
+Music library backend for Riff: scanner, tags, CUE sheets, SQLite store, albums, playlists,
+cover thumbnails, play stats, waveform cache, F2K import, filesystem watcher.
+Pure Rust, no UI; the Tauri glue (`src-tauri`) wraps `Library` methods 1:1 into commands.
+
+```
+src/
+  lib.rs        Library facade (public API, locking, snapshot cache)
+  db.rs         connection setup (WAL) + migrations (PRAGMA user_version)
+  scan.rs       walk → plan cues → diff → parallel tag read → TrackRows
+  store.rs      row upserts/deletes, album rebuild, snapshot loading
+  tags.rs       lofty wrapper + DSF/DFF parsers, raw tags, embedded/APE pictures
+  mp4box.rs     tiny MP4 box walker: codec fourcc (ALAC/AAC/FLAC-in-MP4) + fragmented-MP4 duration
+  cue.rs        CUE decoding (UTF-8/UTF-16/CP1251/CP1252/Shift_JIS/EUC-JP), parsing, image resolution
+  albums.rs     album grouping (pure)
+  covers.rs     art source selection, F2K custom covers index, thumbnails + disk cache
+  playlists.rs  playlist CRUD, auto playlists, M3U parse/format, auto-rule evaluation
+  f2k.rs        one-time import from F2K Custom (playlists + EQ bindings + stylized covers)
+  watch.rs      notify watcher on roots (2 s debounce) → incremental scan
+  util.rs       path keys, slugs, ids, parsing helpers
+  bin/riff-scan.rs  dev CLI (scan / probe / covers / F2K import / benchmarks)
+```
+
+## Quick use
+
+```powershell
+$env:CARGO_TARGET_DIR="C:\VibePrograms\Riff\target\library"   # agents: own target dir
+$env:RIFF_DATA_DIR="C:\VibePrograms\Riff\data"
+cargo run --release -p riff-library --bin riff-scan -- E:\music            # incremental scan
+cargo run --release -p riff-library --bin riff-scan -- - --full            # full re-read of stored roots
+cargo run --release -p riff-library --bin riff-scan -- - --no-scan --import-f2k "C:\VibePrograms\F2K Custom"
+cargo run --release -p riff-library --bin riff-scan -- - --no-scan --cover-bench 400 --warm 256
+cargo run --release -p riff-library --bin riff-scan -- - --no-scan --find "hybrid theory" --track 123
+cargo run --release -p riff-library --bin riff-scan -- --probe "E:\music\...\file.m4a"
+```
+
+## Schema (SQLite, WAL, `data/library.sqlite`)
+
+| table | key | notes |
+|---|---|---|
+| `tracks` | `id` INTEGER PK; `UNIQUE(path_key, cue_index)` | all `Track` fields + `path_key` (lowercased, `\` separators), `cue_index` (0 = whole file, n = CUE TRACK n), `cue_path`, `cue_sig` (cue mtime:size), `dir`, `has_art`, `in_library`, `file_mtime`, `file_size`. Stats (`play_count`, `last_played`, `loved`, `added_at`) survive rescans because rows are upserted in place. |
+| `albums` | `id` PK; `UNIQUE(key)` | `key` = group-dir path key + `\x1f` + normalized title → stable ids. `art_path` (folder image), `art_track` (file with embedded art), `cover_key`, `track_ids` (CSV, ordered disc/track/title). |
+| `playlists` | `id` TEXT PK | `kind` normal/auto, `rule`, `eq_preset`, `position` (sidebar order). |
+| `playlist_items` | (`playlist_id`, `pos`) | → `track_id`. |
+| `waveforms` | `track_id` | `peaks` = little-endian f32 blob. Dropped when the file changes. |
+| `settings` | `key` | `roots` (JSON array), `custom_covers` ("0" = off, default on), `f2k_imported`, `auto_playlists_created`, any app key. |
+
+Migrations: append SQL to `db::MIGRATIONS` (never edit shipped entries).
+
+## Scan pipeline (`Library::scan` / `rescan`)
+
+1. **Walk** roots with walkdir (on Windows the directory listing already carries mtime/size,
+   so an unchanged rescan is just a walk + diff). Collect audio files, `.cue` files, images per dir.
+   A root that does not exist (unplugged drive) is skipped and its tracks are left untouched.
+2. **Plan CUEs** (all sheets are parsed every scan — ~110 small files). See CUE below.
+3. **Diff** with DB rows: unchanged = same mtime+size (+ same cue signature and TRACK set for
+   images). `full = true` rereads everything.
+4. **Read** changed files in parallel (rayon) via lofty. Embedded art is only probed when the
+   folder and its album folder have no image files (keeps reads small).
+   Fallbacks: title ← file name, album ← album-folder name, track no ← leading number of the
+   file name, disc no ← disc folder name (`CD 2`).
+5. **Write** in one transaction: upsert rows, delete stale rows of re-read paths, handle vanished
+   files (rows referenced by a playlist or with play_count/loved → `missing = 1`, otherwise
+   deleted), rows outside the current roots → `in_library = 0` or deleted.
+6. **Albums** rebuilt (diff-written) → snapshot cache invalidated.
+
+Reads never block on a scan: tag reading holds no DB lock and reads use a second connection.
+
+Codec names: `FLAC, ALAC, AAC, MP3, WavPack, DSD64/DSD128…, Opus, Vorbis, WAV, AIFF, APE, Musepack, WMA, TTA`.
+M4A: the sample-entry fourcc decides ALAC vs AAC vs FLAC-in-MP4 (Tidal downloads are *fragmented*
+MP4 with FLAC inside: lofty reports duration 0 → `mp4box` sums `mehd`/`sidx`/`trun`).
+DSD: own DSF/DFF header parser (sample rate, channels, duration, ID3v2 chunk for tags; bit depth 1).
+
+## CUE handling
+
+- Decoding: UTF-8 (BOM or valid), UTF-16 BOM, else the most plausible of CP1251 / CP1252 /
+  Shift_JIS / EUC-JP (`cue::plausibility`).
+- A sheet is an **image sheet** when most FILE entries hold ≥ 2 tracks (`cue::is_image_cue`).
+  Sheets with one track per FILE sit next to already-split files and are ignored.
+- FILE resolution: exact (case-insensitive) → same stem with another audio extension (cue says
+  `.wav`, disk has `.flac/.wv/.ape`) → single-FILE sheet: audio named like the cue → the only
+  audio file in the folder.
+- Several sheets for one image (EN/JP/utf-8 variants): prefer valid UTF-8, then the sheet named
+  like the image, then the shortest name.
+- Each TRACK becomes a virtual track: `path` = image, `cue_index` = TRACK number,
+  `cue_start` = INDEX 01, `cue_end` = next TRACK's INDEX 01 (`None` for the last track = to EOF),
+  duration = difference (last: image duration − start). The image file itself gets no row.
+  Metadata: TITLE/PERFORMER per track, sheet PERFORMER = album artist, TITLE = album,
+  REM DATE/GENRE/DISCNUMBER/REPLAYGAIN_*; missing values fall back to the image's tags
+  (the image's own track gain is used as album gain).
+
+## Albums
+
+Grouped by (normalized album title, group dir) where group dir = the track's folder, or its parent
+for disc folders (`CD1`, `Disc 2`, `2014 - X CD 1`). Disc suffixes in titles are ignored for the
+key. Album artist = most common ALBUMARTIST, else most common ARTIST when ≥ 50 %, else
+"Various Artists". Year = min. Tracks ordered by disc, track, title. Missing tracks and
+out-of-library tracks are not listed in `snapshot().albums`.
+
+## Covers
+
+`cover_key` = `a<albumId>-<hash of art source>` (changes when the art changes → no stale cache).
+`Library::cover_bytes(key, size)` resolves the source lazily (memoized):
+
+1. custom stylized cover (setting `custom_covers`, default on): `custom_covers/album_covers`
+   via F2K `byKey` (`artist|album` lowercase) → `bySlug` → `<slug>.png` probe, then
+   `custom_covers/artist_covers` via `byArtist` → `slugMap` → `<slug>.png` → primary artist
+   (before feat./ft./,/&). Slug rule: lowercase, `&`/`+` → "and", non `[a-z0-9]` runs → `_`.
+2. folder image picked during the scan from the walk listing: cover/folder/front/album…, then
+   `cover*/front*` that are not back/inlay/cd/booklet/gatefold…, then the largest non-scan image,
+   then a clear front in artwork sub-folders (`Covers/`, `Artwork/`, `Scans/`).
+3. embedded picture (lofty; APE `Cover Art (Front)` items for WavPack/APE).
+
+Thumbnails: buckets 64/128/256/512/1024 (smallest ≥ requested), aspect kept, never upscaled,
+JPEG q88, alpha flattened, cached as `covers/<key>[-c]-<bucket>.jpg`. JPEG sources are decoded
+with DCT downscaling; sources > 3 MB go through the 1024 bucket ("master") once; custom PNGs
+(1280 px RGBA, ~4 MB) get a per-file JPEG master in `covers/custom/` (pre-built by
+`import_f2k` / `prepare_custom_masters`). `warm_covers(size)` pre-generates a bucket for all albums.
+
+## Playlists
+
+Auto playlists (created once): `all` «Все треки» (all), `hires` «Hi-Res 24/96» (hires),
+`recent` «Недавно добавленные» (recent), `most` «Часто играю» (most-played), `loved` «Любимые» (loved).
+Their contents are computed by the UI from `rule`; `export_playlist` evaluates the same rules in Rust.
+Normal playlist ids: 8-char base36. M3U import: absolute/relative/`file:///` paths, `#EXTINF`,
+`#PLAYLIST:`; unknown existing files are indexed on the fly. M3U8 export writes `#RIFF-CUE:<n>`
+before CUE virtual tracks so re-import restores the exact track.
+
+## Decisions
+
+- `import_paths` (Explorer drops): files outside the roots are indexed with `in_library = false`
+  — present in `snapshot().tracks` (playable, usable in playlists/queue) but not in albums or the
+  "all" playlist. They are kept while they exist on disk or are referenced/have stats.
+- `added_at` = file creation time (≈ when the file was put into the library folder), capped at now,
+  so «Недавно добавленные» is meaningful right after the first scan.
+- `snapshot()` returns `Arc<LibrarySnapshot>`; `set_loved`/`record_play` patch the cached snapshot
+  in place, structural changes rebuild it lazily (~10 ms for 4.4k tracks).
+- The library emits no events; the glue emits `library:changed` / `playlists:changed`.

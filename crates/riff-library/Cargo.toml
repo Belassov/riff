@@ -8,3 +8,19 @@ description = "Library: scanner, tags, CUE, SQLite store, playlists, covers, sta
 riff-core.workspace = true
 anyhow.workspace = true
 log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+rusqlite = { version = "0.43", features = ["bundled"] }
+lofty = "0.25"
+walkdir = "2.5"
+rayon = "1.12"
+encoding_rs = "0.8"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
+jpeg-decoder = { version = "0.3", default-features = false }
+fast_image_resize = "6"
+notify-debouncer-mini = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
+hound = "3.5"
