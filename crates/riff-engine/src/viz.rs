@@ -51,6 +51,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const BANDS: usize = 36;
+/// Frames still sent after the signal stopped (no new samples, or digital silence: paused, the
+/// silent lead-in of a track) — the UI's meters fall to rest on them — then the stream goes quiet
+/// until sound comes back (½ s at 60 Hz).
+pub(crate) const IDLE_TICKS: u32 = 30;
 pub const FFT_N: usize = 4096;
 const FFT_HI_N: usize = 1024;
 /// Bands centered at/above this use the short FFT.
@@ -542,6 +546,7 @@ pub(crate) fn spawn(
                 // for the rest of the session: drop this frame, start with a fresh analyzer.
                 let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let pairs = r.slots() / 2;
+                    let mut sound = false;
                     if pairs > 0 {
                         if let Ok(c) = r.read_chunk(pairs * 2) {
                             let (x, y) = c.as_slices();
@@ -549,17 +554,19 @@ pub(crate) fn spawn(
                             // (the adaptive state must never see a NaN: it would stick)
                             let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
                             while let (Some(&l), Some(&rr)) = (it.next(), it.next()) {
-                                a.push(fin(l), fin(rr));
+                                let (l, rr) = (fin(l), fin(rr));
+                                sound |= l != 0.0 || rr != 0.0;
+                                a.push(l, rr);
                                 drained += 1;
                             }
                             c.commit_all();
                         }
-                        idle_ticks = 0;
-                    } else {
-                        idle_ticks += 1;
                     }
+                    // Nothing new, or only digital silence: while paused the renderer keeps writing
+                    // (and feeding) zeros, which used to keep this stream at 60 frames/s forever.
+                    idle_ticks = if sound { 0 } else { idle_ticks.saturating_add(1) };
                     // Keep emitting briefly after the signal stops so the UI decays to zero, then go quiet.
-                    if idle_ticks < 30 {
+                    if idle_ticks < IDLE_TICKS {
                         sink(a.frame(heard_delay(&shared, drained, a.rate())));
                     }
                 }));

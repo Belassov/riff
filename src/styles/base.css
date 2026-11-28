@@ -16,7 +16,6 @@ a{color:var(--acc-fg)}a:hover{color:var(--tx)}
 :focus-visible{outline:2px solid var(--acc-fg);outline-offset:2px}
 img{-webkit-user-drag:none}
 
-@keyframes riffBars{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
 @keyframes riffFlash{0%{box-shadow:inset 0 0 0 2px var(--acc-fg)}100%{box-shadow:inset 0 0 0 2px transparent}}
 
 /* ---- typography ---- */
@@ -61,9 +60,8 @@ img{-webkit-user-drag:none}
 
 /* ---- playing bars indicator ---- */
 .bars{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
-.bars i{width:3px;height:12px;background:currentColor;transform-origin:bottom;animation:riffBars .9s ease-in-out infinite}
-.bars i:nth-child(2){animation-delay:-.3s}.bars i:nth-child(3){animation-delay:-.6s}
-.bars.paused i{animation-play-state:paused}
+/* animated from JS at 12 fps (components/Bars.tsx) — a CSS infinite animation here ticks every vsync */
+.bars i{width:3px;height:12px;background:currentColor;transform-origin:bottom;transform:scaleY(.6)}
 
 /* ---- popover surface (menus, palette, modals) ---- */
 .surface{background:var(--s1);border:1px solid var(--line2);border-radius:var(--r2);box-shadow:0 18px 50px rgba(0,0,0,.35)}

@@ -15,7 +15,7 @@ export interface MockToolsCtx {
   setPlaylists(next: Playlist[]): void;
 }
 
-type ToolMethods = Pick<Backend, 'historyStats' | 'setHistoryEnabled' | 'clearHistory' | 'findDuplicates' | 'removeMissingTracks' | 'createSmartPlaylist' | 'setPlaylistRule'>;
+type ToolMethods = Pick<Backend, 'historyStats' | 'setHistoryEnabled' | 'clearHistory' | 'findDuplicates' | 'removeMissingTracks' | 'createSmartPlaylist' | 'setPlaylistRule' | 'duplicatePlaylist' | 'freezePlaylist' | 'unfreezePlaylist'>;
 
 const DAY = 86400_000;
 const isHiRes = (t: Track) => t.codec.startsWith('DSD') || ((t.bitDepth ?? 0) > 16 && t.sampleRate > 88000);
@@ -160,6 +160,26 @@ export function createMockTools(ctx: MockToolsCtx): ToolMethods & { /** A track 
       const p = ctx.getPlaylists().find((x) => x.id === id);
       if (!p || p.kind !== 'auto' || !p.rule?.startsWith('smart:')) throw new Error(`not a smart playlist: ${id}`);
       ctx.setPlaylists(ctx.getPlaylists().map((x) => (x.id === id ? { ...x, rule } : x)));
+    },
+    duplicatePlaylist: async (id, name) => {
+      const list = ctx.getPlaylists(); const at = list.findIndex((x) => x.id === id); const src = list[at];
+      if (!src) throw new Error(`playlist not found: ${id}`);
+      if (src.kind === 'auto' && !src.rule?.startsWith('smart:')) throw new Error(`built-in playlists cannot be duplicated: ${id}`);
+      const p: Playlist = { ...structuredClone(src), id: 'p-' + Math.random().toString(36).slice(2, 9), name };
+      ctx.setPlaylists([...list.slice(0, at + 1), p, ...list.slice(at + 1)]);
+      return structuredClone(p);
+    },
+    freezePlaylist: async (id, trackIds) => {
+      const p = ctx.getPlaylists().find((x) => x.id === id);
+      if (!p || p.kind !== 'auto' || !p.rule?.startsWith('smart:')) throw new Error(`not a smart playlist: ${id}`);
+      const rule = p.rule;
+      ctx.setPlaylists(ctx.getPlaylists().map((x) => (x.id === id ? { ...x, kind: 'normal', rule: undefined, trackIds: [...trackIds] } : x)));
+      return rule;
+    },
+    unfreezePlaylist: async (id, rule) => {
+      const p = ctx.getPlaylists().find((x) => x.id === id);
+      if (!p || p.kind !== 'normal' || !rule.startsWith('smart:')) throw new Error(`cannot restore the rules of ${id}`);
+      ctx.setPlaylists(ctx.getPlaylists().map((x) => (x.id === id ? { ...x, kind: 'auto', rule, trackIds: [] } : x)));
     },
     // The mock has no listened-time tracking: a started track counts as heard to 80 %.
     onPlay: (t) => { if (!enabled || t.id < 0) return; history().push({ trackId: t.id, at: Date.now(), seconds: t.duration * 0.8 }); changed(); },

@@ -15,10 +15,16 @@
  * Bounded by a decoded-size-equivalent budget, so a HiDPI screen (512 px files) keeps fewer entries.
  */
 
-/** Budget in "decoded bytes" (width × height × 4 of the kept files): ≈ 480 covers of 256 px, ≈ 120 of 512 px. */
-const BUDGET = 128 * 1024 * 1024;
+/**
+ * Budget in "decoded bytes" (width × height × 4 of the kept files): ≈ 180 covers of 256 px, ≈ 45 of 512 px — a
+ * couple of screens of the album grid to scroll back to. (Was 128 MB / 600: the renderer kept growing toward it over
+ * a long session, docs/audit/round6-perf.md ★5.)
+ */
+const BUDGET = 48 * 1024 * 1024;
 /** …and never more than this many entries (a library of tiny thumbnails must not keep thousands of objects). */
-const MAX_ENTRIES = 600;
+const MAX_ENTRIES = 300;
+/** Hidden window (tray / minimized) this long → let every kept cover go (WebView2 trims its caches meanwhile). */
+const HIDDEN_CLEAR_MS = 10_000;
 
 const pool = new Map<string, { img: HTMLImageElement; cost: number }>();
 let total = 0;
@@ -45,6 +51,19 @@ export function keepCover(el: HTMLImageElement) {
     if (total <= BUDGET && pool.size <= MAX_ENTRIES) break;
     if (k !== url) drop(k);
   }
+}
+
+/** Let go of every kept cover (the window is hidden: nothing is scrolled back to soon). */
+export function clearCoverKeep() {
+  for (const url of [...pool.keys()]) drop(url);
+}
+
+if (typeof document !== 'undefined') {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(timer);
+    if (document.visibilityState === 'hidden') timer = setTimeout(() => { if (document.visibilityState === 'hidden') clearCoverKeep(); }, HIDDEN_CLEAR_MS);
+  });
 }
 
 /** For tests and measurements. */

@@ -367,6 +367,7 @@ impl System {
         let Some(w) = self.main_window() else { return };
         crate::window::save_window_geom(&self.app);
         let _ = w.hide();
+        crate::window::set_in_tray(&self.app, true); // nothing renders while in the tray
         let first = {
             let mut s = self.settings.write();
             !std::mem::replace(&mut s.tray_hint_shown, true)
@@ -750,6 +751,14 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     }
 }
 
+/// Minimize / restore (taskbar, Win+D, the caption button) → WebView2 visibility (window.rs).
+/// Its own listener: it must not depend on the Windows integration having started.
+pub fn on_window_visibility(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if window.label() == "main" && matches!(event, tauri::WindowEvent::Resized(_)) {
+        crate::window::sync_webview_visibility(window.app_handle());
+    }
+}
+
 /// Tray left click / global «показать-скрыть»: in front → hide to the tray, otherwise bring to front.
 pub fn toggle_main_window(app: &AppHandle) {
     let (Some(sys), Some(w)) = (get(), app.get_webview_window("main")) else {
@@ -799,6 +808,9 @@ pub fn ui_ready(window: tauri::WebviewWindow) {
         return; // test instances are shown (or not) by testmode.rs
     }
     if get().is_some_and(|s| s.start_hidden.swap(false, Ordering::Relaxed)) {
+        // `--minimized` (autostart): stays in the tray — and stops rendering now that the first
+        // frame is done (earlier the page must paint to get here at all)
+        crate::window::set_in_tray(window.app_handle(), true);
         return;
     }
     let _ = window.show();

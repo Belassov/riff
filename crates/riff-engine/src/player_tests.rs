@@ -593,6 +593,38 @@ fn viz_frames_flow_when_enabled() {
     r.p.stop();
 }
 
+/// Paused, the renderer keeps writing silence (and feeding it to the viz ring): the stream must
+/// still go quiet after its decay frames — and come back with the sound.
+#[test]
+fn viz_goes_quiet_while_paused() {
+    let dir = temp_dir("viz-pause");
+    let a = write_test_wav(&dir, "a.wav", 8000, 2, 8000 * 60, |i, _| (i as f32 * 0.3).sin() * 0.5);
+    let mut m = HashMap::new();
+    m.insert(1, TrackSource { path: a, duration: 60.0, ..Default::default() });
+    let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, AudioSettings::default());
+    let count = |r: &Rig| r.ev.lock().iter().filter(|e| matches!(e, PlayerEvent::Viz(_))).count();
+    r.p.set_volume(1.0);
+    r.p.set_viz_enabled(true);
+    r.p.play_context(ctx(&[1], 0));
+    r.wait("viz frames while playing", |r| count(r) >= 10);
+    r.p.pause();
+    r.wait("paused", |r| r.p.state().status == S::Paused);
+    // the decay frames (≤ IDLE_TICKS + one in flight), then nothing for half a second
+    let t0 = Instant::now();
+    loop {
+        let n1 = count(&r);
+        std::thread::sleep(Duration::from_millis(500));
+        if count(&r) == n1 {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "viz keeps flowing while paused");
+    }
+    let quiet = count(&r);
+    r.p.play();
+    r.wait("viz frames again after play", |r| count(r) >= quiet + 10);
+    r.p.stop();
+}
+
 fn win_peak(v: &[f32], a: usize, b: usize) -> f32 {
     v[a..b].iter().fold(0f32, |m, x| m.max(x.abs()))
 }

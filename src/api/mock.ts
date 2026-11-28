@@ -17,6 +17,7 @@ import { mockCoverKey, mockCoverUrl } from './mockCovers';
 import { createMockTools } from './mockTools';
 import { createMockSystem } from './mockSystem';
 import { createMockRecovery } from './mockRecovery';
+import { createMockSleep } from './mockSleep';
 
 type Listener = (p: unknown) => void;
 
@@ -392,6 +393,11 @@ export function createMockBackend(): Backend {
     pickFolder: async () => 'E:\\music',
     ...createMockSystem(emit),
     ...createMockRecovery(emit),
+    ...createMockSleep(emit, {
+      state: () => st,
+      pause: async () => { if (st.status === 'playing') { st.position = pos(); st.status = 'paused'; push(); } },
+      setVolume: async (v) => { st.position = pos(); st.volume = Math.max(0, Math.min(1, v)); push(); },
+    }),
 
     on: (event, cb) => {
       let set = listeners.get(event); if (!set) listeners.set(event, (set = new Set()));

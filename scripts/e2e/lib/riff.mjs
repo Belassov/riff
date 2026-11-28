@@ -207,11 +207,14 @@ async function findPage(browser, timeout) {
  *   timeout  ms for the app to come up (default 90 s: a launch normally takes ~1 s, but under heavy
  *            CPU load / right after a rebuild WebView2 start-up has been seen to take 10–80 s;
  *            RIFF_E2E_LAUNCH_TIMEOUT=<ms> changes the default)
+ *   realVisibility  connect without Playwright's focus emulation (`noDefaults`): by default Playwright keeps an
+ *            attached page "visible + focused" even when WebView2 is told it is hidden — tests of the hidden-window
+ *            path (84-hidden-window.mjs) need the real `document.visibilityState`
  *   env      extra environment variables (e.g. { RIFF_TEST_PICK_FOLDER: dir, RIFF_TEST_ALLOW: 'taskbar' });
  *            args: extra command line arguments (e.g. files to open)
  * Returns the helper object (see makeHelpers) + close().
  */
-export async function launch({ data = 'copy-of-live', audio = 'null', show = false, analyze = false, keep = !!process.env.RIFF_E2E_KEEP, customCovers = false, freshProfile = false, prepare = null, env = {}, args = [], timeout = Number(process.env.RIFF_E2E_LAUNCH_TIMEOUT) || 90000 } = {}) {
+export async function launch({ data = 'copy-of-live', audio = 'null', show = false, analyze = false, keep = !!process.env.RIFF_E2E_KEEP, customCovers = false, freshProfile = false, realVisibility = false, prepare = null, env = {}, args = [], timeout = Number(process.env.RIFF_E2E_LAUNCH_TIMEOUT) || 90000 } = {}) {
   if (audio !== 'null') throw new Error('E2E harness: audio must be "null" (the harness never opens an audio device)');
   if (!existsSync(EXE)) throw new Error(`test exe not found: ${EXE}\n  build it first: npm run e2e:build`);
   const d = await prepareData(data, { customCovers });
@@ -276,7 +279,7 @@ export async function launch({ data = 'copy-of-live', audio = 'null', show = fal
       await sleep(25);
     }
     app.cdpReadyAt = Date.now();
-    const browser = await chromium.connectOverCDP(app.endpoint);
+    const browser = await chromium.connectOverCDP(app.endpoint, realVisibility ? { noDefaults: true } : {});
     const page = await findPage(browser, timeout);
     // 2. the UI finished booting (library, playlists, player loaded; first frames painted)
     await page.waitForFunction(() => window.__riffTest && window.__riffTest.bootMs > 0, null, { timeout, polling: 25 });

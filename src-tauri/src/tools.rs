@@ -67,3 +67,39 @@ pub async fn set_playlist_rule(st: S<'_>, id: String, rule: String) -> R<()> {
     })
     .await
 }
+
+/// «Дублировать»: a copy of a normal / smart playlist right below it (name chosen by the UI, in its language).
+#[tauri::command]
+pub async fn duplicate_playlist(st: S<'_>, id: String, name: String) -> R<Playlist> {
+    let s = st.inner().clone();
+    blocking(move || {
+        let p = s.lib.duplicate_playlist(&id, &name).map_err(e)?;
+        s.emit_playlists();
+        Ok(p)
+    })
+    .await
+}
+
+/// «Сделать обычным плейлистом»: the smart playlist keeps `track_ids` (resolved by the UI) and loses its rule.
+/// Returns the old rule (the UI's undo hands it to `unfreeze_playlist`).
+#[tauri::command]
+pub async fn freeze_playlist(st: S<'_>, id: String, track_ids: Vec<TrackId>) -> R<String> {
+    let s = st.inner().clone();
+    blocking(move || {
+        let rule = s.lib.freeze_playlist(&id, &track_ids).map_err(e)?;
+        s.emit_playlists();
+        Ok(rule)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn unfreeze_playlist(st: S<'_>, id: String, rule: String) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        s.lib.unfreeze_playlist(&id, &rule).map_err(e)?;
+        s.emit_playlists();
+        Ok(())
+    })
+    .await
+}

@@ -198,6 +198,61 @@ pub fn set_rule(conn: &Connection, id: &str, rule: &str) -> Result<()> {
     }
 }
 
+/// Copy of a normal or user-defined smart playlist (items or rule, Auto-EQ preset) named `name`, placed right
+/// below the original in the sidebar. Built-in auto playlists are refused (the UI saves a snapshot of them instead).
+pub fn duplicate(conn: &Connection, id: &str, name: &str) -> Result<Playlist> {
+    let src = get(conn, id)?.ok_or_else(|| anyhow!("playlist not found: {id}"))?;
+    if src.kind == PlaylistKind::Auto && !src.rule.as_deref().is_some_and(is_smart_rule) {
+        return Err(anyhow!("built-in playlists cannot be duplicated: {id}"));
+    }
+    let pos: i64 = conn.query_row("SELECT position FROM playlists WHERE id=?1", [id], |r| r.get(0))?;
+    let mut new_id = crate::util::short_id();
+    while conn.query_row("SELECT 1 FROM playlists WHERE id=?1", [&new_id], |_| Ok(())).optional()?.is_some() {
+        new_id = crate::util::short_id();
+    }
+    conn.execute("UPDATE playlists SET position=position+1 WHERE position>?1", [pos])?;
+    let kind = if src.kind == PlaylistKind::Auto { "auto" } else { "normal" };
+    conn.execute(
+        "INSERT INTO playlists(id, name, kind, rule, eq_preset, position, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        params![new_id, name, kind, src.rule, src.eq_preset, pos + 1, crate::util::now_ms()],
+    )?;
+    if src.kind == PlaylistKind::Normal {
+        set_tracks(conn, &new_id, &src.track_ids)?;
+    }
+    Ok(Playlist { id: new_id, name: name.to_string(), ..src })
+}
+
+/// «Заморозить»: a user-defined smart playlist becomes a normal one holding `track_ids` (what the UI resolved
+/// from its rule) — same id, name, place and Auto-EQ preset. Returns the rule it had (the UI's undo passes it
+/// back to `unfreeze`). Built-in and normal playlists are refused.
+pub fn freeze(conn: &Connection, id: &str, track_ids: &[TrackId]) -> Result<String> {
+    let cur: Option<(String, Option<String>)> =
+        conn.query_row("SELECT kind, rule FROM playlists WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let rule = match cur {
+        None => return Err(anyhow!("playlist not found: {id}")),
+        Some((kind, Some(rule))) if kind == "auto" && is_smart_rule(&rule) => rule,
+        Some(_) => return Err(anyhow!("not a smart playlist: {id}")),
+    };
+    conn.execute("UPDATE playlists SET kind='normal', rule=NULL WHERE id=?1", [id])?;
+    set_tracks(conn, id, track_ids)?;
+    Ok(rule)
+}
+
+/// Undo of `freeze`: the normal playlist `id` becomes a smart playlist with `rule` again (its items are dropped).
+pub fn unfreeze(conn: &Connection, id: &str, rule: &str) -> Result<()> {
+    check_smart_rule(rule)?;
+    let kind: Option<String> = conn.query_row("SELECT kind FROM playlists WHERE id=?1", [id], |r| r.get(0)).optional()?;
+    match kind.as_deref() {
+        None => Err(anyhow!("playlist not found: {id}")),
+        Some("normal") => {
+            conn.execute("DELETE FROM playlist_items WHERE playlist_id=?1", [id])?;
+            conn.execute("UPDATE playlists SET kind='auto', rule=?2 WHERE id=?1", params![id, rule])?;
+            Ok(())
+        }
+        Some(_) => Err(anyhow!("already a smart playlist: {id}")),
+    }
+}
+
 pub fn set_eq_preset(conn: &Connection, id: &str, preset: Option<&str>) -> Result<()> {
     must_exist(conn.execute("UPDATE playlists SET eq_preset=?2 WHERE id=?1", params![id, preset])?, id)
 }

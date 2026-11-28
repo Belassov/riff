@@ -127,6 +127,8 @@ export interface PlayerState {
   stopAfterCurrent: boolean;
   /** User queue ("+" in rows). Plays before continuing the context. */
   queue: TrackId[];
+  /** (Wire detail of the Tauri transport: `player:state` events leave out an unchanged `trackIds` list — src-tauri
+   *  `wire.rs`; `api/tauri.ts` puts it back, so listeners always get the whole context.) */
   context: PlayContext | null;
   output: OutputInfo | null;
   /** Non-fatal error to surface as a toast (e.g. undecodable file → skipped): a short Russian message without the file path. */
@@ -489,6 +491,20 @@ export interface ScanIssues { walkErrors: number; readErrors: number }
 /** `alive: false` = an engine thread died: transport commands do nothing until `restartEngine()`. */
 export interface EngineStatus { alive: boolean; reason: string | null }
 
+/**
+ * Sleep timer — runs in the backend (src-tauri `sleep.rs`: it keeps time while the window is hidden, when the page's
+ * timers are throttled). Pauses at `endsAt` after a 20 s volume fade, then puts the volume back; moving the volume
+ * during the fade cancels it. Not persisted.
+ */
+export interface SleepTimer {
+  /** When playback pauses (unix ms). null = off. */
+  endsAt: number | null;
+  /** The preset (minutes) the running timer was started with; null once extended, or when off. */
+  minutes: number | null;
+  /** `sleep:state` events only: the timer just ended by itself — 'stopped' (paused) or 'cancelled' (volume moved during the fade). */
+  ended: 'stopped' | 'cancelled' | null;
+}
+
 /** Events pushed from backend → UI. */
 export interface BackendEvents {
   'engine:status': EngineStatus;
@@ -511,6 +527,8 @@ export interface BackendEvents {
   /** Files from Explorer hover over the window (active) / left or were dropped (active=false) → DropOverlay. */
   'files:drag': { active: boolean; count: number };
   'system:status': SystemStatus;
+  /** The sleep timer changed (a command, the fade's «I'm awake», or it ended: `ended`). */
+  'sleep:state': SleepTimer;
 }
 
 export type Unsubscribe = () => void;
@@ -567,6 +585,14 @@ export interface Backend {
   createSmartPlaylist(name: string, rule: string): Promise<Playlist>;
   /** Replace the rule of a smart playlist (built-in auto playlists are refused). */
   setPlaylistRule(id: PlaylistId, rule: string): Promise<void>;
+  /** Copy of a normal or user smart playlist (items or rule + Auto-EQ preset), placed right below it.
+   *  Built-in auto playlists are refused — snapshot them with `createPlaylist(name, resolvedIds)`. */
+  duplicatePlaylist(id: PlaylistId, name: string): Promise<Playlist>;
+  /** A user smart playlist becomes a normal one holding `trackIds` (same id, name, place, preset).
+   *  Resolves with its old rule — pass it to `unfreezePlaylist` to undo. */
+  freezePlaylist(id: PlaylistId, trackIds: TrackId[]): Promise<string>;
+  /** Undo of `freezePlaylist`: the normal playlist gets the smart `rule` back (its stored items are dropped). */
+  unfreezePlaylist(id: PlaylistId, rule: string): Promise<void>;
 
   // ---- library tools: history / stats, duplicates, missing files ----
   /** Aggregates for the stats page (cached in the backend until the history or library changes). */
@@ -616,6 +642,12 @@ export interface Backend {
   listOutputDevices(): Promise<OutputDevice[]>;
   /** Start/stop the 60 Hz viz stream (stop when panel hidden/minimized to save CPU). */
   setVizEnabled(on: boolean): Promise<void>;
+  /** Sleep timer (see `SleepTimer`). `sleepStart` (re)starts it `minutes` from now; `sleepExtend` pushes a running one
+   *  back (starts one when off); both and `sleepCancel` undo a fade in progress. Each also sends `sleep:state`. */
+  getSleepTimer(): Promise<SleepTimer>;
+  sleepStart(minutes: number): Promise<SleepTimer>;
+  sleepExtend(minutes: number): Promise<SleepTimer>;
+  sleepCancel(): Promise<SleepTimer>;
   /** Up to `n` library tracks that sound like the seeds (oldest → newest; spectrum + loudness + genre +
    *  year + shared playlists, artist-diverse, slightly random). Never returns the seeds or `exclude`. */
   similarTracks(seedIds: TrackId[], n: number, exclude?: TrackId[]): Promise<TrackId[]>;

@@ -181,6 +181,28 @@ pub const UP_NEXT_LEN: usize = 5;
 /// is left out — it is that far away).
 pub const UP_NEXT_QUEUE_MAX: usize = 100;
 
+/// Sleep timer (`get_sleep_timer`, `sleep_start` / `sleep_extend` / `sleep_cancel`, event
+/// `sleep:state`). Runs in the backend (src-tauri `sleep.rs`): it must keep time while the window
+/// is hidden and the page's timers are throttled. Not persisted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SleepTimer {
+    /// When playback pauses (unix ms; the volume fades over the 20 s before). `None` = off.
+    pub ends_at: Option<i64>,
+    /// The preset (minutes) the running timer was started with; `None` once extended, or when off.
+    pub minutes: Option<f64>,
+    /// Events only: the timer just ended by itself — `stopped` (paused the player) or
+    /// `cancelled` (the volume was moved during the fade: «I'm awake»). `None` otherwise.
+    pub ended: Option<SleepEnd>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SleepEnd {
+    Stopped,
+    Cancelled,
+}
+
 /// Kind of a player error (`PlayerState::last_error_kind`): drives the toast wording in the UI.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]

@@ -7,17 +7,30 @@
  */
 
 // ---------------------------------------------------------------- ticker
+// Capped at ≈ 60 Hz (AGENTS.md §3): the viz data comes at 60 Hz and nothing on screen gains from more, while on a
+// 120–240 Hz display every extra frame costs a paint + composite (measured at 199 Hz: panel + pulse 40 → 17 % of a
+// core, docs/audit/round6-perf.md ★3). A display frame where no callback runs draws nothing → no damage → the GPU
+// idles. Pointer-driven redraws (waveform hover / scrub) opt into the full display rate while the pointer is busy.
 type Tick = (now: number) => void;
-const ticks = new Set<Tick>();
-let raf = 0;
+export interface TickOptions {
+  /** Run on every display frame while this returns true (hover / drag follow the pointer at the display rate). */
+  fullRate?: () => boolean;
+}
+const ticks = new Map<Tick, TickOptions | undefined>();
+export const TICK_CAP_MS = 1000 / 60;
+/** A frame this close before the due time runs the capped callbacks (½ frame at 200 Hz): 120 / 144 / 200 Hz still average 60. */
+const SLACK_MS = 2.5;
+let raf = 0, due = 0;
 function loop(now: number) {
   raf = 0;
-  for (const f of ticks) f(now);
+  const capped = now >= due - SLACK_MS;
+  if (capped) due = now - due > TICK_CAP_MS ? now + TICK_CAP_MS : due + TICK_CAP_MS; // late / first frame → restart the grid
+  for (const [f, o] of ticks) if (capped || o?.fullRate?.()) f(now);
   if (ticks.size && !raf) raf = requestAnimationFrame(loop);
 }
-/** Register a per-frame callback. Returns remove(). Safe to call remove() from inside the callback. */
-export function addTick(fn: Tick): () => void {
-  ticks.add(fn);
+/** Register a per-frame callback (≈ 60 Hz, see above). Returns remove(). Safe to call remove() from inside the callback. */
+export function addTick(fn: Tick, opts?: TickOptions): () => void {
+  ticks.set(fn, opts);
   if (!raf) raf = requestAnimationFrame(loop);
   return () => { ticks.delete(fn); };
 }
@@ -26,7 +39,7 @@ export const activeTicks = () => ticks.size;
 
 // ---------------------------------------------------------------- palette
 export interface Palette {
-  acc: string; acc2: string; accFg: string; tx: string; mu: string; line: string; line2: string; s1: string; s3: string;
+  acc: string; accGfx: string; acc2: string; accFg: string; tx: string; mu: string; line: string; line2: string; s1: string; s3: string;
   vu1: string; vu2: string; vu3: string;
 }
 let cached: Palette | null = null;
@@ -38,7 +51,7 @@ export function palette(): Palette {
   const cs = getComputedStyle(document.documentElement);
   const v = (k: string) => cs.getPropertyValue(k).trim() || '#888';
   cached = {
-    acc: v('--acc'), acc2: v('--acc2'), accFg: v('--acc-fg'), tx: v('--tx'), mu: v('--mu'), line: v('--line'), line2: v('--line2'),
+    acc: v('--acc'), accGfx: v('--acc-gfx'), acc2: v('--acc2'), accFg: v('--acc-fg'), tx: v('--tx'), mu: v('--mu'), line: v('--line'), line2: v('--line2'),
     s1: v('--s1'), s3: v('--s3'), vu1: v('--vu1'), vu2: v('--vu2'), vu3: v('--vu3'),
   };
   return cached;

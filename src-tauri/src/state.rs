@@ -265,7 +265,7 @@ impl AppState {
             let me = cell2.lock().as_ref().and_then(|w| w.upgrade());
             match ev {
                 PlayerEvent::StateChanged(s) => {
-                    let _ = app2.emit("player:state", &s);
+                    let _ = app2.emit("player:state", crate::wire::event(&s)); // id list only when it changed
                     if let Some(me) = me {
                         me.on_state(&s);
                     }
@@ -358,7 +358,7 @@ impl AppState {
             s.status = riff_core::PlaybackStatus::Paused;
         }
         s.last_error = Some(riff_core::i18n::tr("engine.stopped", "The audio engine has stopped"));
-        let _ = self.app.emit("player:state", &s);
+        let _ = self.app.emit("player:state", crate::wire::event(&s));
         self.on_state(&s); // also marks the session dirty → saved (from `last`, see save_session)
     }
 

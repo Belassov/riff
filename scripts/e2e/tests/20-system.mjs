@@ -119,6 +119,9 @@ test('tray: with «Закрывать в трей» the ✕ does not quit the ap
   await riff.poll(settings, (v) => v.trayHintShown === true, { timeout: 15_000, interval: 200, what: 'hide-to-tray path (trayHintShown)' });
   assert.equal(riff.app.child.exitCode, null, 'the process is still running');
   assert.equal(await riff.eval(() => window.__riffTest.usePlayer.getState().status), 'paused');
+  // in the tray nothing renders: WebView2 was told (SetIsVisible(false); round6-perf ★1). The page itself still says
+  // «visible» here — Playwright's focus emulation keeps an attached page visible; 84-hidden-window.mjs checks that part.
+  await riff.poll(() => riff.log().some((l) => /webview: hidden \(tray/.test(l.msg)), Boolean, { timeout: 5000, what: '«webview: hidden (tray…)» in riff.log' });
   // without the setting the same message closes the app for real — not sent here (the harness owns shutdown)
   await riff.eval(async () => { const a = window.__riffTest.api; await a.setSystemSettings({ ...(await a.getSystemSettings()), closeToTray: false }); });
 });

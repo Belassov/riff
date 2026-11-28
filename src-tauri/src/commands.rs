@@ -365,8 +365,8 @@ pub async fn export_playlist(st: S<'_>, id: String, path: String, track_ids: Opt
 // ---------------- player ----------------
 
 #[tauri::command]
-pub fn get_player_state(st: S<'_>) -> PlayerState {
-    st.player.state()
+pub fn get_player_state(st: S<'_>) -> crate::wire::WireState {
+    crate::wire::full(st.player.state()) // whole id list + its revision (tauri.ts keeps it for the events)
 }
 #[tauri::command]
 pub fn play_context(st: S<'_>, ctx: PlayContext) {

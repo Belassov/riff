@@ -1,5 +1,6 @@
 //! Window-level commands: theme chrome, mini mode, Explorer, folder picker, UI-state persistence.
 
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, LogicalSize, Manager, Size, WebviewWindow};
 
@@ -375,15 +376,90 @@ pub fn save_window_geom(app: &AppHandle) {
 /// Bring the main window to front (tray click, second instance).
 pub fn focus_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        set_in_tray(app, false); // before `show`: the page starts painting while the window appears
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
     }
 }
 
+// ---- web view visibility (AGENTS.md §3 «hidden window = no rendering») ----
+//
+// WebView2 is told when nobody can see the main window: hidden to the tray (also a `--minimized`
+// autostart that stays there) or minimized. The page then gets `document.hidden`: no rAF, no
+// painting, the viz stream off (vizStream.ts), timers throttled — nothing UI-side may need to run
+// on time while hidden (the sleep timer lives in the backend, sleep.rs). The mini player is the
+// same window, so the same rules apply. A hidden *test* window (testmode.rs) is not "in the tray":
+// it keeps rendering for CDP; `test_window` drives the real path.
+
+/// The main window is hidden to the tray (by us; minimized is read from the window itself).
+static IN_TRAY: AtomicBool = AtomicBool::new(false);
+/// What WebView2 was told last: 0 = nothing yet, 1 = visible, 2 = hidden, 3 = hidden + low memory.
+static TOLD: AtomicU8 = AtomicU8::new(0);
+
+/// The window went to / came back from the tray → WebView2 visibility + memory level.
+pub fn set_in_tray(app: &AppHandle, on: bool) {
+    IN_TRAY.store(on, Ordering::SeqCst);
+    sync_webview_visibility(app);
+}
+
+/// Bring WebView2 in line with the window: call after hide / show / minimize / restore
+/// (`WindowEvent::Resized` covers minimize and restore from the taskbar).
+pub fn sync_webview_visibility(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    let want = webview_level(IN_TRAY.load(Ordering::SeqCst), w.is_minimized().unwrap_or(false));
+    let before = TOLD.swap(want, Ordering::SeqCst);
+    if before == want {
+        return;
+    }
+    log::info!("webview: {}", ["", "visible", "hidden (minimized)", "hidden (tray, low memory)"][want as usize]);
+    crate::os::webview::set_visible(&w, want == 1, want == 3);
+}
+
+/// 1 = visible, 2 = hidden (minimized: keep the caches, it comes back often), 3 = hidden + low memory (tray).
+fn webview_level(in_tray: bool, minimized: bool) -> u8 {
+    if in_tray {
+        3
+    } else if minimized {
+        2
+    } else {
+        1
+    }
+}
+
+/// What the web view was last told (`test_window`, E2E).
+fn told_name() -> &'static str {
+    ["unknown", "visible", "minimized", "tray"][TOLD.load(Ordering::SeqCst) as usize]
+}
+
+/// Test instances only: drive the hide-to-tray / show path without a tray icon (E2E, perf
+/// measurements). `tray` = what `hide_to_tray` does to the web view, `show` = what `focus_main`
+/// does (the test window itself stays as testmode.rs left it). Returns the web view state.
+#[tauri::command]
+pub fn test_window(app: AppHandle, action: String) -> Result<String, String> {
+    if !crate::testmode::enabled() {
+        return Err("test mode only".into());
+    }
+    match action.as_str() {
+        "tray" => set_in_tray(&app, true),
+        "show" => set_in_tray(&app, false),
+        "state" => {}
+        _ => return Err(format!("unknown action {action}")),
+    }
+    Ok(told_name().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webview_visibility_follows_tray_and_minimize() {
+        assert_eq!(webview_level(false, false), 1, "on screen");
+        assert_eq!(webview_level(false, true), 2, "minimized: hidden, caches kept");
+        assert_eq!(webview_level(true, false), 3, "tray: hidden + low memory");
+        assert_eq!(webview_level(true, true), 3, "minimize-to-tray");
+    }
 
     #[test]
     fn geometry_must_be_on_a_monitor() {

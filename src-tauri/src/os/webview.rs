@@ -46,14 +46,56 @@ pub fn harden(w: &tauri::WebviewWindow) {
     let _ = w;
 }
 
+/// Tell WebView2 whether the window can be seen (AGENTS.md §3 «hidden window = no rendering»).
+/// Hiding/minimizing the native window alone does not reach Chromium (wry calls
+/// `SetIsVisible` only from its own `Webview::hide/show`): the page stayed `visible`, rAF ran at
+/// the display rate and the viz stream kept flowing — half a core in the tray. With
+/// `visible = false` Chromium sets `document.hidden`, stops rAF and painting and throttles timers.
+/// `low_memory` (hidden to the tray) also asks WebView2 to trim its caches
+/// (`ICoreWebView2_19::SetMemoryUsageTargetLevel`, a no-op on older runtimes). Any thread.
+pub fn set_visible(w: &tauri::WebviewWindow, visible: bool, low_memory: bool) {
+    #[cfg(windows)]
+    {
+        let r = w.with_webview(move |pw| {
+            if let Err(e) = unsafe { imp::set_visible(&pw.controller(), visible, low_memory) } {
+                log::warn!("webview: visibility {visible}: {e}");
+            }
+        });
+        if let Err(e) = r {
+            log::warn!("webview: {e}");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (w, visible, low_memory);
+}
+
 #[cfg(windows)]
 mod imp {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2ContextMenuRequestedEventArgs, ICoreWebView2Controller, ICoreWebView2Settings3, ICoreWebView2Settings4,
-        ICoreWebView2Settings5, ICoreWebView2Settings6, ICoreWebView2_11, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+        ICoreWebView2Settings5, ICoreWebView2Settings6, ICoreWebView2_11, ICoreWebView2_19, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     };
     use webview2_com::{take_pwstr, ContextMenuRequestedEventHandler};
     use windows::core::{Interface, Result, BOOL, PWSTR};
+
+    /// Visibility first when hiding, memory level first when showing (the page wakes up with its
+    /// normal budget).
+    pub unsafe fn set_visible(controller: &ICoreWebView2Controller, visible: bool, low_memory: bool) -> Result<()> {
+        let level = |low: bool| -> Result<()> {
+            match controller.CoreWebView2()?.cast::<ICoreWebView2_19>() {
+                Ok(w) => w.SetMemoryUsageTargetLevel(if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL }),
+                Err(_) => Ok(()), // runtime < 114
+            }
+        };
+        if visible {
+            level(false)?;
+            controller.SetIsVisible(true)
+        } else {
+            controller.SetIsVisible(false)?;
+            level(low_memory)
+        }
+    }
 
     /// Returns a short list of what was applied (older WebView2 runtimes lack the newer interfaces).
     pub unsafe fn apply(controller: &ICoreWebView2Controller, lock: bool) -> Result<String> {

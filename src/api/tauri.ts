@@ -5,9 +5,29 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Backend, BackendEvents } from './types';
+import type { Backend, BackendEvents, PlayerState, TrackId } from './types';
 
 const call = <T = void>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
+
+/**
+ * `player:state` on the wire (src-tauri/src/wire.rs): the context's id list (≈ 21 KB per event with a 4 k library) is
+ * sent once per revision; later events with the same list carry `contextSame` + `contextRev` and an empty `trackIds`.
+ * The list is kept here and put back, so listeners always get a whole `PlayerState` — and the SAME array while the
+ * list is unchanged. `null` = an unchanged list we do not have (the UI started mid-session): fetch the whole state.
+ */
+type WireState = PlayerState & { contextRev?: number; contextSame?: boolean };
+let ctxIds: { rev: number; ids: TrackId[] } | null = null;
+export function inflateState(w: WireState): PlayerState | null {
+  const { contextRev, contextSame, ...s } = w;
+  if (contextRev == null || !s.context) return s;
+  if (contextSame) {
+    if (ctxIds?.rev !== contextRev) return null;
+    s.context = { ...s.context, trackIds: ctxIds.ids };
+  } else if (!ctxIds || contextRev >= ctxIds.rev) {
+    ctxIds = { rev: contextRev, ids: s.context.trackIds };
+  }
+  return s;
+}
 
 /** `get_library` fetches in flight (started by `library:invalidated`); `library:scan` waits for them before saying `done`. */
 const libraryPulls = new Set<Promise<void>>();
@@ -44,13 +64,16 @@ export function createTauriBackend(): Backend {
     exportPlaylist: (id, path, trackIds) => call('export_playlist', { id, path, trackIds: trackIds ?? null }),
     createSmartPlaylist: (name, rule) => call('create_smart_playlist', { name, rule }),
     setPlaylistRule: (id, rule) => call('set_playlist_rule', { id, rule }),
+    duplicatePlaylist: (id, name) => call('duplicate_playlist', { id, name }),
+    freezePlaylist: (id, trackIds) => call('freeze_playlist', { id, trackIds }),
+    unfreezePlaylist: (id, rule) => call('unfreeze_playlist', { id, rule }),
     historyStats: (range) => call('history_stats', { range }),
     setHistoryEnabled: (on) => call('set_history_enabled', { on }),
     clearHistory: () => call('clear_history'),
     findDuplicates: (sameAlbum) => call('find_duplicates', { sameAlbum }),
     removeMissingTracks: (ids) => call('remove_missing_tracks', { ids }),
 
-    getPlayerState: () => call('get_player_state'),
+    getPlayerState: async () => inflateState(await call<WireState>('get_player_state'))!,
     playContext: (ctx) => call('play_context', { ctx }),
     togglePlay: () => call('toggle_play'),
     play: () => call('play'),
@@ -75,6 +98,10 @@ export function createTauriBackend(): Backend {
     setAudioSettings: (settings) => call('set_audio_settings', { settings }),
     listOutputDevices: () => call('list_output_devices'),
     setVizEnabled: (on) => call('set_viz_enabled', { on }),
+    getSleepTimer: () => call('get_sleep_timer'),
+    sleepStart: (minutes) => call('sleep_start', { minutes }),
+    sleepExtend: (minutes) => call('sleep_extend', { minutes }),
+    sleepCancel: () => call('sleep_cancel'),
     similarTracks: (seedIds, n, exclude = []) => call('similar_tracks', { seedIds, n, exclude }),
 
     getHeadphoneSettings: () => call('get_headphone_settings'),
@@ -137,6 +164,16 @@ export function createTauriBackend(): Backend {
             if (e.payload.phase === 'done' && libraryPulls.size) await Promise.race([Promise.allSettled([...libraryPulls]), new Promise((r) => setTimeout(r, 10_000))]);
             if (!dead) deliver(e.payload);
           }).catch((err) => console.warn('library:scan listener failed', err));
+        }).then((u) => { if (dead) u(); else un = u; });
+        return () => { dead = true; un?.(); };
+      }
+      if (event === 'player:state') {
+        // the id list is left out while unchanged (see `inflateState`); without our copy → ask for the whole state
+        const deliver = cb as (p: PlayerState) => void;
+        listen<WireState>('player:state', (e) => {
+          const s = inflateState(e.payload);
+          if (s) deliver(s);
+          else void call<WireState>('get_player_state').then((f) => { const x = inflateState(f); if (x && !dead) deliver(x); }, (err) => console.warn('get_player_state failed', err));
         }).then((u) => { if (dead) u(); else un = u; });
         return () => { dead = true; un?.(); };
       }

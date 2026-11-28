@@ -122,13 +122,13 @@ test('a file that vanished from disk is flagged and skipped, playback goes on', 
 
     // double-click it: no crash, the engine reports the error and plays the next track
     await riff.page.locator('.tt-row[data-i="1"] .c-title').dblclick();
-    // the failure reaches the user (e2e-round1 #1): a toast naming the track, with «Показать в Проводнике»
+    // the failure reaches the user (e2e-round1 #1): a toast naming the track, with «Потерянные файлы» (round 6 #17: no «Показать в Проводнике» for a file that is gone)
     const toasts = await riff.poll(() => riff.eval(() => window.__riffTest.useUi.getState().toasts.map((t) => ({ text: t.text, action: t.action?.label ?? null }))),
       (l) => l.some((t) => /не найден/i.test(t.text)), { what: 'a «file not found» toast', timeout: 15_000, interval: 100 });
     const said = toasts.find((t) => /не найден/i.test(t.text));
     note('toast', said);
     assert.ok(said.text.includes(victim.title), `the toast names the track: ${said.text}`);
-    assert.equal(said.action, 'Показать в Проводнике');
+    assert.equal(said.action, 'Потерянные файлы');
     assert.equal(await riff.page.locator('.tr-alert').count(), 0, 'a missing file is not a device problem: no transport bar');
     const p = await riff.poll(() => riff.player(), (s) => s.status === 'playing' && s.trackId !== victim.id && s.context?.index === 2, { what: 'the next track playing instead', timeout: 15_000 });
     note('engine error', p.lastError);

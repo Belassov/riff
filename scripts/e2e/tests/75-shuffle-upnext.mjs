@@ -6,7 +6,7 @@ import { test } from '../lib/test.mjs';
 const state = (riff) => riff.eval(() => { const s = window.__riffTest.usePlayer.getState(); return { status: s.status, trackId: s.trackId, queue: s.queue, shuffle: s.shuffle, upNext: s.upNext, ctxLen: s.context?.trackIds.length ?? 0 }; });
 /** What the «Далее» rows show: [upNext index, text]. */
 const rows = (riff) => riff.eval(() => [...document.querySelectorAll('.np-nrow')].map((r) => [Number(r.dataset.upnext), r.querySelector('.ellipsis')?.textContent?.trim() ?? '']));
-const label = (riff, id) => riff.eval((i) => { const t = window.__riffTest.useLibrary.getState().tracks.get(i); return t ? `${t.artist} — ${t.title}` : '—'; }, id);
+const label = (riff, id) => riff.eval((i) => { const t = window.__riffTest.useLibrary.getState().tracks.get(i); return t ? (t.artist ? `${t.artist} — ${t.title}` : t.title) : '—'; }, id); // lib/format.ts artistTitle
 
 test('setup: a long playlist plays, queue tab open', async ({ riff }) => {
   await riff.eval(async () => {

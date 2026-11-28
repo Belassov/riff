@@ -195,3 +195,52 @@ fn smart_playlists_store_rules_and_export_ids() {
     lib.delete_playlist(&p.id).unwrap();
     assert!(lib.playlists().unwrap().iter().all(|x| x.id != p.id));
 }
+
+#[test]
+fn duplicate_freeze_and_unfreeze_playlists() {
+    let tmp = tempfile::tempdir().unwrap();
+    song(tmp.path(), "Album", "1.wav", "One", "Band", 0.3);
+    song(tmp.path(), "Album", "2.wav", "Two", "Band", 0.3);
+    let lib = scanned(tmp.path());
+    let snap = lib.snapshot().unwrap();
+    let (one, two) = (by_title(&snap, "One").id, by_title(&snap, "Two").id);
+    let ids = |l: &Library| l.playlists().unwrap().into_iter().map(|p| p.id).collect::<Vec<_>>();
+
+    // duplicate a normal playlist: items + Auto-EQ preset, placed right below the original
+    let a = lib.create_playlist("A", &[two, one]).unwrap();
+    lib.set_playlist_eq_preset(&a.id, Some("Rock")).unwrap();
+    let last = lib.create_playlist("Last", &[]).unwrap();
+    let copy = lib.duplicate_playlist(&a.id, "A (copy)").unwrap();
+    let order = ids(&lib);
+    let at = order.iter().position(|x| *x == a.id).unwrap();
+    assert_eq!(order[at + 1], copy.id, "the copy sits right below the original");
+    assert_eq!(order.last(), Some(&last.id));
+    let got = lib.playlists().unwrap().into_iter().find(|p| p.id == copy.id).unwrap();
+    assert_eq!((got.name.as_str(), got.kind, got.track_ids.clone(), got.eq_preset.as_deref()), ("A (copy)", PlaylistKind::Normal, vec![two, one], Some("Rock")));
+    // independent of the original
+    lib.set_playlist_tracks(&copy.id, &[one]).unwrap();
+    assert_eq!(lib.playlists().unwrap().into_iter().find(|p| p.id == a.id).unwrap().track_ids, vec![two, one]);
+
+    // duplicate a smart playlist: the rule is copied; built-in ones are refused
+    let rule = r#"smart:{"v":1,"match":"all","conditions":[]}"#;
+    let s = lib.create_smart_playlist("S", rule).unwrap();
+    let s2 = lib.duplicate_playlist(&s.id, "S2").unwrap();
+    assert_eq!((s2.kind, s2.rule.as_deref()), (PlaylistKind::Auto, Some(rule)));
+    assert!(lib.duplicate_playlist("all", "x").is_err());
+    assert!(lib.duplicate_playlist("nope", "x").is_err());
+
+    // freeze: same id / place, normal, the given items; the old rule comes back for the undo
+    let before = ids(&lib);
+    assert_eq!(lib.freeze_playlist(&s.id, &[one]).unwrap(), rule);
+    assert_eq!(ids(&lib), before);
+    let f = lib.playlists().unwrap().into_iter().find(|p| p.id == s.id).unwrap();
+    assert_eq!((f.kind, f.rule.clone(), f.track_ids.clone(), f.name.as_str()), (PlaylistKind::Normal, None, vec![one], "S"));
+    assert!(lib.freeze_playlist(&s.id, &[one]).is_err(), "already normal");
+    assert!(lib.freeze_playlist("loved", &[one]).is_err(), "built-in");
+    // unfreeze: back to the smart rule, no stored items
+    lib.unfreeze_playlist(&s.id, rule).unwrap();
+    let u = lib.playlists().unwrap().into_iter().find(|p| p.id == s.id).unwrap();
+    assert_eq!((u.kind, u.rule.as_deref(), u.track_ids.len()), (PlaylistKind::Auto, Some(rule), 0));
+    assert!(lib.unfreeze_playlist(&s.id, rule).is_err(), "already smart");
+    assert!(lib.unfreeze_playlist(&a.id, "all").is_err(), "only smart rules");
+}

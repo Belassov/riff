@@ -27,10 +27,12 @@ mod persist; // durable settings files: fsync, .bak, tolerant load
 mod recover; // panic hook → riff.log, thread guards, engine restart
 mod spotify;
 mod state;
+mod sleep; // sleep timer (backend: keeps time while the window is hidden)
 mod system;
 mod testmode;
 mod tools;
 mod window;
+mod wire; // `player:state` without an unchanged context id list
 
 use std::sync::Arc;
 
@@ -148,6 +150,7 @@ fn start_backend(handle: &tauri::AppHandle) -> anyhow::Result<()> {
     }
     // Windows integration: global hotkeys, taskbar buttons/progress, tray behaviour, Discord, autostart.
     system::init(handle, &state);
+    sleep::init(handle);
 
     // Startup: UI reads the cached snapshot immediately; refresh in background, then watch folders.
     if !test {
@@ -258,6 +261,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(system::on_window_event) // tray close/minimize, drag overlay events
+        .on_window_event(system::on_window_visibility) // minimize / restore → WebView2 visibility
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
                 let files = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
@@ -322,6 +326,9 @@ pub fn run() {
             tools::remove_missing_tracks,
             tools::create_smart_playlist,
             tools::set_playlist_rule,
+            tools::duplicate_playlist,
+            tools::freeze_playlist,
+            tools::unfreeze_playlist,
             commands::get_player_state,
             commands::play_context,
             commands::toggle_play,
@@ -365,6 +372,11 @@ pub fn run() {
             recover::get_engine_status,
             recover::restart_engine,
             recover::test_fault,
+            window::test_window,
+            sleep::get_sleep_timer,
+            sleep::sleep_start,
+            sleep::sleep_extend,
+            sleep::sleep_cancel,
             window::set_window_chrome,
             window::set_mini_mode,
             window::pick_folder,

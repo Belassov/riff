@@ -432,6 +432,7 @@ pub fn shutdown(app: &AppHandle) {
             log::warn!("shutdown: {e}");
         }
         if let Some(st) = &state {
+            crate::sleep::on_exit(st); // a sleep-timer fade in progress: save the volume from before it
             st.save_session();
             st.freeze_session(); // the fade-out below must not be written over what we just saved
             log::info!("shutdown: session saved ({} ms)", t.elapsed().as_millis());

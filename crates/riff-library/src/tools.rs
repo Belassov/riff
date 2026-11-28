@@ -137,6 +137,33 @@ impl Library {
         playlists::set_rule(&self.writer(), id, rule)
     }
 
+    /// Copy of a normal / smart playlist right below it (built-in auto playlists are refused).
+    pub fn duplicate_playlist(&self, id: &str, name: &str) -> Result<Playlist> {
+        let mut w = self.writer();
+        let tx = w.transaction()?;
+        let p = playlists::duplicate(&tx, id, name)?;
+        tx.commit()?;
+        Ok(p)
+    }
+
+    /// A smart playlist becomes a normal one with `track_ids`; returns its old rule (for `unfreeze_playlist`).
+    pub fn freeze_playlist(&self, id: &str, track_ids: &[TrackId]) -> Result<String> {
+        let mut w = self.writer();
+        let tx = w.transaction()?;
+        let rule = playlists::freeze(&tx, id, track_ids)?;
+        tx.commit()?;
+        Ok(rule)
+    }
+
+    /// Undo of `freeze_playlist`.
+    pub fn unfreeze_playlist(&self, id: &str, rule: &str) -> Result<()> {
+        let mut w = self.writer();
+        let tx = w.transaction()?;
+        playlists::unfreeze(&tx, id, rule)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Write `track_ids` (in this order) as the `.m3u8` of playlist `id`. Used for smart playlists:
     /// their rule is evaluated only in the UI, which passes what it shows. Unknown ids are skipped.
     pub fn export_playlist_ids(&self, id: &str, path: &Path, track_ids: &[TrackId]) -> Result<()> {
