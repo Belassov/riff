@@ -51,6 +51,7 @@
   --acc:#e3242b;
   --acc-ink:#fff;
   --acc-fg:#ff4a50;
+  --acc-gfx:#e3242b;
   --acc2:#ffd23f;
   --sel:#2a1718;
   --bdg-bg:#ffd23f;
@@ -83,6 +84,7 @@
   --acc:#d71e26;
   --acc-ink:#fff;
   --acc-fg:#c3161e;
+  --acc-gfx:#d71e26;
   --acc2:#b48300; /* yellow darkened to ≥3:1 on --s1 (was #e8a900, 1.9:1) */
   --sel:#f3dad5; /* --acc-fg ≥4.5:1 on it (was #f2d8d3, 4.499) */
   --bdg-bg:#ffd23f;
@@ -117,6 +119,7 @@
   --acc:#f0562f;
   --acc-ink:#1b1b14;
   --acc-fg:#ff7a55;
+  --acc-gfx:#f0562f;
   --acc2:#f2c230;
   --sel:#363220;
   --bdg-bg:#f2c230;
@@ -149,6 +152,7 @@
   --acc:#d4411e; /* white text ≥4.5:1 */
   --acc-ink:#fff;
   --acc-fg:#ad3213; /* ≥4.5:1 on --bg/--s3 */
+  --acc-gfx:#d4411e;
   --acc2:#a98309; /* mustard darkened to ≥3:1 on --s1 (was #e9b50c, 1.6:1); the badge keeps the bright one */
   --sel:#f1dcbc;
   --bdg-bg:#e9b50c;
@@ -183,6 +187,7 @@
   --acc:#f2e30c;
   --acc-ink:#0a0a0a;
   --acc-fg:#f2e30c;
+  --acc-gfx:#f2e30c;
   --acc2:#29d0e3;
   --sel:#0f272b;
   --bdg-bg:transparent;
@@ -215,6 +220,7 @@
   --acc:#f2e30c;
   --acc-ink:#0b0c0c;
   --acc-fg:#066c7b; /* ≥4.5:1 on --bg/--s3; never --acc as text here */
+  --acc-gfx:#968a00; /* graphics (waveform, spectrum, meters) ≥3:1 on --s1; --acc is too light here */
   --acc2:#0a9fb0; /* cyan a touch darker: ≥3:1 on --s1 (was #0aa3b5, 2.92) */
   --sel:#dcf1f3;
   --bdg-bg:#0b0c0c;
@@ -251,6 +257,7 @@
   --acc:#ff5a2e;
   --acc-ink:#111111;
   --acc-fg:#ff6e45;
+  --acc-gfx:#ff5a2e;
   --acc2:#5b85ff;
   --sel:#2e1d16;
   --bdg-bg:#f5c638;
@@ -283,6 +290,7 @@
   --acc:#e8461e;
   --acc-ink:#111111;
   --acc-fg:#b3300c; /* ≥4.5:1 on --bg/--sel; --acc is a fill, not text */
+  --acc-gfx:#e8461e;
   --acc2:#2348c0;
   --sel:#f5dccd;
   --bdg-bg:#f2c12e;
@@ -319,6 +327,7 @@
   --acc:#e0101f;
   --acc-ink:#ffffff;
   --acc-fg:#ff4a56;
+  --acc-gfx:#e0101f;
   --acc2:#f6f1f1;
   --sel:#3a0d12;
   --bdg-bg:#ffe033;
@@ -351,6 +360,7 @@
   --acc:#c80d1b;
   --acc-ink:#ffffff;
   --acc-fg:#a90a16;
+  --acc-gfx:#c80d1b;
   --acc2:#100b0c;
   --sel:#f6d3d5;
   --bdg-bg:#ffe033;
@@ -374,6 +384,8 @@
 /* Vinyl — record shop / hi-fi: walnut and smoked black, amber meter-lamp accent, cream sleeve paper in light mode;
  * soft corners, a round play button (a record). Serif display headings. */
 :root[data-style="vinyl"]{--r:5px;--r2:10px;--rp:50%;--fd:'Playfair Display',var(--cjk),serif;--fds:100%;--fdw:700;--fu:'Commissioner',var(--cjk),system-ui,sans-serif}
+/* Phantom's --line2 is crimson (the style's outline colour). Decoration chips (Ctrl K, sidebar «+») must not carry the accent → neutral outline. */
+:root[data-style="phantom"] :is(.kbd,.sb-add:not(:hover)){border-color:color-mix(in srgb,var(--mu) 45%,var(--bg))}
 :root[data-style="vinyl"][data-mode="dark"]{
   color-scheme:dark;
   --bg:#15100c;
@@ -387,6 +399,7 @@
   --acc:#f0a030;
   --acc-ink:#1a120b;
   --acc-fg:#f4ae45;
+  --acc-gfx:#f0a030;
   --acc2:#e0552b;
   --sel:#3a2817;
   --bdg-bg:transparent;
@@ -419,6 +432,7 @@
   --acc:#cc7812;
   --acc-ink:#2a1d12;
   --acc-fg:#94470a; /* amber is too light for text on cream */
+  --acc-gfx:#b8660c; /* graphics (waveform, spectrum, meters) ≥3:1 on --s1; --acc is too light here */
   --acc2:#b5401f;
   --sel:#f2d9b3;
   --bdg-bg:#2a1d12;
@@ -455,6 +469,7 @@
   --acc:#7c8cff;
   --acc-ink:#0c1020;
   --acc-fg:#9aa6ff;
+  --acc-gfx:#7c8cff;
   --acc2:#56c8f0;
   --sel:#1f2550;
   --bdg-bg:transparent;
@@ -487,6 +502,7 @@
   --acc:#4a55d6;
   --acc-ink:#ffffff;
   --acc-fg:#3a44c0;
+  --acc-gfx:#4a55d6;
   --acc2:#1f7fa8;
   --sel:#d8dcf7;
   --bdg-bg:transparent;
@@ -523,6 +539,7 @@
   --acc:#6ad49a;
   --acc-ink:#0f1a13;
   --acc-fg:#6ad49a;
+  --acc-gfx:#6ad49a;
   --acc2:#e8e6e1;
   --sel:#2a2a2a;
   --bdg-bg:transparent;
@@ -555,6 +572,7 @@
   --acc:#1a6a42;
   --acc-ink:#ffffff;
   --acc-fg:#1a6a42;
+  --acc-gfx:#1a6a42;
   --acc2:#1a1a1a;
   --sel:#dad9d2;
   --bdg-bg:transparent;

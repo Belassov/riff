@@ -98,11 +98,16 @@ const Group = memo(function Group({ group, top, usage }: { group: DuplicateGroup
   const tracks = useMemo(() => { const m = useLibrary.getState().tracks; return group.tracks.map((x) => ({ t: m.get(x.id), size: x.fileSize })).filter((x): x is { t: Track; size: number } => !!x.t); }, [group, version]);
   const worseUsed = tracks.slice(1).some((x) => (usage.get(x.t.id) ?? 0) > 0);
   const first = tracks[0]?.t;
+  // Why the first copy wins (the backend ranks by quality, then size): nothing when the copies are identical in both.
+  const badges = tracks.map((x) => formatBadge(x.t));
+  const sameBadge = badges.every((b) => b === badges[0]);
+  const why = !sameBadge ? t('dupes.why.quality') : tracks.length > 1 && tracks[0].size > tracks[1].size ? t('dupes.why.size') : null;
   if (!first) return null;
   return (
-    <div className="dup-group" style={{ transform: `translateY(${top}px)` }}>
+    <div className={sameBadge ? 'dup-group dup-same' : 'dup-group'} style={{ transform: `translateY(${top}px)` }}>
       <div className="dup-group-head">
         <span className="ellipsis dup-group-title">{first.artist} — {first.title}</span>
+        {sameBadge && <span className="badge dup-badge">{badges[0]}</span>}
         <span className="mono dup-group-n">{t('dupes.copies', { n: tracks.length })}</span>
         {/* only where there is something to do: a worse copy of this recording sits in a playlist */}
         {worseUsed && (
@@ -114,8 +119,8 @@ const Group = memo(function Group({ group, top, usage }: { group: DuplicateGroup
         const used = usage.get(tk.id) ?? 0;
         return (
           <div key={tk.id} className={i === 0 ? 'dup-row best' : 'dup-row'}>
-            <span className="dup-mark mono" title={i === 0 ? t('dupes.bestHint') : undefined}>{i === 0 ? t('dupes.best') : ''}</span>
-            <span className="badge dup-badge">{formatBadge(tk)}</span>
+            <span className="dup-mark mono" title={i === 0 ? t('dupes.bestHint') : undefined}>{i === 0 ? t('dupes.best') : ''}{i === 0 && why && <span className="dup-why">{why}</span>}</span>
+            {!sameBadge && <span className="badge dup-badge">{badges[i]}</span>}
             <span className="dup-main">
               <span className="ellipsis dup-album">{tk.album || '—'}{tk.year ? ` · ${tk.year}` : ''}</span>
               <span className="ellipsis mono dup-path" title={tk.path}>{tk.path}</span>

@@ -29,6 +29,10 @@ export interface UiSettings {
   sorts: Record<string, { key: 'pos' | 'artist' | 'title' | 'album' | 'year' | 'dur'; dir: 1 | -1 }>;
   /** Library navigation restored on start (artist filter + open album). */
   libraryNav: { artist: string | null; albumId: number | null };
+  /** Album grid card size («Оформление» → «Обложки альбомов»): ≈130 / 180 / 250 px (features/library/albumSort.ts). */
+  albumCardSize: 's' | 'm' | 'l';
+  /** Album grid order (all albums and artist pages; position memory, not look): see `ALBUM_SORTS` in features/library/albumSort.ts. */
+  albumSort: 'artist' | 'year' | 'added' | 'plays' | 'title';
   lastPlaylistId: string | null;
   /** 'stats' = listening statistics page (src/features/stats) — no header tab, opened from the palette / sidebar footer. */
   view: 'playlist' | 'library' | 'spotify' | 'stats';
@@ -74,6 +78,10 @@ export interface UiSettings {
   timeRemaining: boolean;
   /** UI language code (src/i18n/langs.ts) or null = follow the system language (src/i18n/boot.ts). */
   language: string | null;
+  /** «Курсор следует за воспроизведением»: on a track change the open playing playlist brings the row into view and moves the cursor there. */
+  followPlayback: boolean;
+  /** Latest «Добавить в плейлист» targets, newest first (the track menu lists them first; features/playlist/trackActions.ts). */
+  recentPlaylists: string[];
 }
 
 export const defaults: UiSettings = {
@@ -81,9 +89,9 @@ export const defaults: UiSettings = {
   panels: { sidebar: true, right: true, cover: true, viz: true },
   columns: { no: true, album: true, year: true },
   accentFromCover: false, npCoverBg: true, npClock: false, npBgLive: true, npBgReact: 'strong', colWidths: {}, filterHighlight: false, lastSeenVersion: null,
-  customCovers: true, sidebarWidth: 236, rightWidth: 320, scroll: {}, cursor: {}, sorts: {}, libraryNav: { artist: null, albumId: null }, lastPlaylistId: null,
+  customCovers: true, sidebarWidth: 236, rightWidth: 320, scroll: {}, cursor: {}, sorts: {}, libraryNav: { artist: null, albumId: null }, albumCardSize: 'm', albumSort: 'artist', lastPlaylistId: null,
   view: 'playlist', historyEnabled: true, spotifyList: 'saved', spotifyEnabled: false, rightTab: 'queue', hotkeys: {}, autoEqMode: 'playlist', autoEqStrength: 0.6, animations: true, wavePulse: 'strong',
-  uiZoom: 1, timeRemaining: false, hpHintSeen: false, language: null,
+  uiZoom: 1, timeRemaining: false, hpHintSeen: false, language: null, followPlayback: false, recentPlaylists: [],
 };
 
 interface SettingsStore extends UiSettings {
@@ -103,7 +111,7 @@ export const useSettings = create<SettingsStore>((set) => ({
   loaded: false,
   set(patch) { set(patch); persist(); },
   /** Reset look & layout to defaults; position memory (scroll, cursor, sorts, navigation) is kept. */
-  reset() { set((s) => ({ ...defaults, scroll: s.scroll, cursor: s.cursor, sorts: s.sorts, libraryNav: s.libraryNav, lastPlaylistId: s.lastPlaylistId, view: s.view, historyEnabled: s.historyEnabled, language: s.language })); persist(); },
+  reset() { set((s) => ({ ...defaults, scroll: s.scroll, cursor: s.cursor, sorts: s.sorts, libraryNav: s.libraryNav, albumSort: s.albumSort, lastPlaylistId: s.lastPlaylistId, view: s.view, historyEnabled: s.historyEnabled, language: s.language, recentPlaylists: s.recentPlaylists })); persist(); },
 }));
 
 /** Old ui.json had `autoEq: boolean` (playlist presets): true → 'playlist', false → 'off'. Also sanitizes mode/strength. */

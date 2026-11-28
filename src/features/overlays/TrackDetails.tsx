@@ -12,10 +12,11 @@ import { closeOverlay, toast, useUi } from '@/store/ui';
 import { CloseButton, OverlayFrame } from './shared';
 
 const DATE_OPTS: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' };
+const FRAC2: Intl.NumberFormatOptions = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
 const fmtWhen = (ms: number | null | undefined) => (ms ? fmtDate(ms, DATE_OPTS) : '—');
-const fmtDb = (v: number | null) => (v === null ? '—' : tr('common.unit.db', { v: `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}` }));
-const fmtPeak = (v: number | null) => (v === null ? '—' : v.toFixed(6));
-const fmtSize = (b: number) => (b >= 1 << 30 ? tr('overlays.details.gb', { v: (b / (1 << 30)).toFixed(2) }) : tr('common.unit.mb', { v: (b / (1 << 20)).toFixed(1) }));
+const fmtDb = (v: number | null) => (v === null ? '—' : tr('common.unit.db', { v: `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtNum(Math.abs(v), FRAC2)}` }));
+const fmtPeak = (v: number | null) => (v === null ? '—' : fmtNum(v, { minimumFractionDigits: 3, maximumFractionDigits: 3 }));
+const fmtSize = (b: number) => (b >= 1 << 30 ? tr('overlays.details.gb', { v: fmtNum(b / (1 << 30), FRAC2) }) : tr('common.unit.mb', { v: fmtNum(b / (1 << 20), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }));
 
 async function copy(text: string) {
   try { await navigator.clipboard.writeText(text); toast(tr('overlays.details.pathCopied')); } catch { toast(tr('overlays.details.copyFailed')); }
@@ -89,9 +90,9 @@ export function TrackDetails() {
           </Block>
           <Block title={t0('overlays.details.stats')}>
             <Row k={t0('overlays.details.plays')} v={t.playCount} mono />
-            <Row k={t0('overlays.details.lastPlayed')} v={fmtWhen(t.lastPlayed)} />
-            <Row k={t0('overlays.details.added')} v={fmtWhen(t.addedAt)} />
-            {details && <Row k={t0('overlays.details.modified')} v={fmtWhen(details.modifiedAt)} />}
+            <Row k={t0('overlays.details.lastPlayed')} v={fmtWhen(t.lastPlayed)} mono />
+            <Row k={t0('overlays.details.added')} v={fmtWhen(t.addedAt)} mono />
+            {details && <Row k={t0('overlays.details.modified')} v={fmtWhen(details.modifiedAt)} mono />}
             {details && <Row k={t0('overlays.details.size')} v={fmtSize(details.fileSize)} mono />}
           </Block>
         </div>

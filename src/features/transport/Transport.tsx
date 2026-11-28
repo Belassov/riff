@@ -1,11 +1,12 @@
 /**
  * Transport bar, 78 px (DESIGN_BRIEF §3.7):
- *   [shuffle prev PLAY next repeat] [cover 46?] [title · artist ……… 1:23 / 3:36 / waveform] [badge] [mute + volume]
+ *   [shuffle prev PLAY next repeat] [cover 46?] [title · artist ♥ ……… 1:23 / 3:36 / waveform] [badge] [mute + volume]
+ * Title → the playing row, artist → the artist page, ♥ = `player.love` (L).
  * Fast-changing values (time, waveform progress) are written from rAF — this component renders only on
  * track/status/layout changes.
  */
 import { memo, useEffect, useRef } from 'react';
-import { goToPlaying } from '@/actions';
+import { goToPlaying, openArtist } from '@/actions';
 import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
@@ -15,10 +16,12 @@ import { HpChip } from '@/features/headphones/HpChip';
 import { openNpFull } from '@/features/nowplaying-full/store';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
+import { useSettings } from '@/store/settings';
 import { PlayControls } from './Controls';
 import { sleepLeftText, useSleep } from './sleep';
 import { openSleepMenu, openTimeMenu } from './timeMenu';
 import { FormatBadge } from './FormatBadge';
+import { LoveButton } from './LoveButton';
 import { PlayerErrorBar } from './PlayerErrorBar';
 import { TimeText } from './TimeText';
 import { Volume } from './Volume';
@@ -32,8 +35,12 @@ export function Transport() {
   const L = useLayout();
   const trackId = usePlayer((s) => s.trackId);
   const track = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
+  // First run (no tracks, nothing loaded, no Spotify): the controls do nothing → dimmed and out of the tab order.
+  const noLocal = useLibrary((s) => s.loaded && s.tracks.size === 0);
+  const spotifyOn = useSettings((s) => s.spotifyEnabled);
+  const idle = noLocal && trackId == null && !spotifyOn;
   return (
-    <footer className="tr">
+    <footer className="tr" inert={idle || undefined} data-idle={idle || undefined}>
       <PlayerErrorBar />
       <PlayControls shuffleRepeat={L.showShuffleRepeat} />
       {L.transportCover && track && (
@@ -44,9 +51,15 @@ export function Transport() {
       <div className="tr-center">
         <div className="tr-line">
           {track ? (
-            <button key={track.id} className="tr-title ellipsis" title={t('player.transport.titleTip')} onClick={goToPlaying}>
-              <span className="tr-name">{track.title}</span><span className="muted">{SEP}{track.artist}</span>
-            </button>
+            // title → go to the playing row; artist → the library's artist page (round 6 #2)
+            <div key={track.id} className="tr-title">
+              <button className="tr-name np-link" title={t('player.transport.titleTip')} onClick={goToPlaying}>{track.title}</button>
+              {track.artist && <>
+                <span className="muted tr-sep">{SEP}</span>
+                <button className="muted np-link tr-artist" data-artist-link title={t('player.transport.artistTip', { name: track.artist })} onClick={() => openArtist(track.artist)}>{track.artist}</button>
+              </>}
+              <LoveButton className="tr-love" size={14} />
+            </div>
           ) : (
             <span className="tr-title ellipsis muted">{t('player.mini.nothing')}</span>
           )}

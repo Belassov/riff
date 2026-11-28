@@ -3,7 +3,7 @@
  * `PlayerState.lastError` (+ `lastErrorKind / lastErrorTrackId / lastErrorPath`); this module turns it into:
  *
  *   - file errors (missing / unsupported / damaged / network): a toast — «Файл не найден: <track>» with
- *     «Показать в Проводнике» — and a mark on the track's rows (`usePlayFail`, see playlist/rows.tsx). Several
+ *     «Показать в Проводнике» (a missing file: «Потерянные файлы» instead) — and a mark on the track's rows (`usePlayFail`, see playlist/rows.tsx). Several
  *     tracks failing in a row (an unplugged drive) are coalesced into one summary toast;
  *   - output-device errors (busy / lost / refuses the format): a persistent, non-modal bar on the transport
  *     (PlayerErrorBar.tsx) with «Повторить» / «Общий режим» / «Настройки звука». It goes away by itself as soon
@@ -18,6 +18,7 @@ import type { PlayerErrorKind, PlayerState, TrackId } from '@/api/types';
 import { openSettings } from '@/features/overlays/settingsNav';
 import { openMissingFiles } from '@/features/duplicates/actions';
 import { t, type Key } from '@/i18n';
+import { artistTitle } from '@/lib/format';
 import { patchAudio } from '@/store/audio';
 import { getTrack } from '@/store/library';
 import { usePlayer } from '@/store/player';
@@ -76,10 +77,13 @@ let deviceTimer: ReturnType<typeof setTimeout> | undefined;
 
 function fileToast(kind: PlayerErrorKind, s: PlayerState) {
   const trk = s.lastErrorTrackId != null ? getTrack(s.lastErrorTrackId) : undefined;
-  const name = trk ? (trk.artist ? `${trk.artist} — ${trk.title}` : trk.title) : s.lastErrorPath?.split(/[\\/]/).pop() ?? '';
+  const name = trk ? artistTitle(trk) : s.lastErrorPath?.split(/[\\/]/).pop() ?? '';
   const what = reasonOf(kind) ?? s.lastError ?? t('player.errors.playFailed');
   const path = s.lastErrorPath ?? trk?.path;
-  toast(name ? `${what}: ${name}` : what, path && kind !== 'network' ? { label: t('player.errors.reveal'), run: () => void api.revealInExplorer(path) } : undefined);
+  // A file that is gone cannot be shown in Explorer: offer the tool that lists (and cleans up) every missing file.
+  const action = kind === 'fileNotFound' ? { label: t('player.errors.missingFiles'), run: openMissingFiles }
+    : path && kind !== 'network' ? { label: t('player.errors.reveal'), run: () => void api.revealInExplorer(path) } : undefined;
+  toast(name ? `${what}: ${name}` : what, action);
 }
 
 function onFileError(kind: PlayerErrorKind, s: PlayerState) {

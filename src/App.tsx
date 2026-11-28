@@ -20,6 +20,7 @@ import { startCoverAccent } from '@/lib/coverAccent';
 import { initSpotify } from '@/store/spotify';
 import { useLayout } from '@/hooks/useLayout';
 import { useT } from '@/i18n';
+import { useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import './app.css';
@@ -57,6 +58,8 @@ export function App() {
   const rightWidth = useSettings((s) => s.rightWidth);
   const L = useLayout();
   const spotifyEnabled = useSettings((s) => s.spotifyEnabled);
+  // First run: nothing for the now-playing panel to show → the main area gets the room (no setting is touched).
+  const noTracks = useLibrary((s) => s.loaded && s.tracks.size === 0) && !spotifyEnabled;
   useEffect(() => { if (spotifyEnabled) void initSpotify(); }, [spotifyEnabled]);
 
   const npFull = useNpFull((s) => s.open);
@@ -77,7 +80,7 @@ export function App() {
           </>
         )}
         <main className="app-main"><MainView /></main>
-        {L.showRight && (
+        {L.showRight && !noTracks && (
           <>
             <Splitter side="right" />
             <aside className="app-right" style={{ width: rightWidth }}><RightPanelM /></aside>

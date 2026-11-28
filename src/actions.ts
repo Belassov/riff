@@ -9,13 +9,14 @@ import { getPosition, usePlayer } from '@/store/player';
 import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
 import { useEq } from '@/store/eq';
-import { askConfirm, askInput, toast, useUi } from '@/store/ui';
+import { askConfirm, askInput, dismissToast, toast, useUi } from '@/store/ui';
 import { EQ_PRESETS } from '@/lib/eq';
 import { tracksWord } from '@/lib/format';
 import { t } from '@/i18n';
 import { computeOrder } from '@/lib/search';
 import { cancelScanFeedback, expectScanFeedback, scanFeedbackPending } from '@/features/header/scanFeedback';
 import { volumeBy as stepVolume } from '@/features/transport/volumeStep';
+import { notePlaylistUse } from '@/features/playlist/trackActions';
 
 /** Play `ids` starting at `index`; `sourceId` = playlist id / 'album:<id>' / 'search'. Applies Auto-EQ. */
 export async function playTracks(ids: TrackId[], index: number, sourceId: string, sourceName: string) {
@@ -74,6 +75,7 @@ export function openPlaylist(id: PlaylistId) {
 
 export async function addToPlaylist(id: PlaylistId, ids: TrackId[]) {
   const p = usePlaylists.getState().byId(id); if (!p || p.kind !== 'normal') return;
+  notePlaylistUse(id); // the track menu's «Добавить в плейлист» lists recent targets first
   const have = new Set(p.trackIds); const add = ids.filter((x) => !have.has(x));
   if (!add.length) { toast(t('app.toast.alreadyIn', { name: p.name })); return; }
   await usePlaylists.getState().edit(id, [...p.trackIds, ...add], t('app.history.addTo', { name: p.name }));
@@ -90,9 +92,13 @@ export async function removeFromPlaylist(id: PlaylistId, indices: number[]) {
 }
 
 export async function createPlaylist(ids: TrackId[] = []) {
-  const name = await askInput(t('app.playlist.newTitle'), ids.length === 1 ? getTrack(ids[0])?.album ?? '' : '', t('app.playlist.create'));
+  // Tracks of one album (a dropped album card, an album page selection) suggest the album's name.
+  const album = ids.length ? getTrack(ids[0])?.album ?? '' : '';
+  const oneAlbum = album !== '' && ids.every((id) => getTrack(id)?.album === album);
+  const name = await askInput(t('app.playlist.newTitle'), oneAlbum ? album : '', t('app.playlist.create'));
   if (!name?.trim()) return;
   const p = await api.createPlaylist(name.trim(), ids);
+  if (ids.length) notePlaylistUse(p.id);
   await usePlaylists.getState().load();
   openPlaylist(p.id);
   toast(ids.length ? t('app.toast.playlistCreatedWith', { name: p.name, count: tracksWord(ids.length) }) : t('app.toast.playlistCreated', { name: p.name }));
@@ -135,6 +141,51 @@ export function openAlbum(albumId: number) {
   const a = useLibrary.getState().albums.get(albumId);
   useSettings.getState().set({ view: 'library' });
   useUi.setState({ library: { artist: a?.artist ?? null, albumId } });
+}
+
+/**
+ * The library's artist page for `name` (now-playing links, menus). Library artists are album artists, so a track
+ * artist that has no page of its own («A feat. B», a compilation track) opens the album artist that holds most of
+ * that artist's tracks. Returns false (and says so) when nothing fits.
+ */
+export function openArtist(name: string): boolean {
+  const lib = useLibrary.getState();
+  const want = name.trim().toLocaleLowerCase();
+  let page = lib.artists.find((a) => a.name === name)?.name
+    ?? lib.artists.find((a) => a.name.trim().toLocaleLowerCase() === want)?.name;
+  if (page == null && want) {
+    const votes = new Map<string, number>();
+    for (const tk of lib.tracks.values()) {
+      if (tk.artist.trim().toLocaleLowerCase() !== want) continue;
+      const al = lib.albums.get(tk.albumId);
+      if (al) votes.set(al.artist, (votes.get(al.artist) ?? 0) + 1);
+    }
+    let best = 0;
+    for (const [n, c] of votes) if (c > best) { best = c; page = n; }
+  }
+  if (page == null) { toast(t('app.toast.noArtistPage', { name: name || t('library.noArtist') })); return false; }
+  useSettings.getState().set({ view: 'library' });
+  useUi.setState({ library: { artist: page, albumId: null } });
+  return true;
+}
+
+/** ♥ on / off for one track (transport, right panel, mini, fullscreen, `L`); the toast can take it back. */
+export async function toggleLoved(id: TrackId) {
+  const tk = getTrack(id);
+  if (!tk || id < 0) return; // Spotify tracks (negative ids) have no library row
+  const loved = !tk.loved;
+  await api.setLoved(id, loved);
+  // flipping ♥ back and forth: the newest state replaces the previous ♥ toast instead of stacking under it
+  const said = [t('overlays.menu.lovedOne'), t('overlays.menu.unloved')];
+  for (const x of useUi.getState().toasts) if (said.includes(x.text)) dismissToast(x.id);
+  toast(loved ? said[0] : said[1], { label: t('common.action.undo'), run: () => void api.setLoved(id, !loved) });
+}
+
+/** `L` / palette: ♥ for the playing track. */
+export function toggleLovedPlaying() {
+  const id = usePlayer.getState().trackId;
+  if (id == null || id < 0 || !getTrack(id)) { toast(t('overlays.toast.nothingPlaying')); return; }
+  void toggleLoved(id);
 }
 
 /**

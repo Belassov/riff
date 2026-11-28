@@ -55,7 +55,7 @@ export const Viz = memo(function Viz({ kind, className, bars }: { kind: VizKind;
         const gap = Math.max(1, px(2)), base = Math.max(1, px(1)), cap = Math.max(1, px(2));
         const span = ch - base - cap - px(1);
         ctx.fillStyle = P.line; ctx.fillRect(0, ch - base, cw, base);
-        ctx.fillStyle = P.acc;
+        ctx.fillStyle = P.accGfx;
         for (let i = 0; i < N; i++) {
           if (L.lv[i] <= 0) continue;
           const x0 = Math.round((i * cw) / N), x1 = Math.round(((i + 1) * cw) / N) - gap;

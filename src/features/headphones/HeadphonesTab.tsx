@@ -11,7 +11,7 @@ import { filterLabel, headroomDb, interpCurve, logFreqs, responseDb, scaledFilte
 import { fmtNum, t as tt, useT } from '@/i18n';
 import { hpActive, isBundledDefault, useHeadphones } from '@/store/headphones';
 import { toast } from '@/store/ui';
-import { HSlider, Segment, ToggleRow } from '@/features/overlays/shared';
+import { HSlider, Segment, Switch } from '@/features/overlays/shared';
 import { crossfeedOptions } from '@/features/listening/labels';
 import { tn } from '@/i18n/nodes';
 import { Adv, Choice, Line, Row, Sec } from '@/features/settings/rows';
@@ -33,21 +33,11 @@ export function HeadphonesTab() {
   return (
     <>
       <Sec title={t('headphones.sec.title')} kw={t('headphones.sec.kw')}>
-        {p && !s.enabled && isBundledDefault(p) && (
-          <div className="hp-suggest">
-            <div className="hp-suggest-text">
-              <b>{hpName(p.name)}</b>
-              <span>{t('headphones.suggest.text')}</span>
-            </div>
-            <button className="btn btn-primary" onClick={() => st.setEnabled(true)} data-autofocus>
-              <Icon name="check" size={16} />{t('headphones.suggest.enable')}
-            </button>
-          </div>
-        )}
-        {p ? <ProfileCard profile={p} /> : <div className="set-hint">{t('headphones.noProfile')}</div>}
-        <Row id="hp.enabled" label={t('headphones.enabled.label')} kw={t('headphones.enabled.kw')}>
-          <ToggleRow label={t('headphones.enabled.label')} hint={t('headphones.enabled.hint')} on={s.enabled && !!p} disabled={!p} onChange={(on) => st.setEnabled(on)} />
-        </Row>
+        {p ? (
+          <Row id="hp.enabled" label={t('headphones.enabled.label')} kw={t('headphones.enabled.kw')}>
+            <ProfileCard profile={p} />
+          </Row>
+        ) : <div className="set-hint">{t('headphones.noProfile')}</div>}
         <AbRow />
         {p && <ResponseGraph profile={p} strength={s.strength} bassStrength={s.bassStrength} />}
         <Adv id="hp.strength">
@@ -83,6 +73,8 @@ const ProfileCard = memo(function ProfileCard({ profile: p }: { profile: Headpho
   const t = useT();
   const [open, setOpen] = useState(false);
   const s = useHeadphones((x) => x.s)!;
+  const on = s.enabled;
+  const st = useHeadphones.getState();
   const head = useMemo(() => headroomDb(scaledFilters(p.eq, s.strength, s.bassStrength)), [p, s.strength, s.bassStrength]);
   return (
     <div className="hp-card">
@@ -93,7 +85,11 @@ const ProfileCard = memo(function ProfileCard({ profile: p }: { profile: Headpho
           <div className="mono hp-card-meta">{t('headphones.card.meta', { source: p.source, n: p.eq.filters.length, head: fmtDb(head) })}</div>
         </div>
         <button className="btn btn-sm" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? t('headphones.card.hide') : t('headphones.card.filters')}</button>
+        <span className="hp-card-sw">
+          <Switch on={on} onChange={(v) => st.setEnabled(v)} label={t('headphones.enabled.label')} />
+        </span>
       </div>
+      <div className="hp-card-hint">{!on && isBundledDefault(p) ? t('headphones.suggest.text') : t('headphones.enabled.hint')}</div>
       {open && (
         <ol className="hp-filters mono fade-in">
           {p.eq.filters.map((f, i) => <li key={i}>{filterLabel(f)}</li>)}

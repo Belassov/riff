@@ -7,9 +7,19 @@ import { openOverlay } from '@/store/ui';
 import type { SettingsTab } from './SettingsModal';
 
 let initialTab: SettingsTab = 'sound';
-/** Open the settings modal on a given tab. */
-export function openSettings(tab: SettingsTab = 'sound') { initialTab = tab; openOverlay('settings'); }
+/** The mounted modal's tab switch (null while it is closed). */
+let showTab: ((tab: SettingsTab) => void) | null = null;
+/**
+ * Open the settings modal on a given tab. Already open (a palette command «Настройки: библиотека», a toast's
+ * «Настроить» over the modal) → it switches to that tab.
+ */
+export function openSettings(tab: SettingsTab = 'sound') { initialTab = tab; showTab?.(tab); openOverlay('settings'); }
 /** The tab the modal should start on (read once when it mounts). */
 export const pendingSettingsTab = () => initialTab;
 /** Back to the default tab (the modal calls this when it unmounts). */
 export function resetSettingsTab() { initialTab = 'sound'; }
+/** The modal registers its tab switch while mounted; returns the unregister function. */
+export function onSettingsTab(fn: (tab: SettingsTab) => void) {
+  showTab = fn;
+  return () => { if (showTab === fn) showTab = null; };
+}

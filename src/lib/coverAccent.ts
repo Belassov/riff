@@ -113,8 +113,8 @@ function themeAccent(): AccentSet | null {
 function write(set: AccentSet | null) {
   const el = root();
   shown = set;
-  if (set) { for (const [k, p] of PROPS) el.style.setProperty(p, set[k]); el.dataset.accent = `${set.acc}.${++rev}`; }
-  else { for (const [, p] of PROPS) el.style.removeProperty(p); if (el.dataset.accent !== undefined) delete el.dataset.accent; }
+  if (set) { for (const [k, p] of PROPS) el.style.setProperty(p, set[k]); el.style.setProperty('--acc-gfx', set.acc); /* derived fill already passes 3:1 on --s1 */ el.dataset.accent = `${set.acc}.${++rev}`; }
+  else { for (const [, p] of PROPS) el.style.removeProperty(p); el.style.removeProperty('--acc-gfx'); if (el.dataset.accent !== undefined) delete el.dataset.accent; }
 }
 
 function cssMs(name: string, fallback: number) { const v = parseFloat(getComputedStyle(root()).getPropertyValue(name)); return Number.isFinite(v) ? v : fallback; }

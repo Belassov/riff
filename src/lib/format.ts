@@ -57,3 +57,12 @@ export function coverSlot(key: string): 1 | 2 | 3 | 4 {
   let h = 0; for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
   return ((Math.abs(h) % 4) + 1) as 1 | 2 | 3 | 4;
 }
+
+/**
+ * «Artist — Title» for one-line track mentions («Далее», queue menu, mini player, error toasts). An untagged file
+ * has no artist: the title alone (never «— title»); no title either → the file name.
+ */
+export function artistTitle(t: Pick<Track, 'artist' | 'title' | 'path'>): string {
+  const title = t.title || t.path.split(/[\\/]/).pop() || '';
+  return t.artist ? `${t.artist} — ${title}` : title;
+}

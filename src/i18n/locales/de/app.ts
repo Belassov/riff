@@ -56,6 +56,7 @@ export const app = {
     mono: 'Fast einfarbig wie E-Ink: nichts lenkt ab',
   },
   toast: {
+    noArtistPage: 'Keine Interpretenseite für „{name}“ in der Mediathek',
     stopAfterOn: 'Wiedergabe stoppt nach diesem Titel',
     stopAfterOff: 'Nach aktuellem Titel stoppen: aus',
     undone: 'Rückgängig gemacht: {label}',

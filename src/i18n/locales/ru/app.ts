@@ -56,6 +56,7 @@ export const app: typeof En = {
     mono: 'Почти монохром, как e-ink: ничего не отвлекает',
   },
   toast: {
+    noArtistPage: 'В библиотеке нет страницы исполнителя «{name}»',
     stopAfterOn: 'Остановлюсь после этого трека',
     stopAfterOff: 'Стоп после текущего — выкл',
     undone: 'Отменено: {label}',

@@ -50,6 +50,11 @@
 .npf-title{margin-top:clamp(8px,1.4vh,16px);font-family:var(--fd);font-stretch:var(--fds);font-weight:var(--fdw);font-style:var(--fdi);text-transform:uppercase;font-size:clamp(28px,4.4vw,68px);line-height:1.02;letter-spacing:-.005em;text-wrap:balance;overflow-wrap:anywhere;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;padding-bottom:.06em}
 .npf-artist{margin-top:clamp(10px,1.8vh,20px);font-size:clamp(17px,1.9vw,26px);font-weight:700;line-height:1.2}
 .npf-album{margin-top:4px;font-size:clamp(14px,1.35vw,18px);line-height:1.3;color:var(--npf-mu)}
+.npf-album-line{display:flex;min-width:0;white-space:nowrap}
+.npf-album-link{flex:0 1 auto}
+.npf-year{flex:none;white-space:pre}
+/* artist / album links hug their text (the click area is the name, not the whole line) */
+.npf-meta .np-link{align-self:flex-start}
 .npf-tech{margin-top:clamp(8px,1.4vh,14px);font-size:12px;letter-spacing:.02em;color:var(--npf-mu)}
 
 .npf-viz{display:flex;gap:14px;height:clamp(64px,15vh,150px);margin-top:clamp(14px,3.2vh,36px)}
@@ -96,6 +101,8 @@
   .npf-cover{width:min(64vw,36vh,420px)}
   .npf-info{flex:none;width:100%;max-width:640px;text-align:center}
   .npf-title{font-size:clamp(24px,6.4vw,44px);-webkit-line-clamp:2}
+  .npf-meta .np-link{align-self:center}
+  .npf-album-line{justify-content:center}
   .npf-viz{height:clamp(48px,9vh,96px);margin-top:clamp(10px,2vh,20px)}
   .npf-row{flex-direction:column;align-items:center;gap:12px}
   .npf-next{width:100%;max-width:520px}

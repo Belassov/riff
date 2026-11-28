@@ -56,6 +56,7 @@ export const app = {
     mono: 'Presque monochrome, comme l’encre électronique\u00A0: rien ne distrait',
   },
   toast: {
+    noArtistPage: 'Pas de page d’artiste pour « {name} » dans la bibliothèque',
     stopAfterOn: 'La lecture s’arrêtera après ce titre',
     stopAfterOff: 'Arrêt après le titre en cours\u00A0: désactivé',
     undone: 'Annulé\u00A0: {label}',

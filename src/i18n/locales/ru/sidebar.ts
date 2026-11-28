@@ -11,6 +11,17 @@ export const sidebar: typeof En = {
   stats: 'Статистика',
   statsTitle: 'Статистика прослушиваний',
   metaSmart: '{tracks} · умный',
+  menu: { duplicate: 'Дублировать', freeze: 'Сделать обычным плейлистом', snapshot: 'Сохранить как обычный плейлист' },
+  copyName: '{name} (копия)',
+  snapshotName: '{name} · {date}',
+  dropNew: 'Новый плейлист из {tracks}',
+  toast: {
+    duplicated: 'Создана копия «{name}»',
+    frozen: '«{name}» теперь обычный плейлист · {tracks}',
+    unfrozen: 'Правила «{name}» вернулись',
+    snapshot: 'Сохранён «{name}» · {tracks}',
+    failed: 'Не получилось: {err}',
+  },
   cmd: {
     moveUp: 'Плейлист выше в списке',
     moveDown: 'Плейлист ниже в списке',

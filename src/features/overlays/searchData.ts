@@ -10,6 +10,8 @@ import { allCommands, commandSearchText, type Command } from '@/commands/registr
 import { getLang } from '@/i18n';
 
 let libCache: { version: number; tracks: SearchIndex<Track>; albums: SearchIndex<Album>; artists: SearchIndex<ArtistEntry> } | null = null;
+export interface GenreEntry { name: string; ids: number[] }
+let genreCache: { version: number; index: SearchIndex<GenreEntry> } | null = null;
 let plCache: { list: Playlist[]; index: SearchIndex<Playlist> } | null = null;
 let cmdCache: { n: number; lang: string; index: SearchIndex<Command> } | null = null;
 
@@ -25,6 +27,17 @@ export function libraryIndexes() {
     };
   }
   return libCache;
+}
+
+/** Genres of the library («Grunge» → its tracks), rebuilt with the library `version` like the other indexes. */
+export function genreIndex() {
+  const s = useLibrary.getState();
+  if (!genreCache || genreCache.version !== s.version) {
+    const by = new Map<string, number[]>();
+    for (const id of s.allIds) { const g = s.tracks.get(id)?.genre.trim(); if (g) { const l = by.get(g); if (l) l.push(id); else by.set(g, [id]); } }
+    genreCache = { version: s.version, index: new SearchIndex([...by].map(([name, ids]) => ({ name, ids })), (g) => [g.name]) };
+  }
+  return genreCache.index;
 }
 
 export function playlistIndex() {
@@ -44,5 +57,5 @@ export function commandIndex() {
 /** Build indexes in idle time (call after library load and on every library change). */
 export function warmSearch() {
   const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 200));
-  idle(() => { libraryIndexes(); playlistIndex(); commandIndex(); });
+  idle(() => { libraryIndexes(); genreIndex(); playlistIndex(); commandIndex(); });
 }

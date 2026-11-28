@@ -38,7 +38,7 @@
 
 /* ---- top lists ---- */
 .st-list{display:flex;flex-direction:column}
-.st-row{position:relative;display:flex;align-items:center;gap:10px;width:100%;min-width:0;height:48px;padding:0 8px 0 2px;text-align:left;color:var(--tx);border-radius:var(--r);transition:background-color var(--dur-1) var(--ease-out)}
+.st-row{position:relative;display:flex;align-items:center;gap:10px;width:100%;min-width:0;height:56px;padding:0 8px 0 2px;text-align:left;color:var(--tx);border-radius:var(--r);border-bottom:1px solid var(--line);transition:background-color var(--dur-1) var(--ease-out)}
 .st-row:hover{background:var(--s2)}
 .st-row:active .st-cover{transform:scale(.96)}
 .st-rank{flex:none;width:20px;text-align:right;font-size:11px;color:var(--mu)}
@@ -46,10 +46,11 @@
 .st-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .st-title{font-size:13.5px;font-weight:600;line-height:18px}
 .st-subtitle{font-size:12px;line-height:16px;color:var(--mu)}
-.st-num{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:1px;font-size:13px;line-height:18px}
-.st-num-t{font-size:11px;line-height:16px;color:var(--mu)}
-.st-bar{position:absolute;left:30px;right:8px;bottom:0;height:2px;border-radius:1px;background:var(--tx);opacity:.28;transform-origin:left;transition:transform var(--dur-4) var(--ease-out)}
-.st-row:first-child .st-bar{opacity:.6}
+.st-num{flex:none;display:flex;align-items:baseline;gap:6px;font-size:13px;line-height:18px;white-space:nowrap}
+.st-num-t{font-size:11px;color:var(--mu)}
+.st-track{display:block;height:3px;margin-top:3px;border-radius:2px;background:var(--line);overflow:hidden}
+.st-bar{display:block;height:100%;border-radius:2px;background:var(--tx);opacity:.5;transform-origin:left;transition:transform var(--dur-4) var(--ease-out)}
+.st-row:first-child .st-bar{opacity:.85}
 
 /* ---- weekday × hour ---- */
 .st-heat{display:flex;flex-direction:column;gap:3px;max-width:560px}

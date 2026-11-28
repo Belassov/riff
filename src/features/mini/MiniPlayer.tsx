@@ -3,7 +3,7 @@
  * frameless always-on-top 400×330 window and the card fills it; in the browser the card is centered on the
  * dotted background at the same size.
  *
- *   [cover 104 poster] [state kicker / title (2 lines) / artist / album · year / format]     (⤢ on hover)
+ *   [cover 104 poster] [state kicker / title (2 lines) / artist / album · year / format ……… ♥]     (⤢ on hover)
  *   [36-band spectrum ………………………………………………………………………… | L/R VU]
  *   [waveform seek]  0:42 ……………………… 3:36
  *   [shuffle  prev  PLAY  next  repeat]
@@ -20,12 +20,13 @@ import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { useT, type Key } from '@/i18n';
-import { formatBadge } from '@/lib/format';
+import { artistTitle, formatBadge } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { PlayControls } from '@/features/transport/Controls';
 import { TimeText } from '@/features/transport/TimeText';
 import { Waveform } from '@/features/transport/Waveform';
+import { LoveButton } from '@/features/transport/LoveButton';
 import { Viz } from '@/features/nowplaying/Viz';
 import { headFromQueue, nextNote, type NextNote } from '@/features/nowplaying/upNext';
 import { wheelVolume } from '@/features/transport/volumeStep';
@@ -94,7 +95,12 @@ export function MiniPlayer() {
               <div className="mini-title" title={trk?.title}>{trk?.title ?? t('player.mini.nothing')}</div>
               <div className="mini-artist ellipsis">{trk?.artist ?? t('player.mini.pick')}</div>
               {trk && <div className="mini-album ellipsis">{trk.album}{trk.year ? ` · ${trk.year}` : ''}</div>}
-              {trk && <div className="mini-fmt mono">{formatBadge(trk)}</div>}
+              {trk && (
+                <div className="mini-fmt-row">
+                  <span className="mini-fmt mono ellipsis">{formatBadge(trk)}</span>
+                  <LoveButton className="mini-love" size={14} />
+                </div>
+              )}
             </div>
           </div>
           <div className="mini-viz">
@@ -125,7 +131,7 @@ const UpNext = memo(function UpNext() {
   return (
     <div className="mini-next ellipsis">
       <span className="label mini-next-label">{fromQueue ? t('player.mini.queue') : t('player.mini.next')}</span>
-      <span className="mini-next-name">{note ? t(NOTE[note]) : trk ? `${trk.artist} — ${trk.title}` : '—'}</span>
+      <span className="mini-next-name">{note ? t(NOTE[note]) : trk ? artistTitle(trk) : '—'}</span>
     </div>
   );
 });

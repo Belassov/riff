@@ -213,13 +213,13 @@ const TopList = memo(function TopList({ kind, title, items, approx }: { kind: Ki
             <Cover className="st-cover" coverKey={e.coverKey} size={36} album={kind === 'artist' ? '' : kind === 'album' ? e.title : e.subtitle} artist={kind === 'artist' ? e.title : e.subtitle} />
             <span className="st-text">
               <span className="st-title ellipsis">{e.title || '—'}</span>
-              <span className="st-subtitle ellipsis">{kind === 'artist' ? time(e.seconds) : e.subtitle}</span>
+              {kind !== 'artist' && <span className="st-subtitle ellipsis">{e.subtitle}</span>}
+              <span className="st-track" aria-hidden><i className="st-bar" style={{ transform: `scaleX(${Math.max(0.02, e.plays / max)})` }} /></span>
             </span>
             <span className="st-num mono">
               <span>{n(e.plays)}</span>
-              {kind !== 'artist' && <span className="st-num-t">{time(e.seconds)}</span>}
+              <span className="st-num-t">{'· '}{time(e.seconds)}</span>
             </span>
-            <i className="st-bar" style={{ transform: `scaleX(${Math.max(0.02, e.plays / max)})` }} aria-hidden />
           </button>
         ))}
       </div>

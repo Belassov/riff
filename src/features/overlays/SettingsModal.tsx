@@ -19,7 +19,7 @@ import { Action, Row, SearchCtx, searchTokens } from '@/features/settings/rows';
 import { SoundTab } from '@/features/settings/SoundTab';
 import { SystemTab } from '@/features/settings/SystemTab';
 import { CloseButton, OverlayFrame } from './shared';
-import { openSettings, pendingSettingsTab, resetSettingsTab } from './settingsNav';
+import { onSettingsTab, openSettings, pendingSettingsTab, resetSettingsTab } from './settingsNav';
 
 export type SettingsTab = 'sound' | 'headphones' | 'library' | 'system' | 'hotkeys' | 'about';
 const TAB_KEYS = { sound: 'settings.tabs.sound', headphones: 'settings.tabs.headphones', library: 'settings.tabs.library', system: 'settings.tabs.system', hotkeys: 'settings.tabs.hotkeys', about: 'settings.tabs.about' } as const;
@@ -43,6 +43,8 @@ export function SettingsModal() {
   const searchRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => resetSettingsTab, []);
+  // `openSettings(tab)` while the modal is open (palette «Настройки: …», «Настроить» in a toast) → show that tab.
+  useEffect(() => onSettingsTab((k) => { setQuery(''); setTab(k); }), []);
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [tab, tokens]);
   /** Leave the search and show a tab (a click on a result group's title). */
   const go = (k: SettingsTab) => { setQuery(''); setTab(k); };

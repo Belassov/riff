@@ -13,6 +13,8 @@ import { Adv } from '@/features/settings/rows';
 import { CloseButton, OverlayFrame, Segment, ToggleRow } from './shared';
 import { toast } from '@/store/ui';
 import { ZoomRow } from './ZoomRow';
+import { CARD_SIZES, type CardSize } from '@/features/library/albumSort';
+import { useColumnFit } from '@/features/playlist/columnFit';
 
 const PANELS: Array<[keyof UiSettings['panels'], Key]> = [
   ['sidebar', 'overlays.layout.panelSidebar'], ['right', 'overlays.layout.panelRight'], ['cover', 'overlays.layout.panelCover'], ['viz', 'overlays.layout.panelViz'],
@@ -20,7 +22,7 @@ const PANELS: Array<[keyof UiSettings['panels'], Key]> = [
 const COLUMNS: Array<[keyof UiSettings['columns'], Key]> = [['no', 'overlays.layout.colNo'], ['album', 'overlays.layout.colAlbum'], ['year', 'overlays.layout.colYear']];
 /** Everything this drawer controls (+ panel and column widths) — what «По умолчанию» resets and its toast restores. */
 const LOOK = ['style', 'mode', 'density', 'panels', 'columns', 'customCovers', 'sidebarWidth', 'rightWidth', 'animations', 'wavePulse',
-  'accentFromCover', 'npCoverBg', 'npBgLive', 'npBgReact', 'npClock', 'colWidths', 'uiZoom', 'timeRemaining'] as const satisfies ReadonlyArray<keyof UiSettings>;
+  'accentFromCover', 'npCoverBg', 'npBgLive', 'npBgReact', 'npClock', 'colWidths', 'uiZoom', 'timeRemaining', 'followPlayback', 'albumCardSize'] as const satisfies ReadonlyArray<keyof UiSettings>;
 
 /** «По умолчанию» resets only the look — not hotkeys, position memory or Авто-EQ. */
 const resetLayout = () => {
@@ -37,7 +39,9 @@ export function LayoutDrawer() {
   const s = useSettings(useShallow((x) => ({
     style: x.style, mode: x.mode, density: x.density, panels: x.panels, columns: x.columns, customCovers: x.customCovers, animations: x.animations,
     wavePulse: x.wavePulse, accentFromCover: x.accentFromCover, npCoverBg: x.npCoverBg, npBgLive: x.npBgLive, npBgReact: x.npBgReact, npClock: x.npClock, colWidths: x.colWidths, timeRemaining: x.timeRemaining,
+    followPlayback: x.followPlayback, albumCardSize: x.albumCardSize,
   })));
+  const fit = useColumnFit(useShallow((c) => ({ album: c.album, year: c.year })));
   const set = useSettings.getState().set;
   return (
     <OverlayFrame align="right" width={360} className="drawer" label={t('overlays.layout.title')}>
@@ -69,7 +73,17 @@ export function LayoutDrawer() {
               <button key={k} type="button" aria-pressed={s.columns[k]} className={s.columns[k] ? 'on' : ''} onClick={() => set({ columns: { ...s.columns, [k]: !s.columns[k] } })}>{t(l)}</button>
             ))}
           </div>
+          {/* switched on, but the list is too narrow for it: say so instead of a ✓ for a column nobody can see */}
+          {(['album', 'year'] as const).filter((k) => s.columns[k] && !fit[k]).map((k) => (
+            <div key={k} className="set-hint" title={t('playlist.table.autoHiddenTitle')} data-col-hidden={k}>{t(k === 'album' ? 'overlays.layout.colAlbum' : 'overlays.layout.colYear')} — {t('playlist.table.autoHidden')}</div>
+          ))}
+          <ToggleRow label={t('playlist.follow.label')} hint={t('playlist.follow.hint')} on={s.followPlayback} onChange={(followPlayback) => set({ followPlayback })} />
           {Object.keys(s.colWidths).length > 0 && <button className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => set({ colWidths: {} })}>{t('overlays.layout.resetColWidths')}</button>}
+          {/* library album grid: card size */}
+          <div className="set-choice" data-row="albumCards">
+            <div className="set-choice-l">{t('library.cards.label')}</div>
+            <Segment label={t('library.cards.label')} value={s.albumCardSize} options={CARD_SIZES.map(([k, l]) => [k, t(l)] as [CardSize, string])} onChange={(albumCardSize) => set({ albumCardSize })} />
+          </div>
         </section>
 
         <section className="drawer-sec">

@@ -22,6 +22,8 @@ export const elsewhere = (): ElsewhereSetting[] => {
     item('ui.style', 'style', A, drawer),
     item('ui.density', 'density', A, drawer),
     item('ui.columns', 'columns', A, drawer),
+    item('ui.albumCards', 'albumCards', A, drawer),
+    item('ui.followPlayback', 'followPlayback', A, drawer),
     item('ui.panels', 'panels', A, drawer),
     item('ui.zoom', 'zoom', A, drawer),
     item('ui.animations', 'animations', ADV, drawer),

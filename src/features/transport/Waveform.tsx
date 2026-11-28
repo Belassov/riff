@@ -140,7 +140,7 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
       bars = peaks ? resamplePeaks(peaks, n) : null;
       barBand = new Uint8Array(n); barJit = new Float32Array(n);
       for (let i = 0; i < n; i++) { barBand[i] = 1 + Math.floor(hash(i, 1) * 32); barJit[i] = 1 + WAVE_PULSE.jitter * (2 * hash(i, 2) - 1); }
-      pc.fillStyle = P.acc; rc.fillStyle = P.mu; rc.globalAlpha = 0.38;
+      pc.fillStyle = P.accGfx; rc.fillStyle = P.mu; rc.globalAlpha = 0.38;
       // Snap bars to device pixels so 2px bars stay crisp at 125/150 % scaling.
       const bw = Math.max(1, Math.round(BAR_W * dpr)), o = Math.round(PAD * dpr);
       for (let i = 0; i < n; i++) {
@@ -151,7 +151,7 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
       // Glow: the played bars, a bit taller, blurred once here (never per frame).
       const g = light ? WAVE_PULSE.glowLight : WAVE_PULSE.glowDark;
       gc.filter = `blur(${(g.blur * dpr).toFixed(1)}px)`;
-      gc.fillStyle = P.acc;
+      gc.fillStyle = P.accGfx;
       for (let i = 0; i < n; i++) {
         const bh = Math.min(h + PAD, Math.max(3, (bars ? bars[i] : 0) * h * 1.15));
         const x = o + Math.round(i * BAR_STEP * dpr), y = o + Math.round(((h - bh) / 2) * dpr);
@@ -164,7 +164,7 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
       const hc = halo.getContext('2d')!;
       hc.clearRect(0, 0, hw, ch);
       hc.filter = `blur(${hb.toFixed(1)}px)`;
-      hc.fillStyle = P.acc;
+      hc.fillStyle = P.accGfx;
       hc.fillRect(Math.round(hw / 2 - 2 * dpr), o - Math.round(2 * dpr), Math.round(4 * dpr), Math.round((h + 4) * dpr));
       hc.filter = 'none';
     };
@@ -251,10 +251,10 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
         const bx = o + Math.round(i * BAR_STEP * dpr), y = o + Math.round(((h - bh) / 2) * dpr), hh = Math.max(1, Math.round(bh * dpr));
         const playedBar = bx + (bw >> 1) < px;
         ctx.clearRect(bx, 0, bw, ch);
-        ctx.fillStyle = playedBar ? P.acc : P.mu;
+        ctx.fillStyle = playedBar ? P.accGfx : P.mu;
         ctx.globalAlpha = playedBar ? 1 : 0.38;
         ctx.fillRect(bx, y, bw, hh);
-        if (!playedBar && sh > 0.02) { ctx.fillStyle = P.acc; ctx.globalAlpha = Math.min(0.9, sh); ctx.fillRect(bx, y, bw, hh); }
+        if (!playedBar && sh > 0.02) { ctx.fillStyle = P.accGfx; ctx.globalAlpha = Math.min(0.9, sh); ctx.fillRect(bx, y, bw, hh); }
       }
       // Glow behind what's already drawn (destination-over), only just behind the playhead, fading backwards.
       const g = light ? W.glowLight : W.glowDark;
@@ -307,7 +307,8 @@ export const Waveform = memo(function Waveform({ className, compact }: { classNa
     const loadingShown = () => loadingSince > 0 && motionOn();
     const needLoop = () => usePlayer.getState().status === 'playing' || hoverX >= 0 || dragX >= 0 || pulseOn || hoverA > 0 || loadingShown();
     const tick = (now: number) => { step(now); draw(); if (!needLoop() && removeTick) { removeTick(); removeTick = null; lastT = 0; } };
-    const kick = () => { if (!removeTick) removeTick = addTick(tick); };
+    // hover line / scrub follow the pointer at the display rate; the rest runs at the ticker's ≈ 60 Hz
+    const kick = () => { if (!removeTick) removeTick = addTick(tick, { fullRate: () => hoverX >= 0 || dragX >= 0 }); };
     const invalidate = (layers = false) => { dirty = true; if (layers) layersDirty = true; kick(); };
 
     /** While this track plays, compute the next one's peaks ahead of time (the backend does it only when idle). */

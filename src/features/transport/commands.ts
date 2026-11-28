@@ -1,5 +1,6 @@
 /** Commands owned by the transport feature. */
 import { api } from '@/api';
+import { toggleLovedPlaying } from '@/actions';
 import { registerCommands, type Command } from '@/commands/registry';
 import { t } from '@/i18n';
 import { usePlayer } from '@/store/player';
@@ -21,6 +22,10 @@ registerCommands([
   {
     id: 'player.sleepOff', title: () => t('player.cmd.sleepOff'), group: 'playback', keywords: () => t('player.cmd.sleepOffKw'),
     enabled: () => useSleep.getState().endsAt != null, run: () => cancelSleep(),
+  },
+  {
+    id: 'player.love', title: () => t('player.cmd.love'), group: 'playback', keys: ['L'], keywords: () => t('player.cmd.loveKw'),
+    enabled: () => (usePlayer.getState().trackId ?? -1) >= 0, run: toggleLovedPlaying,
   },
   { id: 'view.timeRemaining', title: () => t('player.cmd.timeRemaining'), group: 'view', keywords: () => t('player.cmd.timeRemainingKw'), run: toggleRemaining },
 ]);

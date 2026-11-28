@@ -6,7 +6,7 @@ export const smart = {
   name: 'Name',
   namePlaceholder: 'For example: Unheard',
   templates: 'Templates',
-  tpl: { unheard: 'Unheard: 0 plays', unheardName: 'Unheard', hires: 'Hi-Res', lovedYear: 'Loved this year' },
+  tpl: { unheard: 'Unheard: 0 plays', unheardName: 'Unheard', hires: 'Hi-Res', lovedYear: 'Loved this year', recent: 'Recently played: last 30 days', recentName: 'Recently played' },
   conditions: 'Conditions',
   matchLabel: 'How to combine conditions',
   matchAll: 'All conditions',
@@ -62,5 +62,7 @@ export const smart = {
     newKw: 'smart rules conditions auto filter builder',
     editRules: 'Edit smart playlist rules…',
     editRulesKw: 'smart conditions builder',
+    recent: 'Recently played (smart playlist)',
+    recentKw: 'history last listened heard yesterday recently played',
   },
 };

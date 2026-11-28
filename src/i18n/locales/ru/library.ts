@@ -25,6 +25,14 @@ export const library: typeof En = {
     gridLabel: 'Треки альбома «{title}»',
     disc: 'Диск {n}',
   },
+  artistPage: {
+    label: 'Исполнитель',
+    moreTitle: 'Ещё: играть следующим, радио по исполнителю, добавить в плейлист',
+  },
+  menu: { goToArtist: 'Перейти к исполнителю', artistRadio: 'Радио по исполнителю' },
+  sort: { label: 'Сортировка альбомов', button: 'Сортировка: {by}', artist: 'Исполнитель', year: 'Год', added: 'Недавно добавленные', plays: 'Часто слушаю', title: 'Название' },
+  cards: { label: 'Обложки альбомов', s: 'Мелкие', m: 'Средние', l: 'Крупные' },
+  toast: { artistRadio: 'Радио: {artist} · {tracks}', cards: 'Обложки альбомов: {size}', sort: 'Альбомы: {by}' },
   empty: {
     scanning: 'Сканирую библиотеку',
     phaseWalking: 'Поиск файлов',
@@ -34,6 +42,7 @@ export const library: typeof En = {
     progressOf: '{phase} · {done} из {total}',
     chooseTitle: 'Выберите папку с музыкой',
     chooseText: 'Riff проиндексирует её и будет следить за изменениями. Файлы на диске не меняются.',
+    chooseDrop: 'или перетащите папку в окно',
     chooseButton: 'Выбрать папку',
     notFound: 'Музыка не найдена',
     notFoundText: p({
@@ -52,5 +61,14 @@ export const library: typeof En = {
     back: 'Библиотека: назад',
     playAlbum: 'Слушать открытый альбом',
     enqueueAlbum: 'Открытый альбом в очередь',
+    playArtist: 'Слушать открытого исполнителя',
+    shuffleArtist: 'Перемешать открытого исполнителя',
+    enqueueArtist: 'Открытого исполнителя в очередь',
+    artistRadio: 'Радио по открытому исполнителю',
+    artistKw: 'исполнитель дискография все альбомы',
+    cardSize: 'Обложки альбомов: {size}',
+    cardSizeKw: 'сетка альбомов размер обложек мелкие средние крупные карточки',
+    sortAlbums: 'Сортировка альбомов: {by}',
+    sortAlbumsKw: 'порядок сетка альбомов год добавлены прослушивания название',
   },
 };

@@ -11,7 +11,7 @@ import { STYLES } from './styles';
 import { tokenBlock as block, tokensCss as css } from './testTokens';
 
 const COLOR_TOKENS = [
-  'bg', 's1', 's2', 's3', 'line', 'line2', 'tx', 'mu', 'acc', 'acc-ink', 'acc-fg', 'acc2', 'sel',
+  'bg', 's1', 's2', 's3', 'line', 'line2', 'tx', 'mu', 'acc', 'acc-ink', 'acc-fg', 'acc-gfx', 'acc2', 'sel',
   'bdg-bg', 'bdg-ink', 'bdg-bd', 'btn-bd', 'vu1', 'vu2', 'vu3',
   'cv1', 'cv1i', 'cv2', 'cv2i', 'cv3', 'cv3i', 'cv4', 'cv4i', 'ov',
 ] as const;
@@ -32,7 +32,8 @@ function checks(t: Record<string, string>): Check[] {
   const play = contrast(t.acc, t.s1) >= contrast(t['btn-bd'], t.s1) ? 'acc' : 'btn-bd';
   add(play, 's1', 3, 'play button (acc fill or btn-bd border) on s1');
   add('acc-fg', 's3', 3, 'acc-fg icon on s3 (hover)');
-  for (const k of ['vu1', 'vu2', 'vu3', 'acc2']) add(k, 's1', 3);
+  for (const k of ['vu1', 'vu2', 'vu3', 'acc2', 'acc-gfx']) add(k, 's1', 3);
+  add('acc-gfx', 'bg', 3, 'acc-gfx (waveform / spectrum / EQ fill) on bg');
   for (const n of [1, 2, 3, 4]) add(`cv${n}i`, `cv${n}`, 3, `cover placeholder text cv${n}i on cv${n}`);
   return c;
 }

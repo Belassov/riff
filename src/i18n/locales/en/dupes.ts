@@ -20,6 +20,8 @@ export const dupes = {
   copyCount: p({ one: '{n} copy', other: '{n} copies' }),
   footNote: 'Riff never deletes or changes files; it only shows them and edits playlists',
   best: 'best',
+  /** Why the best copy wins, under the «best» mark (short). */
+  why: { quality: 'higher quality', size: 'larger file' },
   bestHint: 'Best copy: lossless beats lossy, then bit depth / sample rate, then bitrate',
   reveal: 'Show in Explorer',
   /** "in 3 playlists" (lowercase, mid-sentence). */

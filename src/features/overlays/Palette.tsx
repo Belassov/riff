@@ -3,19 +3,19 @@
  * via pre-built indexes (src/lib/searchIndex.ts). Enter = open/jump, Shift+Enter = play, Ctrl+Enter = queue.
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import type { TrackId } from '@/api/types';
+import type { Track, TrackId } from '@/api/types';
 import * as A from '@/actions';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
 import { commandGroupLabel, commandTitle, getCommand, keysFor, prettyCombo, runCommand, type Command } from '@/commands/registry';
 import { t as tr, useT, type Key } from '@/i18n';
-import { formatTime, tracksWord } from '@/lib/format';
+import { formatBadge, formatTime, tracksWord } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
 import { normalize } from '@/lib/searchIndex';
 import { useSettings } from '@/store/settings';
 import { closeOverlay, useUi } from '@/store/ui';
-import { commandIndex, libraryIndexes, playlistIndex } from './searchData';
+import { commandIndex, genreIndex, libraryIndexes, playlistIndex } from './searchData';
 import { spotifyPaletteItems, usePaletteSpotify, useSpotifyPaletteSearch } from '@/features/spotify/palette';
 import { isSmartRule } from '@/features/smart/evaluate';
 import { OverlayFrame } from './shared';
@@ -30,15 +30,21 @@ interface Item {
   thumb: { kind: 'cover'; coverKey: string | null; artist: string; album: string } | { kind: 'icon'; icon: IconName } | { kind: 'glyph'; text: string };
   run: (m: Mods) => void;
 }
-type GroupId = 'recent' | 'commands' | 'tracks' | 'albums' | 'artists' | 'playlists' | 'spotify';
+type GroupId = 'recent' | 'commands' | 'tracks' | 'albums' | 'artists' | 'genres' | 'playlists' | 'spotify';
 interface Group { id: GroupId; items: Item[] }
 const GROUP_LABEL = {
   recent: 'overlays.palette.group.recent', commands: 'overlays.palette.group.commands', tracks: 'overlays.palette.group.tracks', albums: 'overlays.palette.group.albums',
-  artists: 'overlays.palette.group.artists', playlists: 'overlays.palette.group.playlists', spotify: 'overlays.palette.group.spotify',
+  artists: 'overlays.palette.group.artists', genres: 'overlays.palette.group.genres', playlists: 'overlays.palette.group.playlists', spotify: 'overlays.palette.group.spotify',
 } satisfies Record<GroupId, Key>;
 
 const GROUP_ICON: Record<Command['group'], IconName> = {
   playback: 'play', navigation: 'search', playlist: 'music', view: 'layout', sound: 'eq', library: 'folder', app: 'settings',
+};
+/** Commands whose own icon is clearer than their group's (the header and transport use the same glyphs). */
+const COMMAND_ICON: Record<string, IconName> = {
+  'nav.goToPlaying': 'target', 'view.mini': 'mini', 'view.layout': 'layout', 'view.eq': 'eq', 'view.settings': 'settings', 'view.hotkeys': 'keyboard',
+  'view.library': 'folder', 'view.playlists': 'music', 'player.togglePlay': 'play', 'player.next': 'next', 'player.prev': 'prev', 'player.shuffle': 'shuffle',
+  'player.repeat': 'repeat', 'player.mute': 'volMute', 'player.volUp': 'volHigh', 'player.volDown': 'volLow', 'player.stopAfter': 'timer', 'playlist.undo': 'undo',
 };
 /** Commands shown with an empty query (brief §3.8). */
 // (styles are one step away in «Оформление» — three of eight of them used to take three rows here)
@@ -46,6 +52,8 @@ const DEFAULT_COMMANDS = ['nav.goToPlaying', 'view.eq', 'view.mini', 'view.layou
 
 const close = () => closeOverlay();
 const TRACKS_SHOWN = 6;
+/** Track hits looked at before the six rows are picked (artist-exact queries reorder inside it). */
+const TRACK_POOL = 120;
 
 function playlistFor(trackId: TrackId) {
   const { activePlaylistId } = useUi.getState();
@@ -55,10 +63,10 @@ function playlistFor(trackId: TrackId) {
   return pls.byId('all') ?? pls.list.find((p) => p.kind === 'auto' && p.rule === 'all');
 }
 
-function trackItem(id: TrackId): Item | null {
+function trackItem(id: TrackId, edition?: string): Item | null {
   const t = useLibrary.getState().tracks.get(id); if (!t) return null;
   return {
-    key: `t${id}`, primary: t.title, secondary: `${t.artist} — ${t.album}`, right: formatTime(t.duration),
+    key: `t${id}`, primary: t.title, secondary: `${t.artist} — ${t.album}${edition ? ` · ${edition}` : ''}`, right: formatTime(t.duration),
     thumb: { kind: 'cover', coverKey: t.coverKey, artist: t.artist, album: t.album },
     run: ({ shift, ctrl }) => {
       close();
@@ -74,11 +82,38 @@ function trackItem(id: TrackId): Item | null {
   };
 }
 
+const folderOf = (path: string) => path.split(/[\\/]/).slice(-2, -1)[0] ?? '';
+
+/**
+ * Hits of an exact artist query read best by popularity, then in album / track order (the raw order is "shorter title
+ * first", i.e. arbitrary). Other hits keep their score order after them.
+ */
+function orderForArtist(hits: Array<{ item: Track }>, nq: string): Track[] {
+  const own: Track[] = [], rest: Track[] = [];
+  for (const h of hits) (normalize(h.item.artist) === nq ? own : rest).push(h.item);
+  if (!own.length) return rest;
+  own.sort((a, b) => b.playCount - a.playCount || (a.year ?? 0) - (b.year ?? 0) || a.album.localeCompare(b.album) || (a.discNo ?? 0) - (b.discNo ?? 0) || (a.trackNo ?? 0) - (b.trackNo ?? 0));
+  return [...own, ...rest];
+}
+
+/** Several editions of one recording show identical lines → add what tells them apart (format, year, folder). */
+function editionHints(ts: Track[]): Map<TrackId, string> {
+  const out = new Map<TrackId, string>(), groups = new Map<string, Track[]>();
+  for (const t of ts) { const k = `${normalize(t.title)}|${normalize(t.artist)}|${normalize(t.album)}`; const g = groups.get(k); if (g) g.push(t); else groups.set(k, [t]); }
+  const pieces: Array<(t: Track) => string> = [(t) => formatBadge(t), (t) => (t.year ? String(t.year) : ''), (t) => folderOf(t.path)];
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const pick = pieces.find((p) => new Set(g.map(p)).size === g.length);
+    for (const t of g) out.set(t.id, pick ? pick(t) : pieces.map((p) => p(t)).filter(Boolean).join(' · '));
+  }
+  return out;
+}
+
 function commandItem(c: Command): Item {
   const k = keysFor(c)[0];
   return {
     key: `c:${c.id}`, primary: commandTitle(c), secondary: commandGroupLabel(c.group), right: k ? prettyCombo(k) : '',
-    thumb: { kind: 'icon', icon: GROUP_ICON[c.group] ?? 'settings' },
+    thumb: { kind: 'icon', icon: c.id === 'view.toggleMode' ? (document.documentElement.dataset.mode === 'light' ? 'moon' : 'sun') : COMMAND_ICON[c.id] ?? GROUP_ICON[c.group] ?? 'settings' },
     run: () => { close(); runCommand(c.id); },
   };
 }
@@ -103,17 +138,22 @@ function buildGroups(query: string): Group[] {
   }
   const ix = libraryIndexes();
   // One hit more than shown tells us there is more: the last row then opens «Все треки» filtered by the query.
-  const trackHits = ix.tracks.search(q, TRACKS_SHOWN + 1);
-  const tracks = trackHits.slice(0, TRACKS_SHOWN).map((h) => trackItem(h.item.id)).filter((x): x is Item => !!x);
+  const nq = normalize(q);
+  const trackHits = ix.tracks.search(q, TRACK_POOL);
+  const artistHits = ix.artists.search(q, 3);
+  // An exact artist query reads best by popularity / album order; the reorder looks at the whole pool, six rows are drawn.
+  const ordered = artistHits[0] && normalize(artistHits[0].item.name) === nq ? orderForArtist(trackHits, nq) : trackHits.map((h) => h.item);
+  const shown = ordered.slice(0, TRACKS_SHOWN), hints = editionHints(shown);
+  const tracks = shown.map((tk) => trackItem(tk.id, hints.get(tk.id))).filter((x): x is Item => !!x);
   const all = usePlaylists.getState().byId('all') ?? usePlaylists.getState().list.find((p) => p.kind === 'auto' && p.rule === 'all');
-  if (trackHits.length > TRACKS_SHOWN && all) {
+  if (ordered.length > TRACKS_SHOWN && all) {
     tracks.push({
       key: 't:all', primary: tr('overlays.palette.allTracks', { q }), secondary: tr('overlays.palette.opensFiltered', { name: all.name }), right: '',
       thumb: { kind: 'icon', icon: 'search' },
       run: () => { close(); useUi.setState((s) => ({ filter: { ...s.filter, [all.id]: q } })); A.openPlaylist(all.id); },
     });
   }
-  const albumHits = ix.albums.search(q, 4), artistHits = ix.artists.search(q, 3), playlistHits = playlistIndex().search(q, 4);
+  const albumHits = ix.albums.search(q, 4), genreHits = genreIndex().search(q, 2), playlistHits = playlistIndex().search(q, 4);
   const albums: Item[] = albumHits.map(({ item: a }) => ({
     key: `a${a.id}`, primary: a.title, secondary: a.year ? tr('overlays.palette.albumYear', { artist: a.artist, year: String(a.year) }) : tr('overlays.palette.album', { artist: a.artist }), right: tracksWord(a.trackIds.length),
     thumb: { kind: 'cover', coverKey: a.coverKey, artist: a.artist, album: a.title },
@@ -135,6 +175,16 @@ function buildGroups(query: string): Group[] {
       else { useSettings.getState().set({ view: 'library' }); useUi.setState({ library: { artist: ar.name, albumId: null } }); }
     },
   }));
+  const genres: Item[] = genreHits.map(({ item: g }) => ({
+    key: `g:${g.name}`, primary: g.name, secondary: tr('overlays.palette.genre'), right: tracksWord(g.ids.length),
+    thumb: { kind: 'glyph', text: g.name.slice(0, 1) },
+    run: ({ shift, ctrl }) => {
+      close();
+      if (ctrl) void A.enqueue(g.ids);
+      else if (shift) void A.playTracks(g.ids, 0, `genre:${g.name}`, g.name);
+      else if (all) { useUi.setState((s) => ({ filter: { ...s.filter, [all.id]: g.name } })); A.openPlaylist(all.id); }
+    },
+  }));
   const playlists: Item[] = playlistHits.map(({ item: p }) => ({
     key: `p:${p.id}`, primary: p.name, secondary: p.kind !== 'auto' ? tr('overlays.palette.playlist') : isSmartRule(p.rule) ? tr('overlays.palette.smartPlaylist') : tr('overlays.palette.autoPlaylist'), right: tracksWord(resolvePlaylistIds(p).length),
     thumb: { kind: 'cover', coverKey: null, artist: '', album: p.name },
@@ -151,11 +201,10 @@ function buildGroups(query: string): Group[] {
     .sort((a, b) => Math.round(b.score / 2) - Math.round(a.score / 2) || a.index - b.index);
   const commands = commandHits.map((h) => h.item).map(commandItem);
   const groups = [
-    { id: 'tracks' as const, items: tracks }, { id: 'albums' as const, items: albums }, { id: 'artists' as const, items: artists },
+    { id: 'tracks' as const, items: tracks }, { id: 'albums' as const, items: albums }, { id: 'artists' as const, items: artists }, { id: 'genres' as const, items: genres },
     { id: 'playlists' as const, items: playlists }, { id: 'spotify' as const, items: useSettings.getState().spotifyEnabled ? spotifyPaletteItems(q) : [] }, { id: 'commands' as const, items: commands },
   ].filter((g) => g.items.length);
   // A whole artist/album/playlist name typed exactly («кино») → that group goes first; otherwise fixed order.
-  const nq = normalize(q);
   const exact = groups.findIndex((g) => g.id !== 'tracks' && g.id !== 'commands' && normalize(g.items[0].primary) === nq);
   if (exact > 0) groups.unshift(...groups.splice(exact, 1));
   else if (exact < 0) {

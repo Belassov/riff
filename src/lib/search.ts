@@ -22,11 +22,11 @@ export function queryTokens(q: string): string[] {
 
 const hayCache = new WeakMap<Track, string>();
 const SEP = String.fromCharCode(1);
-/** Normalized haystack over artist / title / album / year (fields separated by U+0001). */
+/** Normalized haystack over artist / title / album / year / genre (fields separated by U+0001; new fields go last). */
 export function trackHay(t: Track): string {
   let h = hayCache.get(t);
   if (h === undefined) {
-    h = [normalize(t.artist), normalize(t.title), normalize(t.album), t.year ?? ''].join(SEP);
+    h = [normalize(t.artist), normalize(t.title), normalize(t.album), t.year ?? '', normalize(t.genre)].join(SEP);
     hayCache.set(t, h);
   }
   return h;

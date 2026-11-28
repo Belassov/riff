@@ -3,4 +3,4 @@
 .lang-select{position:relative;height:36px;min-width:0}
 .lang-select select{flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;color:var(--tx);font-size:13px;appearance:none;cursor:pointer;padding-right:4px;text-overflow:ellipsis}
 .lang-select select option{background:var(--s1);color:var(--tx)}
-.lang-select.compact{height:32px;width:220px;max-width:100%}
+.lang-select.compact{height:32px;width:auto;min-width:min(280px,100%);max-width:100%}

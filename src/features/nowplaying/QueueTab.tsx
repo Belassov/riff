@@ -20,11 +20,12 @@ import { runCommand } from '@/commands/registry';
 import { Icon } from '@/components/Icon';
 import { useT } from '@/i18n';
 import { useDropTarget } from '@/lib/dnd';
-import { formatTime } from '@/lib/format';
+import { artistTitle, formatTime } from '@/lib/format';
 import { glide, motionOn } from '@/lib/motion';
 import { getTrack, useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { useUi } from '@/store/ui';
+import { usePlayFail } from '@/features/transport/playerErrors';
 import { clearQueue, insertIntoQueue, playQueueItem, removeQueueItem } from './queueActions';
 import { isNoopGap, moveToGap } from './reorder';
 import { nextNote, upNextContext, upNextIndices } from './upNext';
@@ -184,7 +185,7 @@ export function QueueTab() {
     const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : (() => { const r = listRef.current!.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + i * QROW_H + QROW_H - 6) }; })();
     const still = () => { const now = usePlayer.getState().queue; return now[i] === id ? i : now.indexOf(id); };
     useUi.setState({ menu: {
-      kind: 'custom', ...at, title: trk ? `${trk.artist} — ${trk.title}` : t('player.queue.title'),
+      kind: 'custom', ...at, title: trk ? artistTitle(trk) : t('player.queue.title'),
       items: [
         { label: t('player.queue.playNow'), hint: 'Enter', run: () => { const j = still(); if (j >= 0) void playQueueItem(j); } },
         ...(i > 0 ? [{ label: t('player.queue.toFront'), run: () => { const j = still(); if (j > 0) void api.setQueue(moveToGap(usePlayer.getState().queue, j, 0)); } }] : []),
@@ -246,7 +247,7 @@ const QueueRow = memo(function QueueRow({ rowKey, index, top, trackId, dragging,
     >
       <span className="np-qno mono">{index + 1}</span>
       <div className="np-qtext">
-        <div className="np-qtitle ellipsis">{trk?.title ?? '—'}</div>
+        <div className="np-qtitle ellipsis"><Unplayable id={trackId} missing={trk?.missing} />{trk ? trk.title || artistTitle(trk) : '—'}</div>
         <div className="np-qartist ellipsis">{trk?.artist ?? ''}</div>
       </div>
       <span className="np-qdur mono">{trk ? formatTime(trk.duration) : ''}</span>
@@ -279,8 +280,17 @@ const UpNextRow = memo(function UpNextRow({ trackId, index }: { trackId: TrackId
   const play = () => void api.playUpNext(index, trackId);
   return (
     <div className="np-nrow" data-upnext={index} onDoubleClick={play} title={t('player.queue.upNextTip')}>
-      <div className="ellipsis">{trk ? `${trk.artist} — ${trk.title}` : '—'}</div>
+      <div className="ellipsis"><Unplayable id={trackId} missing={trk?.missing} />{trk ? artistTitle(trk) : '—'}</div>
       <span className="mono">{trk ? formatTime(trk.duration) : ''}</span>
     </div>
   );
+});
+
+/** ⚠ before a track that cannot play — file missing at the last scan or failed in this session (same mark as the table). */
+const Unplayable = memo(function Unplayable({ id, missing }: { id: TrackId; missing: boolean | undefined }) {
+  const t = useT();
+  const failed = usePlayFail((s) => s.ids[id]);
+  const why = failed ?? (missing ? t('player.errors.fileNotFound') : undefined);
+  if (!why) return null;
+  return <span className="np-warn" title={why} aria-label={why}><Icon name="warning" size={12} /></span>;
 });

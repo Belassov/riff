@@ -27,11 +27,12 @@ import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { useWindowWidth } from '@/hooks/useLayout';
 import { useT, type Key } from '@/i18n';
-import { formatTech, formatTime } from '@/lib/format';
+import { artistTitle, formatTech, formatTime } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
-import { toast, useUi } from '@/store/ui';
+import { useUi } from '@/store/ui';
+import { openAlbum, openArtist } from '@/actions';
 import { addCurrentToPlaylist } from '@/features/listening/actions';
 import { Viz } from '@/features/nowplaying/Viz';
 import { PlayControls } from '@/features/transport/Controls';
@@ -39,6 +40,7 @@ import { TimeText } from '@/features/transport/TimeText';
 import { Volume } from '@/features/transport/Volume';
 import { volumeBy, volumeText, wheelVolume } from '@/features/transport/volumeStep';
 import { Waveform } from '@/features/transport/Waveform';
+import { LoveButton } from '@/features/transport/LoveButton';
 import '@/features/transport/transport.css';
 import { useContextName } from '@/features/nowplaying/contextName';
 import { nextNote, type NextNote } from '@/features/nowplaying/upNext';
@@ -180,16 +182,10 @@ export function NowPlayingFull() {
 const TrackActions = memo(function TrackActions() {
   const t = useT();
   const id = usePlayer((s) => s.trackId);
-  const loved = useLibrary((s) => (id != null ? !!s.tracks.get(id)?.loved : false));
   if (id == null || id < 0) return null; // nothing playing / Spotify track (no library row)
-  const love = () => {
-    void api.setLoved(id, !loved).then(() => toast(loved ? t('overlays.menu.unloved') : t('overlays.menu.lovedOne')));
-  };
   return (
     <div className="npf-acts">
-      <button className={`icon-btn npf-love ${loved ? 'on' : ''}`} aria-pressed={loved} title={loved ? t('overlays.menu.unlove') : t('overlays.menu.love')} onClick={love}>
-        <Icon name={loved ? 'heartFill' : 'heart'} />
-      </button>
+      <LoveButton className="npf-love" />
       <button className="icon-btn" title={t('overlays.menu.addToPlaylist')} aria-label={t('overlays.menu.addToPlaylist')}
         onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); addCurrentToPlaylist({ x: r.left, y: r.top }); }}>
         <Icon name="plus" />
@@ -256,8 +252,18 @@ const Meta = memo(function Meta({ t: trk }: { t: Track }) {
     <div className="npf-meta" key={trk.id}>
       <div className={`label npf-kicker ${status === 'playing' ? 'on' : ''}`}>{t(STATUS[status])}{source ? ` · ${source}` : ''}</div>
       <div className="npf-title" title={trk.title}>{trk.title}</div>
-      <div className="npf-artist ellipsis" title={trk.artist}>{trk.artist}</div>
-      <div className="npf-album ellipsis" title={trk.album}>{trk.album}{trk.year ? ` · ${trk.year}` : ''}</div>
+      {/* artist → artist page, album → album page; leaving fullscreen on the way (round 6 #2) */}
+      {trk.artist ? (
+        <button className="npf-artist np-link" data-artist-link title={t('player.transport.artistTip', { name: trk.artist })}
+          onClick={() => { closeNpFull(); openArtist(trk.artist); }}>{trk.artist}</button>
+      ) : <div className="npf-artist" />}
+      <div className="npf-album npf-album-line">
+        {trk.albumId > 0 && trk.album ? (
+          <button className="np-link npf-album-link" data-album-link title={t('player.transport.albumTip', { name: trk.album })}
+            onClick={() => { closeNpFull(); openAlbum(trk.albumId); }}>{trk.album}</button>
+        ) : <span className="ellipsis">{trk.album}</span>}
+        {trk.year ? <span className="npf-year"> · {trk.year}</span> : null}
+      </div>
       <div className="npf-tech mono ellipsis">{formatTech(trk)}</div>
     </div>
   );
@@ -284,7 +290,7 @@ const NextRow = memo(function NextRow({ id }: { id: TrackId }) {
   const t = useLibrary((s) => s.tracks.get(id));
   return (
     <div className="npf-next-row">
-      <span className="ellipsis">{t ? <><b>{t.title}</b> — {t.artist}</> : '—'}</span>
+      <span className="ellipsis">{t ? <><b>{t.title || artistTitle(t)}</b>{t.artist ? ` — ${t.artist}` : ''}</> : '—'}</span>
       <span className="mono">{t ? formatTime(t.duration) : ''}</span>
     </div>
   );

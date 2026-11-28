@@ -35,14 +35,19 @@ describe('playback errors → user', () => {
     expect(errorKind({ lastError: 'x', lastErrorKind: 'network' })).toBe('network');
   });
 
-  it('a missing file: one toast with «Показать в Проводнике», the row is marked, the same state is not repeated', () => {
+  it('a missing file: one toast with «Потерянные файлы» (not «Показать в Проводнике»), the row is marked, the same state is not repeated', () => {
     push({ lastError: 'Файл не найден', lastErrorKind: 'fileNotFound', lastErrorTrackId: 7, lastErrorPath: 'E:\\music\\a\\gone.flac' });
     expect(toasts()).toEqual(['Файл не найден: gone.flac']);
-    expect(useUi.getState().toasts[0].action?.label).toBe('Показать в Проводнике');
+    expect(useUi.getState().toasts[0].action?.label).toBe('Потерянные файлы');
     expect(usePlayFail.getState().ids[7]).toBe('Файл не найден');
     push({ volume: 0.3 }); // another state event carrying the same error
     expect(toasts()).toHaveLength(1);
     expect(useDeviceError.getState().error).toBeNull();
+  });
+
+  it('a damaged file keeps «Показать в Проводнике»', () => {
+    push({ lastError: 'Файл повреждён', lastErrorKind: 'decode', lastErrorTrackId: 8, lastErrorPath: 'E:\\music\\a\\bad.flac' });
+    expect(useUi.getState().toasts[0].action?.label).toBe('Показать в Проводнике');
   });
 
   it('several tracks failing in a row are coalesced into one summary', () => {

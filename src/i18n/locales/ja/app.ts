@@ -56,6 +56,7 @@ export const app = {
     mono: 'ほぼモノクロの電子ペーパー風：余計なものがありません',
   },
   toast: {
+    noArtistPage: 'ライブラリに「{name}」のアーティストページがありません',
     stopAfterOn: 'この曲のあとで停止します',
     stopAfterOff: '現在の曲で停止：オフ',
     undone: '元に戻しました：{label}',

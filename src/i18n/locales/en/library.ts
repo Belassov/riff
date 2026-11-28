@@ -26,6 +26,14 @@ export const library = {
     gridLabel: 'Tracks of “{title}”',
     disc: 'Disc {n}',
   },
+  artistPage: {
+    label: 'Artist',
+    moreTitle: 'More: play next, artist radio, add to playlist',
+  },
+  menu: { goToArtist: 'Go to artist', artistRadio: 'Artist radio' },
+  sort: { label: 'Sort albums', button: 'Sort: {by}', artist: 'Artist', year: 'Year', added: 'Recently added', plays: 'Most played', title: 'Title' },
+  cards: { label: 'Album covers', s: 'Small', m: 'Medium', l: 'Large' },
+  toast: { artistRadio: 'Artist radio: {artist} · {tracks}', cards: 'Album covers: {size}', sort: 'Albums: {by}' },
   empty: {
     scanning: 'Scanning library',
     phaseWalking: 'Finding files',
@@ -35,6 +43,7 @@ export const library = {
     progressOf: '{phase} · {done} of {total}',
     chooseTitle: 'Choose a music folder',
     chooseText: 'Riff will index it and watch for changes. Files on disk are never modified.',
+    chooseDrop: 'or drag a folder into the window',
     chooseButton: 'Choose folder',
     notFound: 'No music found',
     /** `n` is 1 for a single folder, 2 otherwise (grammar only); `list` = «“D:\Music”, “E:\Audio”». */
@@ -52,5 +61,14 @@ export const library = {
     back: 'Library: back',
     playAlbum: 'Play open album',
     enqueueAlbum: 'Add open album to queue',
+    playArtist: 'Play open artist',
+    shuffleArtist: 'Shuffle open artist',
+    enqueueArtist: 'Add open artist to queue',
+    artistRadio: 'Artist radio (open artist)',
+    artistKw: 'artist discography all albums',
+    cardSize: 'Album covers: {size}',
+    cardSizeKw: 'album grid cover size small medium large cards',
+    sortAlbums: 'Sort albums: {by}',
+    sortAlbumsKw: 'album grid order year added played name',
   },
 };

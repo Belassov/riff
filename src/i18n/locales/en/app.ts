@@ -57,6 +57,7 @@ export const app = {
     mono: 'Near-monochrome, like e-ink: nothing distracts',
   },
   toast: {
+    noArtistPage: 'No artist page for «{name}» in the library',
     stopAfterOn: 'Will stop after this track',
     stopAfterOff: 'Stop after current: off',
     undone: 'Undone: {label}',

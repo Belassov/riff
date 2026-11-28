@@ -6,7 +6,7 @@ export const smart: typeof En = {
   name: 'Название',
   namePlaceholder: 'Например: Ещё не слушал',
   templates: 'Шаблоны',
-  tpl: { unheard: 'Ещё не слушал: 0 прослушиваний', unheardName: 'Ещё не слушал', hires: 'Hi-Res', lovedYear: 'Любимое за год' },
+  tpl: { unheard: 'Ещё не слушал: 0 прослушиваний', unheardName: 'Ещё не слушал', hires: 'Hi-Res', lovedYear: 'Любимое за год', recent: 'Недавно слушал: 30 дней', recentName: 'Недавно слушал' },
   conditions: 'Условия',
   matchLabel: 'Как сочетать условия',
   matchAll: 'Все условия',
@@ -62,5 +62,7 @@ export const smart: typeof En = {
     newKw: 'smart правила условия авто фильтр конструктор',
     editRules: 'Изменить правила умного плейлиста…',
     editRulesKw: 'smart условия конструктор',
+    recent: 'Недавно слушал (умный плейлист)',
+    recentKw: 'история последние прослушанные вчера недавно слушал',
   },
 };

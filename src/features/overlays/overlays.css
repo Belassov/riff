@@ -98,15 +98,15 @@
 .eq-grid i{display:block;height:1px;background:var(--line)}
 .eq-grid i.mid{background:var(--line2)}
 .eq-curve{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-.eq-curve-fill{fill:var(--acc);opacity:.16}
-.eq-curve-line{fill:none;stroke:var(--acc);stroke-width:2;vector-effect:non-scaling-stroke}
+.eq-curve-fill{fill:var(--acc-gfx);opacity:.16}
+.eq-curve-line{fill:none;stroke:var(--acc-gfx);stroke-width:2;vector-effect:non-scaling-stroke}
 .eq-sliders{position:absolute;inset:0;display:flex}
 .eq-slider{flex:1;min-width:0;position:relative;cursor:ns-resize;touch-action:none;outline:none;border-radius:var(--r)}
 .eq-preamp .eq-slider{flex:none;width:100%;height:240px}
 .eq-slider:focus-visible{box-shadow:inset 0 0 0 1px var(--line2)}
 .eq-track{position:absolute;left:50%;top:0;bottom:0;width:4px;margin-left:-2px;background:var(--s3);border-radius:2px}
-.eq-fill{position:absolute;left:50%;width:4px;margin-left:-2px;background:var(--acc)}
-.eq-knob{position:absolute;left:50%;width:28px;height:12px;margin:-6px 0 0 -14px;background:var(--acc);border-radius:var(--r);box-shadow:0 0 0 2px var(--s1)}
+.eq-fill{position:absolute;left:50%;width:4px;margin-left:-2px;background:var(--acc-gfx)}
+.eq-knob{position:absolute;left:50%;width:28px;height:12px;margin:-6px 0 0 -14px;background:var(--acc-gfx);border-radius:var(--r);box-shadow:0 0 0 2px var(--s1)}
 .eq-slider:focus-visible .eq-knob{box-shadow:0 0 0 2px var(--s1),0 0 0 3px var(--tx)}
 .eq-slider.neutral .eq-fill,.eq-slider.neutral .eq-knob{background:var(--tx)}
 /* knob/fill spring to a new value (double-click reset, preset change); no lag while dragging (:active) */
@@ -208,7 +208,7 @@
 .set-scan-line{display:flex;justify-content:space-between;font-size:11px;color:var(--tx)}
 .set-bar{height:4px;background:var(--s3);border-radius:2px;overflow:hidden;flex:1;min-width:0}
 .set-bar i{display:block;height:100%;background:var(--tx)}
-.set-scan .set-bar i{background:var(--acc)}
+.set-scan .set-bar i{background:var(--acc-gfx)}
 /* no fraction to show (preparing / curve pass): a full bar that breathes */
 .set-bar.busy i{animation:setBarBusy 1.1s var(--ease-in-out) infinite alternate}
 @keyframes setBarBusy{from{opacity:.3}to{opacity:1}}
@@ -321,6 +321,8 @@ button.set-group-t:hover{color:var(--acc-fg)}
 .cm-hint{flex:none;font-size:11px;color:var(--mu)}
 .cm-mark{flex:none;font-size:11px;color:var(--acc-fg)}
 .cm-sep{height:1px;background:var(--line);margin:4px 0;flex:none}
+/* type-to-filter field on top of a submenu («Добавить в плейлист») */
+.cm-filter{height:32px;flex:none;margin:0 0 4px}
 .cm-scroll+.cm-item{margin-top:2px;border-top:1px solid var(--line);border-radius:0 0 var(--r) var(--r)}
 
 /* ---------- dialogs ---------- */

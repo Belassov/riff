@@ -1,15 +1,13 @@
-/* Settings → «Наушники» (tokens only; one accent = the primary «Включить» button). */
+/* Settings → «Наушники» (tokens only; the card holds profile + on/off). */
 .hp-dim{opacity:.5}
-.hp-suggest{display:flex;flex-direction:column;gap:12px;padding:14px;border:1px solid var(--line2);border-radius:var(--r2);background:var(--s2);animation:riffPopIn var(--dur-3) var(--ease-out) both}
-.hp-suggest-text{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--mu);line-height:1.45;text-wrap:pretty}
-.hp-suggest-text b{color:var(--tx);font-size:14px;font-weight:600}
-.hp-suggest .btn-primary{align-self:flex-start;max-width:100%;height:auto;min-height:38px;padding-top:7px;padding-bottom:7px;white-space:normal;text-align:left}
 
 .hp-card{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r);background:var(--s2)}
 .hp-card-main{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 12px;min-height:52px;color:var(--mu)}
 .hp-card-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .hp-card-name{font-size:14px;font-weight:600;color:var(--tx)}
 .hp-card-meta{font-size:11px}
+.hp-card-sw{flex:none;display:flex;align-items:center;padding:0 4px 0 6px}
+.hp-card-hint{padding:0 12px 10px 42px;font-size:12px;line-height:1.45;color:var(--mu);text-wrap:pretty}
 .hp-filters{margin:0;padding:8px 12px 10px 32px;border-top:1px solid var(--line);font-size:11.5px;color:var(--mu);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 16px}
 
 .hp-ab{display:flex;align-items:center;gap:12px;min-height:44px;transition:opacity var(--dur-2) var(--ease-out)}

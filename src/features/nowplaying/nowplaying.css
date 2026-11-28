@@ -10,6 +10,15 @@
 .np-meta{display:flex;flex-direction:column;gap:3px;min-width:0}
 .np-title{font-weight:700;font-size:16px}
 .np-sub{font-size:13px;color:var(--mu)}
+.np-sub-links{display:flex;min-width:0;white-space:nowrap}
+.np-sub-artist{flex:0 1 auto}
+.np-sub-album{flex:0 2 auto}
+.np-sub-sep{flex:none;white-space:pre}
+.np-title-line{display:flex;align-items:center;gap:4px;min-width:0}
+.np-title-line .np-title{flex:1;min-width:0}
+.np-love{flex:none;width:28px;height:24px;margin-right:-6px}
+/* ⚠ on queue / «Далее» rows whose file is missing or failed to play (QueueTab `Unplayable`, like `.c-warn` in the table) */
+.np-warn{display:inline-flex;vertical-align:-2px;margin-right:5px;color:var(--acc-fg)}
 .np-tech{font-size:11px;color:var(--mu);margin-top:3px}
 
 .np-viz{height:72px;display:flex;gap:10px}
@@ -68,8 +77,8 @@
 .np-eq-slider{position:relative;width:100%;flex:1;cursor:ns-resize;touch-action:none}
 .np-eq-track{position:absolute;left:50%;top:0;bottom:0;width:3px;margin-left:-1.5px;background:var(--s3);border-radius:2px}
 .np-eq-zero{position:absolute;left:0;right:0;top:50%;height:1px;background:var(--line2)}
-.np-eq-fill{position:absolute;left:50%;width:3px;margin-left:-1.5px;background:var(--acc)}
-.np-eq-knob{position:absolute;left:50%;width:16px;height:8px;margin:-4px 0 0 -8px;background:var(--acc);border-radius:var(--r);box-shadow:0 0 0 2px var(--s1)}
+.np-eq-fill{position:absolute;left:50%;width:3px;margin-left:-1.5px;background:var(--acc-gfx)}
+.np-eq-knob{position:absolute;left:50%;width:16px;height:8px;margin:-4px 0 0 -8px;background:var(--acc-gfx);border-radius:var(--r);box-shadow:0 0 0 2px var(--s1)}
 .np-eq-slider:hover .np-eq-knob{filter:brightness(1.1)}
 .np-eq-knob{transition:top var(--dur-3) var(--ease-spring),filter var(--dur-1)}
 .np-eq-fill{transition:top var(--dur-3) var(--ease-out),height var(--dur-3) var(--ease-out)}
