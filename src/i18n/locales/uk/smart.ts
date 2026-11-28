@@ -1,12 +1,12 @@
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { smart as En } from '../en/smart';
 
-export const smart: typeof En = {
+export const smart: PartialMessages<typeof En> = {
   title: { new: 'Розумний плейлист', rules: 'Правила плейлиста' },
   name: 'Назва',
   namePlaceholder: 'Наприклад: Непрослухані',
   templates: 'Шаблони',
-  tpl: { unheard: 'Непрослухані: 0 відтворень', unheardName: 'Непрослухані', hires: 'Hi-Res', lovedYear: 'Улюблені цього року' },
+  tpl: { unheard: 'Непрослухані: 0 відтворень', unheardName: 'Непрослухані', hires: 'Hi-Res', lovedYear: 'Улюблені цього року', recent: 'Нещодавно слухав: 30 днів', recentName: 'Нещодавно слухав' },
   conditions: 'Умови',
   matchLabel: 'Як поєднувати умови',
   matchAll: 'Усі умови',
@@ -62,5 +62,7 @@ export const smart: typeof En = {
     newKw: 'розумний правила умови авто фільтр конструктор smart rules conditions auto filter builder',
     editRules: 'Змінити правила розумного плейлиста…',
     editRulesKw: 'розумний умови конструктор smart conditions builder',
+    recent: 'Нещодавно слухав (розумний плейлист)',
+    recentKw: 'історія останні прослухані вчора recently played history',
   },
 };

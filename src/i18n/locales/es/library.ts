@@ -1,7 +1,8 @@
+import type { PartialMessages } from '../../types';
 import type { library as En } from '../en/library';
 import { pl } from './pl';
 
-export const library: typeof En = {
+export const library: PartialMessages<typeof En> = {
   artists: 'Artistas',
   allArtists: 'Todos los artistas',
   noArtist: 'Sin artista',
@@ -25,6 +26,14 @@ export const library: typeof En = {
     gridLabel: 'Pistas de «{title}»',
     disc: 'Disco {n}',
   },
+  artistPage: {
+    label: 'Artista',
+    moreTitle: 'Más: reproducir a continuación, radio del artista, añadir a una lista',
+  },
+  menu: { goToArtist: 'Ir al artista', artistRadio: 'Radio del artista' },
+  sort: { label: 'Ordenar álbumes', button: 'Orden: {by}', artist: 'Artista', year: 'Año', added: 'Añadidos recientemente', plays: 'Más escuchados', title: 'Título' },
+  cards: { label: 'Portadas de álbumes', s: 'Pequeñas', m: 'Medianas', l: 'Grandes' },
+  toast: { artistRadio: 'Radio del artista: {artist} · {tracks}', cards: 'Portadas de álbumes: {size}', sort: 'Álbumes: {by}' },
   empty: {
     scanning: 'Escaneando la biblioteca',
     phaseWalking: 'Buscando archivos',
@@ -50,5 +59,14 @@ export const library: typeof En = {
     back: 'Biblioteca: atrás',
     playAlbum: 'Reproducir el álbum abierto',
     enqueueAlbum: 'Añadir el álbum abierto a la cola',
+    playArtist: 'Escuchar el artista abierto',
+    shuffleArtist: 'Aleatorio del artista abierto',
+    enqueueArtist: 'Añadir el artista abierto a la cola',
+    artistRadio: 'Radio del artista abierto',
+    artistKw: 'artista discografía todos los álbumes artist discography',
+    cardSize: 'Portadas de álbumes: {size}',
+    cardSizeKw: 'cuadrícula álbumes tamaño portadas pequeñas medianas grandes album covers size',
+    sortAlbums: 'Ordenar álbumes: {by}',
+    sortAlbumsKw: 'orden cuadrícula álbumes año añadidos escuchados título sort albums',
   },
 };

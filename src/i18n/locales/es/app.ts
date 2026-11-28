@@ -1,7 +1,8 @@
+import type { PartialMessages } from '../../types';
 import type { app as En } from '../en/app';
 import { pl } from './pl';
 
-export const app: typeof En = {
+export const app: PartialMessages<typeof En> = {
   cmd: {
     togglePlay: 'Reproducir / pausar',
     next: 'Pista siguiente',
@@ -56,6 +57,7 @@ export const app: typeof En = {
     mono: 'Casi monocromo, como e-ink: nada distrae',
   },
   toast: {
+    noArtistPage: 'No hay página de artista para «{name}» en la biblioteca',
     stopAfterOn: 'Se detendrá tras esta pista',
     stopAfterOff: 'Detener tras la actual: desactivado',
     undone: 'Deshecho: {label}',

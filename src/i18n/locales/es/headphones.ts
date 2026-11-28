@@ -1,7 +1,8 @@
+import type { PartialMessages } from '../../types';
 import type { headphones as En } from '../en/headphones';
 import { pl } from './pl';
 
-export const headphones: typeof En = {
+export const headphones: PartialMessages<typeof En> = {
   ohm: 'Ohm',
   sec: { title: 'Corrección de auriculares', kw: 'auriculares respuesta en frecuencia eq autoeq headphones frequency response' },
   suggest: {

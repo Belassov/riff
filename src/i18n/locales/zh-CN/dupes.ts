@@ -1,8 +1,8 @@
 /** 命名空间 dupes：重复项、丢失的文件、音乐库工具。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { dupes as En } from '../en/dupes';
 
-export const dupes: typeof En = {
+export const dupes: PartialMessages<typeof En> = {
   title: '重复项',
   size: { gb: '{v} GB' },
   sameAlbum: '仅限同一专辑',

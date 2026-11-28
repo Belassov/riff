@@ -1,7 +1,7 @@
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { common as En } from '../en/common';
 
-export const common: typeof En = {
+export const common: PartialMessages<typeof En> = {
   count: {
     tracks: p({ one: '{n} трек', few: '{n} треки', many: '{n} треків', other: '{n} треку' }),
     tracksGen: p({ one: '{n} треку', few: '{n} треків', many: '{n} треків', other: '{n} треку' }),

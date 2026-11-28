@@ -1,7 +1,8 @@
 /** 命名空间 spotify：Spotify 视图、侧栏、账户页、命令。 */
+import type { PartialMessages } from '../../types';
 import type { spotify as En } from '../en/spotify';
 
-export const spotify: typeof En = {
+export const spotify: PartialMessages<typeof En> = {
   err: {
     notLoggedIn: 'Spotify：未登录',
     loginCancelled: '登录已取消',

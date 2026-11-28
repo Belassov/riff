@@ -1,7 +1,8 @@
 /** 命名空间 startup：启动错误界面和音频引擎提示条。 */
+import type { PartialMessages } from '../../types';
 import type { startup as En } from '../en/startup';
 
-export const startup: typeof En = {
+export const startup: PartialMessages<typeof En> = {
   kicker: 'Riff 未能启动',
   title: {
     database: '无法打开音乐库',

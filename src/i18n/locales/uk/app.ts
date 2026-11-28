@@ -1,7 +1,7 @@
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { app as En } from '../en/app';
 
-export const app: typeof En = {
+export const app: PartialMessages<typeof En> = {
   cmd: {
     togglePlay: 'Відтворення / пауза',
     next: 'Наступний трек',
@@ -56,6 +56,7 @@ export const app: typeof En = {
     mono: 'Майже монохром, як е-ink: ніщо не відволікає',
   },
   toast: {
+    noArtistPage: 'У бібліотеці немає сторінки виконавця «{name}»',
     stopAfterOn: 'Зупиниться після цього треку',
     stopAfterOff: 'Стоп після поточного: вимкнено',
     undone: 'Скасовано: {label}',

@@ -1,7 +1,8 @@
 /** 命名空间 sidebar。 */
+import type { PartialMessages } from '../../types';
 import type { sidebar as En } from '../en/sidebar';
 
-export const sidebar: typeof En = {
+export const sidebar: PartialMessages<typeof En> = {
   title: '播放列表',
   addTitle: '新建播放列表 (Ctrl N) 或智能播放列表',
   createMenu: '新建',

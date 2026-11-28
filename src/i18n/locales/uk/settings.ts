@@ -1,7 +1,7 @@
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { settings as En } from '../en/settings';
 
-export const settings: typeof En = {
+export const settings: PartialMessages<typeof En> = {
   adv: 'Додатково',
   tabs: {
     sound: 'Звук',
@@ -43,6 +43,7 @@ export const settings: typeof En = {
     customCovers: { label: 'Стилізовані обкладинки', kw: 'власні обкладинки custom covers own covers f2k' },
     npFull: { label: 'Повноекранний «Зараз грає»: живий фон, реакція на музику, годинник', kw: 'повний екран розмитий фон градієнт живий реакція музика ритм годинник fullscreen blurred cover gradient animated live background reaction music beat clock f11' },
     timeRemaining: { label: 'Залишок часу замість тривалості', kw: 'залишок час треку мінус remaining track time minus' },
+    albumCards: { label: 'Розмір обкладинок альбомів', kw: 'сітка альбомів картки обкладинки дрібні середні великі album covers size' },
     autoEq: { label: 'Авто-EQ: режим і сила', kw: 'авто eq за альбомом за плейлистом тональний баланс корекція auto eq per album per playlist tonal balance correction' },
     presets: { label: 'Пресети та смуги еквалайзера', kw: 'eq еквалайзер предпідсилення рівний рок пресет крива equalizer preamp flat rock preset curve' },
     whatsNew: { label: 'Що нового', kw: 'версія оновлення зміни список змін version update changes changelog' },

@@ -1,7 +1,8 @@
+import type { PartialMessages } from '../../types';
 import type { settings as En } from '../en/settings';
 import { pl } from './pl';
 
-export const settings: typeof En = {
+export const settings: PartialMessages<typeof En> = {
   adv: 'Avanzado',
   tabs: {
     sound: 'Sonido',
@@ -43,6 +44,7 @@ export const settings: typeof En = {
     customCovers: { label: 'Carátulas estilizadas', kw: 'carátulas propias personalizadas custom covers own covers f2k' },
     npFull: { label: '«Ahora suena» a pantalla completa: fondo animado, reacción a la música, reloj', kw: 'pantalla completa carátula desenfocada degradado animado fondo reacción música ritmo reloj fullscreen blurred cover gradient animated live background reaction music beat clock f11' },
     timeRemaining: { label: 'Tiempo restante en lugar de la duración', kw: 'restante tiempo pista menos remaining track time minus' },
+    albumCards: { label: 'Tamaño de las portadas de álbumes', kw: 'cuadrícula álbumes tarjetas portadas pequeñas medianas grandes biblioteca album covers' },
     autoEq: { label: 'Auto-EQ: modo e intensidad', kw: 'auto eq por álbum por lista balance tonal corrección per album per playlist tonal balance correction' },
     presets: { label: 'Preajustes y bandas del ecualizador', kw: 'eq ecualizador preamplificación plano rock preajuste curva equalizer preamp flat preset curve' },
     whatsNew: { label: 'Novedades', kw: 'versión actualización cambios registro de cambios version update changes changelog' },

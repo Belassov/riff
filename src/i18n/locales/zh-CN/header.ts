@@ -1,8 +1,8 @@
 /** 命名空间 header。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { header as En } from '../en/header';
 
-export const header: typeof En = {
+export const header: PartialMessages<typeof En> = {
   tabs: {
     label: '分区',
     playlists: '播放列表',

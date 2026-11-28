@@ -1,6 +1,7 @@
+import type { PartialMessages } from '../../types';
 import type { listening as En } from '../en/listening';
 
-export const listening: typeof En = {
+export const listening: PartialMessages<typeof En> = {
   shuffle: {
     random: 'Aleatorio',
     smart: 'Inteligente',

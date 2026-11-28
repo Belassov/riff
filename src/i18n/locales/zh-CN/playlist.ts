@@ -1,8 +1,8 @@
 /** 命名空间 playlist。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { playlist as En } from '../en/playlist';
 
-export const playlist: typeof En = {
+export const playlist: PartialMessages<typeof En> = {
   header: {
     kindPlaylist: '播放列表',
     kindSmart: '智能播放列表',

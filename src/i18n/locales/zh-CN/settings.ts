@@ -1,8 +1,8 @@
 /** 命名空间 settings：设置窗口各标签页。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { settings as En } from '../en/settings';
 
-export const settings: typeof En = {
+export const settings: PartialMessages<typeof En> = {
   adv: '高级',
   tabs: {
     sound: '声音',

@@ -1,7 +1,7 @@
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { player as En } from '../en/player';
 
-export const player: typeof En = {
+export const player: PartialMessages<typeof En> = {
   status: {
     playing: 'Зараз грає',
     paused: 'Пауза',
@@ -22,6 +22,10 @@ export const player: typeof En = {
   transport: {
     coverTip: 'Перейти до поточного треку (Ctrl J) · подвійний клік — повний екран (F11)',
     titleTip: 'Перейти до поточного треку (Ctrl J)',
+    artistTip: 'Відкрити виконавця: {name}',
+    albumTip: 'Відкрити альбом: {name}',
+    love: 'До улюблених (L)',
+    unlove: 'Прибрати з улюблених (L)',
     timeTip: 'Правий клік — час, стоп після поточного, таймер сну',
     stopAfterTip: 'Зупиниться після цього треку — клацніть, щоб скасувати (Ctrl Shift S)',
     stop: 'СТОП',
@@ -106,6 +110,8 @@ export const player: typeof En = {
     volumeResetKw: 'гучність скинути 100 volume reset',
     trackDetails: 'Відомості про поточний трек',
     trackDetailsKw: 'формат бітрейт теги відомості інфо властивості format bitrate tags details info properties',
+    love: 'До улюблених: поточний трек',
+    loveKw: 'улюблені серце подобається лайк love heart favorite like',
     sleep: 'Таймер сну: {m} хв',
     sleepKw: 'таймер сну заснути пауза sleep timer fall asleep pause',
     sleepOff: 'Вимкнути таймер сну',

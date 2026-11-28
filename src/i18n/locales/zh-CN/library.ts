@@ -1,8 +1,8 @@
 /** 命名空间 library。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { library as En } from '../en/library';
 
-export const library: typeof En = {
+export const library: PartialMessages<typeof En> = {
   artists: '艺人',
   allArtists: '所有艺人',
   noArtist: '无艺人',

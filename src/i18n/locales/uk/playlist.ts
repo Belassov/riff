@@ -1,7 +1,7 @@
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { playlist as En } from '../en/playlist';
 
-export const playlist: typeof En = {
+export const playlist: PartialMessages<typeof En> = {
   header: {
     kindPlaylist: 'Плейлист',
     kindSmart: 'Розумний плейлист',

@@ -1,8 +1,8 @@
 /** 命名空间 headphones。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { headphones as En } from '../en/headphones';
 
-export const headphones: typeof En = {
+export const headphones: PartialMessages<typeof En> = {
   ohm: '欧姆',
   sec: { title: '耳机校正', kw: '耳机 频率响应 校正 headphones frequency response eq autoeq' },
   suggest: {

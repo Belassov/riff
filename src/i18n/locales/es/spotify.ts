@@ -1,6 +1,7 @@
+import type { PartialMessages } from '../../types';
 import type { spotify as En } from '../en/spotify';
 
-export const spotify: typeof En = {
+export const spotify: PartialMessages<typeof En> = {
   err: {
     notLoggedIn: 'Spotify: sesión no iniciada',
     loginCancelled: 'inicio de sesión cancelado',

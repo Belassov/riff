@@ -1,7 +1,8 @@
 /** 命名空间 listening。 */
+import type { PartialMessages } from '../../types';
 import type { listening as En } from '../en/listening';
 
-export const listening: typeof En = {
+export const listening: PartialMessages<typeof En> = {
   shuffle: {
     random: '随机',
     smart: '智能',

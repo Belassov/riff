@@ -1,12 +1,13 @@
+import type { PartialMessages } from '../../types';
 import type { smart as En } from '../en/smart';
 import { pl } from './pl';
 
-export const smart: typeof En = {
+export const smart: PartialMessages<typeof En> = {
   title: { new: 'Lista inteligente', rules: 'Reglas de la lista' },
   name: 'Nombre',
   namePlaceholder: 'Por ejemplo: Sin escuchar',
   templates: 'Plantillas',
-  tpl: { unheard: 'Sin escuchar: 0 reproducciones', unheardName: 'Sin escuchar', hires: 'Hi-Res', lovedYear: 'Favoritas de este año' },
+  tpl: { unheard: 'Sin escuchar: 0 reproducciones', unheardName: 'Sin escuchar', hires: 'Hi-Res', lovedYear: 'Favoritas de este año', recent: 'Escuchado hace poco: 30 días', recentName: 'Escuchado hace poco' },
   conditions: 'Condiciones',
   matchLabel: 'Cómo combinar las condiciones',
   matchAll: 'Todas las condiciones',
@@ -62,5 +63,7 @@ export const smart: typeof En = {
     newKw: 'inteligente reglas condiciones auto filtro creador smart rules conditions filter builder',
     editRules: 'Editar reglas de la lista inteligente…',
     editRulesKw: 'inteligente condiciones creador smart conditions builder',
+    recent: 'Escuchado hace poco (lista inteligente)',
+    recentKw: 'historial últimas escuchadas ayer recently played history',
   },
 };

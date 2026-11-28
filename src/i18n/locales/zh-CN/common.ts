@@ -1,8 +1,8 @@
 /** 通用词汇：计数、单位、常用按钮、语言名称、命令分组。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { common as En } from '../en/common';
 
-export const common: typeof En = {
+export const common: PartialMessages<typeof En> = {
   count: {
     tracks: p({ other: '{n} 首曲目' }),
     tracksGen: p({ other: '{n} 首曲目' }),

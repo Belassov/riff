@@ -1,7 +1,7 @@
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { backend as En } from '../en/backend';
 
-export const backend: typeof En = {
+export const backend: PartialMessages<typeof En> = {
   tray: {
     playPause: 'Відтворення / пауза',
     next: 'Далі',

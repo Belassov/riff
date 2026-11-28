@@ -1,7 +1,8 @@
+import type { PartialMessages } from '../../types';
 import type { player as En } from '../en/player';
 import { pl } from './pl';
 
-export const player: typeof En = {
+export const player: PartialMessages<typeof En> = {
   status: {
     playing: 'Ahora suena',
     paused: 'En pausa',
@@ -22,6 +23,10 @@ export const player: typeof En = {
   transport: {
     coverTip: 'Ir a la pista en reproducción (Ctrl J) · doble clic: pantalla completa (F11)',
     titleTip: 'Ir a la pista en reproducción (Ctrl J)',
+    artistTip: 'Abrir artista: {name}',
+    albumTip: 'Abrir álbum: {name}',
+    love: 'Añadir a Favoritas (L)',
+    unlove: 'Quitar de Favoritas (L)',
     timeTip: 'Clic derecho: tiempo, detener tras la actual, temporizador de apagado',
     stopAfterTip: 'Se detendrá tras esta pista: haz clic para cancelar (Ctrl Shift S)',
     stop: 'STOP',
@@ -102,6 +107,8 @@ export const player: typeof En = {
     volumeResetKw: 'volumen restablecer 100 volume reset',
     trackDetails: 'Detalles de la pista en reproducción',
     trackDetailsKw: 'formato bitrate etiquetas detalles información propiedades format tags details info properties',
+    love: 'Favorita: pista en reproducción',
+    loveKw: 'favorita corazón me gusta love heart favorite like',
     sleep: 'Temporizador de apagado: {m} min',
     sleepKw: 'temporizador dormir pausa apagado sleep timer fall asleep pause',
     sleepOff: 'Desactivar el temporizador de apagado',

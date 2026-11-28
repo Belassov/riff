@@ -1,7 +1,7 @@
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { dupes as En } from '../en/dupes';
 
-export const dupes: typeof En = {
+export const dupes: PartialMessages<typeof En> = {
   title: 'Дублікати',
   size: { gb: '{v} ГБ' },
   sameAlbum: 'Лише в межах альбому',

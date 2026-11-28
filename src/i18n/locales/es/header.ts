@@ -1,7 +1,8 @@
+import type { PartialMessages } from '../../types';
 import type { header as En } from '../en/header';
 import { pl } from './pl';
 
-export const header: typeof En = {
+export const header: PartialMessages<typeof En> = {
   tabs: {
     label: 'Secciones',
     playlists: 'Listas',

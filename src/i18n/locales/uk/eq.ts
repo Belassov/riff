@@ -1,6 +1,7 @@
+import type { PartialMessages } from '../../types';
 import type { eq as En } from '../en/eq';
 
-export const eq: typeof En = {
+export const eq: PartialMessages<typeof En> = {
   custom: 'Власний',
   title: 'Еквалайзер',
   onOffLabel: 'Еквалайзер увімк./вимк.',

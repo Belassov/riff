@@ -1,7 +1,7 @@
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { library as En } from '../en/library';
 
-export const library: typeof En = {
+export const library: PartialMessages<typeof En> = {
   artists: 'Виконавці',
   allArtists: 'Усі виконавці',
   noArtist: 'Без виконавця',
@@ -25,6 +25,14 @@ export const library: typeof En = {
     gridLabel: 'Треки альбому «{title}»',
     disc: 'Диск {n}',
   },
+  artistPage: {
+    label: 'Виконавець',
+    moreTitle: 'Ще: зіграти наступним, радіо за виконавцем, додати до плейлиста',
+  },
+  menu: { goToArtist: 'Перейти до виконавця', artistRadio: 'Радіо за виконавцем' },
+  sort: { label: 'Сортування альбомів', button: 'Сортування: {by}', artist: 'Виконавець', year: 'Рік', added: 'Нещодавно додані', plays: 'Часто слухаю', title: 'Назва' },
+  cards: { label: 'Обкладинки альбомів', s: 'Дрібні', m: 'Середні', l: 'Великі' },
+  toast: { artistRadio: 'Радіо: {artist} · {tracks}', cards: 'Обкладинки альбомів: {size}', sort: 'Альбоми: {by}' },
   empty: {
     scanning: 'Сканування бібліотеки',
     phaseWalking: 'Пошук файлів',
@@ -52,5 +60,14 @@ export const library: typeof En = {
     back: 'Бібліотека: назад',
     playAlbum: 'Відтворити відкритий альбом',
     enqueueAlbum: 'Додати відкритий альбом до черги',
+    playArtist: 'Слухати відкритого виконавця',
+    shuffleArtist: 'Перемішати відкритого виконавця',
+    enqueueArtist: 'Відкритого виконавця до черги',
+    artistRadio: 'Радіо за відкритим виконавцем',
+    artistKw: 'виконавець дискографія всі альбоми artist discography',
+    cardSize: 'Обкладинки альбомів: {size}',
+    cardSizeKw: 'сітка альбомів розмір обкладинок дрібні середні великі album covers size',
+    sortAlbums: 'Сортування альбомів: {by}',
+    sortAlbumsKw: 'порядок сітка альбомів рік додані прослуховування назва sort albums',
   },
 };

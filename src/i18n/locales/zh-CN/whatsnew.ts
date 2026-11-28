@@ -1,7 +1,8 @@
 /** 命名空间 whatsnew。 */
+import type { PartialMessages } from '../../types';
 import type { whatsnew as En } from '../en/whatsnew';
 
-export const whatsnew: typeof En = {
+export const whatsnew: PartialMessages<typeof En> = {
   title: '新功能',
   hint: '此列表始终可在“设置 → 关于”中查看。',
   ok: '知道了',

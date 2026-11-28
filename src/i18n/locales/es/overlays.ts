@@ -1,7 +1,8 @@
+import type { PartialMessages } from '../../types';
 import type { overlays as En } from '../en/overlays';
 import { pl } from './pl';
 
-export const overlays: typeof En = {
+export const overlays: PartialMessages<typeof En> = {
   closeTitle: 'Cerrar (Esc)',
   toast: {
     zoom: 'Zoom de la interfaz: {v}',

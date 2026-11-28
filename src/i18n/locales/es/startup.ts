@@ -1,6 +1,7 @@
+import type { PartialMessages } from '../../types';
 import type { startup as En } from '../en/startup';
 
-export const startup: typeof En = {
+export const startup: PartialMessages<typeof En> = {
   kicker: 'Riff no se ha iniciado',
   title: {
     database: 'No se puede abrir la biblioteca',

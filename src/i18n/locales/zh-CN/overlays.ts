@@ -1,8 +1,8 @@
 /** 命名空间 overlays：命令面板、菜单、对话框、快捷键帮助、曲目详情、外观抽屉、拖放提示。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { overlays as En } from '../en/overlays';
 
-export const overlays: typeof En = {
+export const overlays: PartialMessages<typeof En> = {
   closeTitle: '关闭 (Esc)',
   toast: {
     zoom: '界面缩放：{v}',

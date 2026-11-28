@@ -1,7 +1,8 @@
 /** 命名空间 eq：均衡器与自动均衡。 */
+import type { PartialMessages } from '../../types';
 import type { eq as En } from '../en/eq';
 
-export const eq: typeof En = {
+export const eq: PartialMessages<typeof En> = {
   custom: '自定义',
   title: '均衡器',
   onOffLabel: '均衡器开 / 关',

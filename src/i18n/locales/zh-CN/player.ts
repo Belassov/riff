@@ -1,8 +1,8 @@
 /** 命名空间 player：播放控制、正在播放面板（队列）、迷你播放器、全屏视图。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { player as En } from '../en/player';
 
-export const player: typeof En = {
+export const player: PartialMessages<typeof En> = {
   status: {
     playing: '正在播放',
     paused: '已暂停',
@@ -23,6 +23,10 @@ export const player: typeof En = {
   transport: {
     coverTip: '转到正在播放的曲目 (Ctrl J) · 双击：全屏 (F11)',
     titleTip: '转到正在播放的曲目 (Ctrl J)',
+    artistTip: '打开艺人：{name}',
+    albumTip: '打开专辑：{name}',
+    love: '添加到“喜欢” (L)',
+    unlove: '从“喜欢”中移除 (L)',
     timeTip: '右键单击：时间、当前曲目播完后停止、睡眠定时器',
     stopAfterTip: '本曲播完后将停止，单击取消 (Ctrl Shift S)',
     stop: '停止',
@@ -101,6 +105,8 @@ export const player: typeof En = {
     volumeResetKw: '音量 重置 volume reset 100',
     trackDetails: '正在播放曲目的详细信息',
     trackDetailsKw: '格式 码率 标签 详细信息 属性 format bitrate tags details info properties',
+    love: '喜欢 / 取消喜欢正在播放的曲目',
+    loveKw: '喜欢 红心 收藏 love heart favorite like',
     sleep: '睡眠定时器：{m} 分钟',
     sleepKw: '睡眠 定时器 入睡 暂停 sleep timer fall asleep pause',
     sleepOff: '关闭睡眠定时器',

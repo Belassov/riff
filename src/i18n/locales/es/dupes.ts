@@ -1,7 +1,8 @@
+import type { PartialMessages } from '../../types';
 import type { dupes as En } from '../en/dupes';
 import { pl } from './pl';
 
-export const dupes: typeof En = {
+export const dupes: PartialMessages<typeof En> = {
   title: 'Duplicados',
   size: { gb: '{v} GB' },
   sameAlbum: 'Solo del mismo álbum',

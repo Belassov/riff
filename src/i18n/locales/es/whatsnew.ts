@@ -1,6 +1,7 @@
+import type { PartialMessages } from '../../types';
 import type { whatsnew as En } from '../en/whatsnew';
 
-export const whatsnew: typeof En = {
+export const whatsnew: PartialMessages<typeof En> = {
   title: 'Novedades',
   hint: 'Esta lista siempre está disponible en Ajustes → Acerca de.',
   ok: 'Entendido',

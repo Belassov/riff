@@ -1,7 +1,7 @@
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { stats as En } from '../en/stats';
 
-export const stats: typeof En = {
+export const stats: PartialMessages<typeof En> = {
   label: 'Прослуховування',
   title: 'Статистика',
   since: 'Історія з {date}',

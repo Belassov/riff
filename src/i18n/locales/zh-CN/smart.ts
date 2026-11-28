@@ -1,8 +1,8 @@
 /** 命名空间 smart：智能播放列表编辑器。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { smart as En } from '../en/smart';
 
-export const smart: typeof En = {
+export const smart: PartialMessages<typeof En> = {
   title: { new: '智能播放列表', rules: '播放列表规则' },
   name: '名称',
   namePlaceholder: '例如：没听过的',

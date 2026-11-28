@@ -1,8 +1,8 @@
 /** 命名空间 app：核心命令、应用级提示、主题描述。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { app as En } from '../en/app';
 
-export const app: typeof En = {
+export const app: PartialMessages<typeof En> = {
   cmd: {
     togglePlay: '播放 / 暂停',
     next: '下一首',
@@ -57,6 +57,7 @@ export const app: typeof En = {
     mono: '近乎单色，像电子墨水屏：不分散注意力',
   },
   toast: {
+    noArtistPage: '资料库中没有“{name}”的艺人页面',
     stopAfterOn: '本曲播完后将停止',
     stopAfterOff: '当前曲目播完后停止：关',
     undone: '已撤销：{label}',

@@ -1,8 +1,8 @@
 /** 命名空间 backend：由 Rust 端显示的文字（托盘、通知、任务栏、对话框、错误信息）。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { backend as En } from '../en/backend';
 
-export const backend: typeof En = {
+export const backend: PartialMessages<typeof En> = {
   tray: {
     playPause: '播放 / 暂停',
     next: '下一首',

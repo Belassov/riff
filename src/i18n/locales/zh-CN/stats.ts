@@ -1,8 +1,8 @@
 /** 命名空间 stats：收听统计页面。 */
-import { p } from '../../types';
+import { p, type PartialMessages } from '../../types';
 import type { stats as En } from '../en/stats';
 
-export const stats: typeof En = {
+export const stats: PartialMessages<typeof En> = {
   label: '收听',
   title: '统计',
   since: '历史记录始于 {date}',
