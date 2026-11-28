@@ -16,6 +16,7 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 riff-core.workspace = true
 riff-engine.workspace = true
 riff-library.workspace = true
+riff-spotify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
@@ -25,4 +26,4 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_WinRT", "Media", "Media_Playback", "Foundation", "Storage_Streams"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_WinRT", "Win32_System_Threading", "Media", "Media_Playback", "Foundation", "Storage_Streams"] }

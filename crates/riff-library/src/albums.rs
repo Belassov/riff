@@ -9,6 +9,11 @@
 //!   2. most common ARTIST if it covers ≥ 50% of tracks, else "Various Artists".
 //!
 //! Album year = min track year. Track order = disc, track number, title.
+//!
+//! Merge pass (same group dir only; the bigger group keeps its key, so ids stay stable):
+//!   - edition suffixes: `Title (Deluxe Edition)` next to `Title` → one album;
+//!   - untagged strays: tracks without artist tags whose album fell back to the folder name join
+//!     the only tagged album of that folder (or of the parent folder) when it is bigger.
 
 use riff_core::TrackId;
 use std::collections::HashMap;
@@ -121,6 +126,23 @@ pub fn strip_disc_suffix(title: &str) -> String {
     t.to_string()
 }
 
+/// Strip trailing bracketed edition markers from a normalized title:
+/// `x (deluxe edition)`, `x [remastered 2011]`, `x (explicit)` → `x`.
+pub fn strip_edition(norm_title: &str) -> String {
+    const WORDS: [&str; 9] = ["deluxe", "edition", "remaster", "expanded", "bonus", "anniversary", "reissue", "explicit", "special"];
+    let mut t = norm_title.trim().to_string();
+    while let Some(close) = t.chars().last().filter(|c| *c == ')' || *c == ']') {
+        let open = if close == ')' { '(' } else { '[' };
+        let Some(pos) = t.rfind(open) else { break };
+        let inner = &t[pos + 1..t.len() - 1];
+        if pos == 0 || !WORDS.iter().any(|w| inner.contains(w)) {
+            break;
+        }
+        t = t[..pos].trim_end_matches([' ', '-']).trim().to_string();
+    }
+    t
+}
+
 fn norm(s: &str) -> String {
     strip_disc_suffix(s).to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -145,6 +167,66 @@ fn most_common<'a>(it: impl Iterator<Item = &'a str>) -> Option<(&'a str, usize)
     })
 }
 
+fn split_key(k: &str) -> (&str, &str) {
+    k.split_once('\u{1f}').unwrap_or((k, ""))
+}
+
+fn apply_merges(groups: &mut HashMap<String, Vec<&AlbumInput>>, merges: Vec<(String, String)>) {
+    for (from, into) in merges {
+        if let Some(v) = groups.remove(&from) {
+            groups.entry(into).or_default().extend(v);
+        }
+    }
+}
+
+/// See the module docs ("Merge pass").
+fn merge_groups(groups: &mut HashMap<String, Vec<&AlbumInput>>) {
+    let size = |g: &HashMap<String, Vec<&AlbumInput>>, k: &str| g.get(k).map_or(0, |v| v.len());
+    // edition suffixes
+    let mut by_base: HashMap<(String, String), Vec<String>> = HashMap::new();
+    for k in groups.keys() {
+        let (dir, title) = split_key(k);
+        by_base.entry((dir.to_string(), strip_edition(title))).or_default().push(k.clone());
+    }
+    let mut merges: Vec<(String, String)> = Vec::new(); // (from, into)
+    for ks in by_base.values().filter(|v| v.len() > 1) {
+        let Some(into) = ks.iter().max_by_key(|k| (size(groups, k), std::cmp::Reverse(k.len()), (*k).clone())).cloned() else { continue };
+        merges.extend(ks.iter().filter(|k| **k != into).map(|k| (k.clone(), into.clone())));
+    }
+    apply_merges(groups, merges);
+
+    // untagged strays
+    let is_stray = |ts: &Vec<&AlbumInput>| {
+        ts.iter().all(|t| {
+            t.artist.is_empty()
+                && t.album_artist.is_empty()
+                && t.album.eq_ignore_ascii_case(&crate::util::dir_name(std::path::Path::new(&group_dir(&t.dir))))
+        })
+    };
+    let mut tagged_by_dir: HashMap<String, Vec<String>> = HashMap::new();
+    for (k, ts) in groups.iter() {
+        if !is_stray(ts) {
+            tagged_by_dir.entry(split_key(k).0.to_string()).or_default().push(k.clone());
+        }
+    }
+    let mut merges: Vec<(String, String)> = Vec::new();
+    for (k, ts) in groups.iter().filter(|(_, ts)| is_stray(ts)) {
+        let dir = split_key(k).0;
+        let parent = std::path::Path::new(dir).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        for d in [dir, parent.as_str()] {
+            if let Some(v) = tagged_by_dir.get(d) {
+                if let [only] = v.as_slice() {
+                    if size(groups, only) > ts.len() {
+                        merges.push((k.clone(), only.clone()));
+                    }
+                }
+                break;
+            }
+        }
+    }
+    apply_merges(groups, merges);
+}
+
 fn sort_key(t: &AlbumInput) -> (u32, u32, String) {
     (t.disc_no.unwrap_or(1), t.track_no.unwrap_or(u32::MAX), t.title.to_lowercase())
 }
@@ -157,6 +239,7 @@ pub fn group_albums(tracks: &[AlbumInput]) -> Vec<AlbumGroup> {
         let key = format!("{}\u{1f}{}", crate::util::path_key(&gdir), norm(&t.album));
         groups.entry(key).or_default().push(t);
     }
+    merge_groups(&mut groups);
     let mut out: Vec<AlbumGroup> = groups
         .into_iter()
         .map(|(key, mut ts)| {
@@ -220,6 +303,41 @@ mod tests {
             year,
             has_art: false,
         }
+    }
+
+    #[test]
+    fn merges_editions_and_strays() {
+        let tracks = vec![
+            t(1, "E:\\m\\10Y", "(How To Live) As Ghosts", "10 Years", "10 Years", None, Some(1), None),
+            t(2, "E:\\m\\10Y", "(How To Live) As Ghosts", "10 Years", "10 Years", None, Some(2), None),
+            t(3, "E:\\m\\10Y", "(how to live) AS GHOSTS (Deluxe Edition)", "10 Years", "10 Years", None, Some(15), None),
+            t(4, "E:\\m\\TOOL - Aenima", "Aenima", "TOOL", "TOOL", None, Some(1), None),
+            t(5, "E:\\m\\TOOL - Aenima", "Aenima", "TOOL", "TOOL", None, Some(2), None),
+            t(6, "E:\\m\\TOOL - Aenima", "TOOL - Aenima", "", "", None, Some(15), None),
+            t(7, "E:\\m\\NB\\Here and Now", "Here and Now", "Nickelback", "", None, Some(1), None),
+            t(8, "E:\\m\\NB\\Here and Now", "Here and Now", "Nickelback", "", None, Some(2), None),
+            t(9, "E:\\m\\NB\\Here and Now\\Nickelback", "Nickelback", "", "", None, Some(12), None),
+            // two real albums in one folder stay apart; a stray next to them is ambiguous → stays
+            t(10, "E:\\m\\Mix", "A", "X", "", None, Some(1), None),
+            t(11, "E:\\m\\Mix", "B", "Y", "", None, Some(1), None),
+            t(12, "E:\\m\\Mix", "Mix", "", "", None, Some(1), None),
+            // a lone deluxe album keeps its own title
+            t(13, "E:\\m\\Solo", "Solo (Deluxe Edition)", "Z", "", None, Some(1), None),
+        ];
+        let g = group_albums(&tracks);
+        let of = |id: i64| g.iter().find(|a| a.track_ids.contains(&id)).unwrap();
+        assert_eq!(of(3).track_ids, vec![1, 2, 3]);
+        assert_eq!(of(3).title, "(How To Live) As Ghosts");
+        assert_eq!(of(6).track_ids, vec![4, 5, 6]);
+        assert_eq!(of(6).title, "Aenima");
+        assert_eq!(of(6).artist, "TOOL");
+        assert_eq!(of(9).track_ids, vec![7, 8, 9]);
+        assert_eq!(of(9).dir, "E:\\m\\NB\\Here and Now");
+        assert_eq!(g.iter().filter(|a| a.dir == "E:\\m\\Mix").count(), 3);
+        assert_eq!(of(13).title, "Solo (Deluxe Edition)");
+        assert_eq!(g.len(), 7);
+        assert_eq!(strip_edition("x (deluxe edition) [remastered 2011]"), "x");
+        assert_eq!(strip_edition("(how to live) as ghosts"), "(how to live) as ghosts");
     }
 
     #[test]

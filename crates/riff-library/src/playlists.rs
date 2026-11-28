@@ -219,6 +219,13 @@ pub fn decode_playlist_bytes(b: &[u8]) -> String {
     if let Some(rest) = b.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return String::from_utf8_lossy(rest).into_owned();
     }
+    // UTF-16 with BOM (Windows tools such as Notepad "Unicode", some players' exports)
+    if b.starts_with(&[0xFF, 0xFE]) {
+        return encoding_rs::UTF_16LE.decode(b).0.into_owned();
+    }
+    if b.starts_with(&[0xFE, 0xFF]) {
+        return encoding_rs::UTF_16BE.decode(b).0.into_owned();
+    }
     match std::str::from_utf8(b) {
         Ok(s) => s.to_string(),
         Err(_) => encoding_rs::WINDOWS_1251.decode(b).0.into_owned(),
@@ -290,5 +297,25 @@ mod tests {
         assert_eq!(m.entries[1].duration, None);
         assert_eq!(m.entries[2].path, PathBuf::from("C:\\x y\\c.flac"));
         assert_eq!(m.entries[3].cue_index, Some(3));
+    }
+
+    #[test]
+    fn decodes_playlist_encodings() {
+        let s = "#EXTM3U\nМузыка\\a.flac\n";
+        let mut le = vec![0xFF, 0xFE];
+        le.extend(s.encode_utf16().flat_map(|u| u.to_le_bytes()));
+        assert_eq!(decode_playlist_bytes(&le), s);
+        let mut be = vec![0xFE, 0xFF];
+        be.extend(s.encode_utf16().flat_map(|u| u.to_be_bytes()));
+        assert_eq!(decode_playlist_bytes(&be), s);
+        let (cp, _, _) = encoding_rs::WINDOWS_1251.encode(s);
+        assert_eq!(decode_playlist_bytes(&cp), s);
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend_from_slice(s.as_bytes());
+        assert_eq!(decode_playlist_bytes(&bom), s);
+        // relative entries with forward slashes and `..`
+        let m = parse_m3u("../Music/x.flac\n./y.mp3\n", Path::new("D:\\lists\\sub"));
+        assert_eq!(m.entries[0].path, PathBuf::from("D:\\lists\\Music\\x.flac"));
+        assert_eq!(m.entries[1].path, PathBuf::from("D:\\lists\\sub\\y.mp3"));
     }
 }

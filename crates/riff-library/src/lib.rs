@@ -21,6 +21,7 @@ pub mod covers;
 pub mod cue;
 pub mod db;
 pub mod f2k;
+pub mod loudness;
 pub mod mp4box;
 pub mod playlists;
 pub mod scan;
@@ -33,6 +34,7 @@ pub mod watch;
 pub(crate) mod testutil;
 
 pub use f2k::{F2kImportReport, F2kPlaylistReport};
+pub use loudness::{LoudnessJob, LoudnessTrack, TrackLoudness};
 pub use playlists::M3uImportStats;
 pub use scan::ScanReport;
 pub use watch::RootWatcher;
@@ -112,6 +114,58 @@ pub struct Library {
     custom: RwLock<Arc<CustomCovers>>,
     custom_on: AtomicBool,
     art_memo: Mutex<HashMap<(String, bool), Option<ArtSource>>>,
+}
+
+/// Moved/renamed file detection. A new path (no DB row) whose single whole-file row is about to
+/// be written takes over a vanished row (path gone, under a root that was walked) when the
+/// extension and byte size are equal and the duration differs by < 1 s — unique matches only.
+/// The old row's path is rewritten in place, so the following upsert updates it and the track
+/// keeps its id, play count, loved flag and playlist membership. Returns the old path keys.
+fn relink_moved(
+    tx: &rusqlite::Transaction,
+    rows: &[store::TrackRow],
+    existing: &HashMap<String, Vec<ExistingRow>>,
+    seen: &HashSet<&str>,
+    walked_roots: &[String],
+) -> Result<HashSet<String>> {
+    let mut moved = HashSet::new();
+    let ext = |k: &str| Path::new(k).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    // (size, ext) → vanished candidates
+    let mut cands: HashMap<(i64, String), Vec<(&String, &ExistingRow)>> = HashMap::new();
+    for (k, rs) in existing {
+        if seen.contains(k.as_str()) || rs.len() != 1 || rs[0].cue_index != 0 || !rs[0].in_library {
+            continue;
+        }
+        if !walked_roots.iter().any(|r| key_under(k, r)) || Path::new(&rs[0].path).exists() {
+            continue;
+        }
+        cands.entry((rs[0].size, ext(k))).or_default().push((k, &rs[0]));
+    }
+    if cands.is_empty() {
+        return Ok(moved);
+    }
+    // count new rows per (size, ext) so ambiguous groups (e.g. two identical copies) are skipped
+    let new_rows: Vec<&store::TrackRow> =
+        rows.iter().filter(|r| r.cue_index == 0 && !existing.contains_key(&r.path_key)).collect();
+    let mut per_sig: HashMap<(i64, String), usize> = HashMap::new();
+    for r in &new_rows {
+        *per_sig.entry((r.file_size as i64, ext(&r.path_key))).or_default() += 1;
+    }
+    let mut st = tx.prepare_cached("UPDATE tracks SET path=?2, path_key=?3, missing=0 WHERE id=?1")?;
+    for r in new_rows {
+        let sig = (r.file_size as i64, ext(&r.path_key));
+        if per_sig.get(&sig) != Some(&1) {
+            continue;
+        }
+        let Some(list) = cands.get(&sig) else { continue };
+        let m: Vec<&(&String, &ExistingRow)> = list.iter().filter(|(_, e)| (e.duration - r.duration).abs() < 1.0).collect();
+        if let [(old_key, e)] = m[..] {
+            st.execute(params![e.id, r.path, r.path_key])?;
+            log::info!("moved: {} → {}", e.path, r.path);
+            moved.insert((*old_key).clone());
+        }
+    }
+    Ok(moved)
 }
 
 fn progress_of(phase: ScanPhase, done: u64, total: u64, current: Option<String>) -> ScanProgress {
@@ -274,6 +328,9 @@ impl Library {
             let mut conn = self.write.lock();
             let tx = conn.transaction()?;
             let flat: Vec<store::TrackRow> = rows.into_iter().flatten().collect();
+            // moved/renamed files take over their old row (keeps id, stats, playlist membership)
+            let moved = relink_moved(&tx, &flat, &existing, &seen, &walked.walked_roots)?;
+            rep.moved = moved.len();
             let (a, u) = store::upsert_tracks(&tx, &flat)?;
             rep.added = a;
             rep.updated = u;
@@ -304,7 +361,7 @@ impl Library {
                 let mut miss = tx.prepare_cached("UPDATE tracks SET missing=?2 WHERE id=?1")?;
                 let mut out_lib = tx.prepare_cached("UPDATE tracks SET in_library=0 WHERE id=?1")?;
                 for (key, rs) in &existing {
-                    if seen.contains(key.as_str()) {
+                    if seen.contains(key.as_str()) || moved.contains(key.as_str()) {
                         continue;
                     }
                     for r in rs {
@@ -340,7 +397,7 @@ impl Library {
             rep.removed += del.len();
             rep.write_ms = t2.elapsed().as_millis() as u64;
             let t3 = Instant::now();
-            rep.albums_total = store::rebuild_albums(&tx, &walked.images)?;
+            (rep.albums_total, rep.albums_changed) = store::rebuild_albums(&tx, &walked.images)?;
             rep.albums_ms = t3.elapsed().as_millis() as u64;
             tx.commit()?;
             rep.tracks_total = conn.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))? as usize;
@@ -365,7 +422,7 @@ impl Library {
     fn existing_rows(&self) -> Result<HashMap<String, Vec<ExistingRow>>> {
         let conn = self.read.lock();
         let mut st = conn.prepare(
-            "SELECT id, path_key, cue_index, file_mtime, file_size, cue_sig, missing, in_library, path FROM tracks",
+            "SELECT id, path_key, cue_index, file_mtime, file_size, cue_sig, missing, in_library, path, duration FROM tracks",
         )?;
         let mut out: HashMap<String, Vec<ExistingRow>> = HashMap::new();
         let mut rows = st.query([])?;
@@ -379,6 +436,7 @@ impl Library {
                 missing: r.get(6)?,
                 in_library: r.get(7)?,
                 path: r.get(8)?,
+                duration: r.get(9)?,
             });
         }
         Ok(out)
@@ -517,6 +575,12 @@ impl Library {
         self.roots().unwrap_or_default()
     }
 
+    /// Snapshot version: changes whenever the snapshot content changes (invalidation or in-place
+    /// patch). The glue uses it to cache the serialized JSON.
+    pub fn generation(&self) -> u64 {
+        self.gen.load(Ordering::SeqCst)
+    }
+
     fn cache(&self) -> Result<SnapPair> {
         if let Some(c) = self.snap.read().as_ref() {
             return Ok((c.snap.clone(), c.index.clone()));
@@ -553,6 +617,8 @@ impl Library {
     /// Patch one cached track in place (no full rebuild).
     fn patch_track(&self, id: TrackId, f: impl FnOnce(&mut Track)) {
         let mut g = self.snap.write();
+        // Also makes a snapshot being built concurrently (from pre-patch rows) not get cached.
+        self.gen.fetch_add(1, Ordering::SeqCst);
         if let Some(c) = g.as_mut() {
             if let Some(i) = c.index.get(&id).copied() {
                 f(&mut Arc::make_mut(&mut c.snap).tracks[i]);
@@ -632,8 +698,10 @@ impl Library {
     // ------------------------------------------------------------ covers
 
     /// Which source a cover key resolves to (memoized; respects the `custom_covers` setting).
+    /// The key itself says whether it is a custom cover (`…-c<hash>`, see
+    /// `store::custom_cover_key`), so a URL always maps to the same image.
     pub fn cover_source(&self, key: &str) -> Option<ArtSource> {
-        let custom_on = self.custom_on.load(Ordering::SeqCst);
+        let custom_on = store::is_custom_cover_key(key);
         let mk = (key.to_string(), custom_on);
         if let Some(v) = self.art_memo.lock().get(&mk) {
             return v.clone();
@@ -674,6 +742,38 @@ impl Library {
         });
         progress(progress_of(ScanPhase::Done, total, total, None));
         Ok(ok)
+    }
+
+    /// Delete cached thumbnails whose album cover key is gone (art changed → new key, album
+    /// removed) plus leftover temp files, so `covers/` does not grow forever.
+    /// Returns `(files, bytes)` removed. Custom-cover masters (`covers/custom/`) are kept.
+    pub fn prune_cover_cache(&self) -> Result<(usize, u64)> {
+        let valid: HashSet<String> = {
+            let c = self.read.lock();
+            let mut st = c.prepare("SELECT cover_key FROM albums")?;
+            let v = st.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?;
+            v
+        };
+        let (mut n, mut bytes) = (0usize, 0u64);
+        let Ok(rd) = std::fs::read_dir(&self.paths.covers_cache) else { return Ok((0, 0)) };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Ok(m) = e.metadata() else { continue };
+            if !m.is_file() {
+                continue;
+            }
+            // `<a12-deadbeef>[-c1234abcd][-c]-<bucket>.jpg` → base key = first two '-' parts
+            let base: String = name.splitn(3, '-').take(2).collect::<Vec<_>>().join("-");
+            let stale = name.contains(".tmp") || (name.ends_with(".jpg") && !valid.contains(&base));
+            if stale && std::fs::remove_file(e.path()).is_ok() {
+                n += 1;
+                bytes += m.len();
+            }
+        }
+        if n > 0 {
+            log::info!("cover cache: removed {n} stale files ({} KB)", bytes / 1024);
+        }
+        Ok((n, bytes))
     }
 
     /// Reload the custom covers index (after files in `custom_covers/` changed).

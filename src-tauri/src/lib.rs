@@ -2,12 +2,16 @@
 //!   commands.rs — invoke handlers (mirror of src/api/tauri.ts)
 //!   state.rs    — Library + Player, event fan-out, session persistence
 //!   media.rs    — SMTC (media keys / Windows media flyout) + tray
-//!   window.rs   — chrome colours, mini mode, explorer, dialogs, ui.json
+//!   window.rs   — chrome colours, mini mode, explorer, dialogs, ui.json, window.json
+//!   analyze.rs  — background loudness analysis (computed ReplayGain)
 //!   os/         — raw Windows APIs
 
+mod analyze;
 mod commands;
+mod logging;
 mod media;
 mod os;
+mod spotify;
 mod state;
 mod window;
 
@@ -18,17 +22,22 @@ use tauri::{Emitter, Manager};
 use state::AppState;
 
 /// Serve cover thumbnails: http://riff.localhost/cover/<key>?s=<px>  (custom protocol `riff`).
+/// Only album cover keys resolve (key → album row → its art source), so the protocol cannot be
+/// used to read arbitrary files.
 fn cover_response(app: &tauri::AppHandle, uri: &tauri::http::Uri) -> tauri::http::Response<Vec<u8>> {
     use tauri::http::{header, Response, StatusCode};
     let path = uri.path();
-    let key = path.strip_prefix("/cover/").map(percent_decode);
+    let key = path.strip_prefix("/cover/").map(percent_decode).filter(|k| !k.is_empty() && k.len() <= 128);
     let size = uri
         .query()
         .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("s=")))
         .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(256);
+        .unwrap_or(256)
+        .clamp(16, 2048);
     let st = app.state::<Arc<AppState>>();
-    match key.and_then(|k| st.lib.cover_bytes(&k, size)) {
+    // `sp:<hash>` = Spotify image registered by riff-spotify (downloaded once to data/covers/spotify/).
+    let bytes = |k: String| if k.starts_with("sp:") { riff_spotify::get()?.cover_bytes(&k, size) } else { st.lib.cover_bytes(&k, size) };
+    match key.and_then(bytes) {
         Some((mime, bytes)) => Response::builder()
             .header(header::CONTENT_TYPE, mime)
             // Keys are content-hashed → safe to cache forever.
@@ -36,7 +45,13 @@ fn cover_response(app: &tauri::AppHandle, uri: &tauri::http::Uri) -> tauri::http
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
             .body(bytes)
             .unwrap(),
-        None => Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()).unwrap(),
+        None => Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            // a missing cover may appear after a scan (same key) → don't let the webview cache the 404
+            .header(header::CACHE_CONTROL, "no-store")
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(Vec::new())
+            .unwrap(),
     }
 }
 
@@ -100,11 +115,18 @@ pub fn run() {
     if std::env::var_os("RIFF_DATA_DIR").is_none() {
         std::env::set_var("RIFF_DATA_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/../data"));
     }
+    logging::init();
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             window::focus_main(app);
-            let files: Vec<String> = args.into_iter().skip(1).filter(|a| !a.starts_with('-')).collect();
+            // relative paths are relative to the *second* instance's working directory
+            let files: Vec<String> = args
+                .into_iter()
+                .skip(1)
+                .filter(|a| !a.starts_with('-'))
+                .map(|a| std::path::Path::new(&cwd).join(a).to_string_lossy().into_owned())
+                .collect();
             handle_external_files(app, files, true);
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -115,16 +137,29 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || responder.respond(cover_response(&app, &uri)));
         })
         .setup(|app| {
+            log::info!("startup: setup begins");
             let handle = app.handle().clone();
+            spotify::init(&handle); // before the Player restores a session with Spotify tracks
             let state = AppState::new(handle.clone()).map_err(|e| e.to_string())?;
             app.manage(state.clone());
+            log::info!("startup: library + player ready");
+
+            // Serialize the snapshot now so the UI's first get_library is served from memory.
+            let warm = state.clone();
+            std::thread::spawn(move || {
+                let t = std::time::Instant::now();
+                match warm.snapshot_json() {
+                    Ok(j) => log::info!("snapshot ready: {} KB in {} ms", j.len() / 1024, t.elapsed().as_millis()),
+                    Err(e) => log::warn!("snapshot: {e:#}"),
+                }
+            });
 
             if let Some(w) = app.get_webview_window("main") {
+                window::restore_window_geom(&w);
                 #[cfg(windows)]
                 if let Some(h) = window::hwnd(&w) {
                     media::init_smtc(&state, h);
                 }
-                let _ = w;
             }
             if let Err(e) = media::init_tray(&handle, state.clone()) {
                 log::warn!("tray: {e}");
@@ -133,11 +168,14 @@ pub fn run() {
             // Startup: UI reads the cached snapshot immediately; refresh in background, then watch folders.
             state.first_run_imports();
             state.spawn_rescan(false);
-            state.restart_watcher();
+            // watching a root on an offline/network drive can block → not on the setup thread
+            let w = state.clone();
+            std::thread::spawn(move || w.restart_watcher());
 
             // Files passed on first launch ("Open with Riff").
             let files: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
             handle_external_files(&handle, files, true);
+            log::info!("startup: setup done");
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -145,7 +183,12 @@ pub fn run() {
                 let files = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
                 handle_external_files(window.app_handle(), files, false);
             }
-            tauri::WindowEvent::CloseRequested { .. } => {
+            tauri::WindowEvent::Focused(true) => {
+                static FIRST: std::sync::Once = std::sync::Once::new();
+                FIRST.call_once(|| log::info!("startup: window shown (first focus)"));
+            }
+            tauri::WindowEvent::CloseRequested { .. } if window.label() == "main" => {
+                window::save_window_geom(window.app_handle());
                 if let Some(st) = window.app_handle().try_state::<Arc<AppState>>() {
                     st.save_session();
                 }
@@ -153,6 +196,20 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            spotify::spotify_status,
+            spotify::spotify_login,
+            spotify::spotify_cancel_login,
+            spotify::spotify_logout,
+            spotify::spotify_set_client_id,
+            spotify::spotify_set_bitrate,
+            spotify::spotify_playlists,
+            spotify::spotify_list,
+            spotify::spotify_playlist_tracks,
+            spotify::spotify_saved_tracks,
+            spotify::spotify_saved_albums,
+            spotify::spotify_search,
+            spotify::spotify_tracks,
+            spotify::spotify_known_tracks,
             commands::get_library,
             commands::set_library_roots,
             commands::rescan,
@@ -160,6 +217,9 @@ pub fn run() {
             commands::get_track_details,
             commands::set_loved,
             commands::get_waveform,
+            commands::set_custom_covers,
+            commands::analyze_loudness,
+            commands::get_analyze_progress,
             commands::get_playlists,
             commands::create_playlist,
             commands::rename_playlist,
@@ -201,11 +261,14 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Riff")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            // app.exit() (tray «Выход») skips CloseRequested; windows still exist here
+            tauri::RunEvent::ExitRequested { .. } => window::save_window_geom(app),
+            tauri::RunEvent::Exit => {
                 if let Some(st) = app.try_state::<Arc<AppState>>() {
                     st.save_session();
                 }
             }
+            _ => {}
         });
 }

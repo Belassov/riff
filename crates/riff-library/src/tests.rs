@@ -329,3 +329,145 @@ fn library_is_send_sync() {
     fn assert_ss<T: Send + Sync>() {}
     assert_ss::<Library>();
 }
+
+#[test]
+fn moved_files_keep_id_stats_and_playlists() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music");
+    write_wav_tagged(&m.join("Old").join("01.wav"), 44100, 0.5, &[(b"INAM", "Song"), (b"IART", "A"), (b"IPRD", "Alb")]);
+    write_wav(&m.join("Old").join("02.wav"), 44100, 0.25);
+    let lib = lib_in(tmp.path());
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    lib.rescan(false, |_| {}).unwrap();
+    let song = by_title(&lib.snapshot().unwrap(), "Song").clone();
+    lib.record_play(song.id).unwrap();
+    lib.set_loved(song.id, true).unwrap();
+    let pl = lib.create_playlist("P", &[song.id]).unwrap();
+
+    // move + rename into another folder
+    std::fs::create_dir_all(m.join("New")).unwrap();
+    std::fs::rename(m.join("Old").join("01.wav"), m.join("New").join("01 - Song.wav")).unwrap();
+    let r = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(r.moved, 1);
+    assert_eq!(r.removed, 0);
+    assert!(r.changed());
+    let t = lib.track(song.id).unwrap().expect("same id after move");
+    assert!(t.path.ends_with("01 - Song.wav"), "{}", t.path);
+    assert_eq!(t.play_count, 1);
+    assert!(t.loved && !t.missing);
+    assert_eq!(lib.snapshot().unwrap().tracks.len(), 2);
+    let p = lib.playlists().unwrap().into_iter().find(|p| p.id == pl.id).unwrap();
+    assert_eq!(p.track_ids, vec![song.id]);
+
+    // nothing changed → report says so (the glue then skips the 2.7 MB library:changed event)
+    let r = lib.rescan(false, |_| {}).unwrap();
+    assert!(!r.changed(), "{r:?}");
+
+    // two identical copies appearing at once are ambiguous → no relink, old row goes missing
+    std::fs::copy(m.join("New").join("01 - Song.wav"), m.join("New").join("copy1.wav")).unwrap();
+    std::fs::rename(m.join("New").join("01 - Song.wav"), m.join("New").join("copy2.wav")).unwrap();
+    let r = lib.rescan(false, |_| {}).unwrap();
+    assert_eq!(r.moved, 0);
+    assert!(lib.track(song.id).unwrap().unwrap().missing);
+}
+
+#[test]
+fn custom_cover_keys_follow_the_setting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music").join("Alb");
+    write_wav_tagged(&m.join("1.wav"), 44100, 0.1, &[(b"INAM", "T"), (b"IART", "Art"), (b"IPRD", "Alb")]);
+    let mut img = image::RgbImage::new(300, 300);
+    img.pixels_mut().for_each(|p| *p = image::Rgb([10, 200, 10]));
+    img.save(m.join("cover.jpg")).unwrap();
+    let lib = lib_in(tmp.path());
+    let cc = lib.paths().custom_covers.join("album_covers");
+    std::fs::create_dir_all(&cc).unwrap();
+    let mut red = image::RgbaImage::new(200, 200);
+    red.pixels_mut().for_each(|p| *p = image::Rgba([250, 0, 0, 255]));
+    red.save(cc.join("art__alb.png")).unwrap();
+    std::fs::write(cc.join("index.json"), r#"{"byKey":{"art|alb":"art__alb.png"}}"#).unwrap();
+    lib.reload_custom_covers();
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    lib.rescan(false, |_| {}).unwrap();
+
+    let key_on = lib.snapshot().unwrap().albums[0].cover_key.clone().unwrap();
+    assert!(store::is_custom_cover_key(&key_on), "{key_on}");
+    let px = |key: &str| {
+        let b = lib.cover_bytes(key, 64).unwrap().1;
+        image::load_from_memory(&b).unwrap().to_rgb8().get_pixel(10, 10).0
+    };
+    assert!(px(&key_on)[0] > 200, "custom (red) cover served");
+
+    lib.set_setting("custom_covers", Some("0")).unwrap();
+    let snap = lib.snapshot().unwrap();
+    let key_off = snap.albums[0].cover_key.clone().unwrap();
+    assert_ne!(key_on, key_off, "URL must change when the source changes");
+    assert!(!store::is_custom_cover_key(&key_off));
+    assert_eq!(snap.tracks[0].cover_key.as_deref(), Some(key_off.as_str()));
+    assert!(px(&key_off)[1] > 150, "folder (green) cover served");
+    // an old custom URL still maps to the custom image (never to a wrong one)
+    assert!(px(&key_on)[0] > 200);
+
+    // stale thumbnails are pruned; current ones stay
+    std::fs::write(lib.paths().covers_cache.join("a999-deadbeef-256.jpg"), b"x").unwrap();
+    std::fs::write(lib.paths().covers_cache.join("a1-00000000-64.tmp123"), b"x").unwrap();
+    let (n, _) = lib.prune_cover_cache().unwrap();
+    assert_eq!(n, 2);
+    assert!(lib.cover_bytes(&key_off, 64).is_some());
+}
+
+#[test]
+fn computed_loudness_fills_missing_replaygain() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = tmp.path().join("music").join("Alb");
+    write_wav_tagged(&m.join("1.wav"), 44100, 1.0, &[(b"INAM", "One"), (b"IPRD", "Alb"), (b"IART", "A")]);
+    write_wav_tagged(&m.join("2.wav"), 44100, 3.0, &[(b"INAM", "Two"), (b"IPRD", "Alb"), (b"IART", "A")]);
+    let lib = lib_in(tmp.path());
+    lib.set_roots(&[root_of(tmp.path())]).unwrap();
+    lib.rescan(false, |_| {}).unwrap();
+    let snap = lib.snapshot().unwrap();
+    let (one, two) = (by_title(&snap, "One").id, by_title(&snap, "Two").id);
+    assert_eq!(lib.loudness_status().unwrap(), (0, 2));
+    let albums = lib.loudness_pending_albums().unwrap();
+    assert_eq!(albums.len(), 1);
+    let job = lib.loudness_job(albums[0]).unwrap().unwrap();
+    assert_eq!(job.tracks.iter().map(|t| t.id).collect::<Vec<_>>(), vec![one, two]);
+
+    let changed = lib
+        .put_loudness(
+            job.album_id,
+            &[(one, Some(TrackLoudness { lufs: -8.0, peak: 0.9 })), (two, Some(TrackLoudness { lufs: -14.0, peak: 1.0 }))],
+            None,
+        )
+        .unwrap();
+    assert_eq!(changed.len(), 2);
+    let t1 = lib.track(one).unwrap().unwrap();
+    assert_eq!(t1.rg_track_gain, Some(-10.0));
+    assert_eq!(t1.rg_track_peak, Some(0.9));
+    let ag = t1.rg_album_gain.unwrap();
+    assert!(ag < -4.0 && ag > -10.0, "album gain between the tracks: {ag}");
+    assert_eq!(t1.rg_album_peak, Some(1.0));
+    assert_eq!(lib.resolve_source(two).unwrap().unwrap().rg_album_gain, Some(ag));
+    assert_eq!(lib.loudness_status().unwrap(), (2, 2));
+    assert!(lib.loudness_pending_albums().unwrap().is_empty());
+    // survives a reopen (snapshot from DB uses COALESCE)
+    drop(lib);
+    let lib = lib_in(tmp.path());
+    assert_eq!(lib.track(one).unwrap().unwrap().rg_track_gain, Some(-10.0));
+
+    // a changed file becomes pending again; failed analysis is not retried
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_wav_tagged(&m.join("1.wav"), 44100, 1.5, &[(b"INAM", "One"), (b"IPRD", "Alb"), (b"IART", "A")]);
+    lib.rescan(false, |_| {}).unwrap();
+    let job = lib.loudness_job(albums[0]).unwrap().unwrap();
+    assert_eq!(job.tracks.len(), 1);
+    lib.put_loudness(job.album_id, &[(one, None)], None).unwrap();
+    // a measured album value is used when the results cover the whole album
+    lib.reset_loudness().unwrap();
+    let full = [(one, Some(TrackLoudness { lufs: -8.0, peak: 0.9 })), (two, Some(TrackLoudness { lufs: -14.0, peak: 1.0 }))];
+    lib.put_loudness(job.album_id, &full, Some(TrackLoudness { lufs: -11.0, peak: 1.0 })).unwrap();
+    assert_eq!(lib.track(two).unwrap().unwrap().rg_album_gain, Some(-7.0));
+    assert!(lib.loudness_job(albums[0]).unwrap().is_none());
+    lib.reset_loudness().unwrap();
+    assert_eq!(lib.loudness_status().unwrap(), (0, 2));
+}

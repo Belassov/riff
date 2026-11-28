@@ -22,6 +22,21 @@ pub fn set_window_chrome(hwnd: isize, caption: &str, text: &str, border: &str, d
     }
 }
 
+/// Win11 rounded corners for a frameless window (mini player); `false` = system default.
+#[cfg(windows)]
+pub fn set_round_corners(hwnd: isize, round: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_ROUND};
+    let pref = if round { DWMWCP_ROUND } else { DWMWCP_DEFAULT };
+    // fails harmlessly on Windows 10 (attribute unknown there)
+    unsafe {
+        let _ = DwmSetWindowAttribute(HWND(hwnd as *mut _), DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const _, 4);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_round_corners(_hwnd: isize, _round: bool) {}
+
 #[cfg(not(windows))]
 pub fn set_window_chrome(_hwnd: isize, _caption: &str, _text: &str, _border: &str, _dark: bool) {}
 

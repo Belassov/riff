@@ -215,6 +215,10 @@ pub struct AudioSettings {
     pub mode: OutputMode,
     pub replay_gain: ReplayGainMode,
     pub rg_preamp: f32,
+    /// dB applied (when ReplayGain is on) to tracks that have no ReplayGain info at all
+    /// (foobar2000's "preamp for tracks without RG info").
+    #[serde(default)]
+    pub rg_preamp_no_tags: f32,
     pub rg_prevent_clip: bool,
     pub gapless: bool,
     pub crossfade_ms: u32,
@@ -227,6 +231,7 @@ impl Default for AudioSettings {
             mode: OutputMode::Shared,
             replay_gain: ReplayGainMode::Album,
             rg_preamp: 0.0,
+            rg_preamp_no_tags: 0.0,
             rg_prevent_clip: true,
             gapless: true,
             crossfade_ms: 0,
@@ -270,6 +275,25 @@ pub struct TrackDetails {
     pub tags: std::collections::BTreeMap<String, Vec<String>>,
     pub file_size: u64,
     pub modified_at: i64,
+}
+
+/// `library:patch` event: changed tracks only (play count, ♥, …) — no structural change.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryPatch {
+    pub tracks: Vec<Track>,
+}
+
+/// Background loudness analysis (computed ReplayGain) progress — `library:analyze` event.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyzeProgress {
+    pub running: bool,
+    /// Tracks analysed / tracks that need analysis (in-library files without ReplayGain tags).
+    pub done: u64,
+    pub total: u64,
+    /// Album being analysed (null when idle).
+    pub current_album: Option<String>,
 }
 
 pub fn now_ms() -> i64 {

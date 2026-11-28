@@ -67,8 +67,11 @@ pub fn upsert_tracks(conn: &Connection, rows: &[TrackRow]) -> Result<(usize, usi
             bit_depth=excluded.bit_depth, channels=excluded.channels, bitrate=excluded.bitrate,
             has_art=excluded.has_art, rg_track_gain=excluded.rg_track_gain, rg_album_gain=excluded.rg_album_gain,
             rg_track_peak=excluded.rg_track_peak, rg_album_peak=excluded.rg_album_peak,
-            in_library=max(tracks.in_library, excluded.in_library), file_mtime=excluded.file_mtime,
-            file_size=excluded.file_size, missing=0",
+            in_library=max(tracks.in_library, excluded.in_library),
+            loudness_at=CASE WHEN tracks.file_mtime=excluded.file_mtime AND tracks.file_size=excluded.file_size
+                AND tracks.cue_start IS excluded.cue_start AND tracks.cue_end IS excluded.cue_end
+                THEN tracks.loudness_at ELSE NULL END,
+            file_mtime=excluded.file_mtime, file_size=excluded.file_size, missing=0",
     )?;
     let mut wf = conn.prepare_cached("DELETE FROM waveforms WHERE track_id=?1")?;
     let (mut added, mut updated) = (0, 0);
@@ -171,7 +174,8 @@ struct AlbumRowDb {
 
 /// Regroup all present tracks into albums. `images` = folder images from the walk
 /// (dir key → images); folders not in the map are listed on demand.
-pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry>>) -> Result<usize> {
+/// Returns `(albums, changed)` where `changed` counts album rows/track album ids written.
+pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry>>) -> Result<(usize, usize)> {
     let mut inputs = Vec::new();
     let mut cur_album: HashMap<TrackId, i64> = HashMap::new();
     let mut track_sig: HashMap<String, (i64, i64)> = HashMap::new();
@@ -250,6 +254,7 @@ pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry
     )?;
     let mut set_album = conn.prepare_cached("UPDATE tracks SET album_id=?2 WHERE id=?1")?;
     let mut keep_keys = std::collections::HashSet::new();
+    let mut changed = 0usize;
     for g in &groups {
         // folder art: album folder first, then disc folders
         let mut art: Option<ImageEntry> = pick_folder_art(&imgs_of(&g.dir)).cloned();
@@ -287,6 +292,7 @@ pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry
         let id = match existing.get(&g.key) {
             Some(e) => e.id,
             None => {
+                changed += 1;
                 ins.execute(params![g.key, g.title, g.artist, g.year, g.dir, art_path, art_track, ids_s])?;
                 conn.last_insert_rowid()
             }
@@ -303,6 +309,7 @@ pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry
             track_ids: ids_s,
         };
         if existing.get(&g.key) != Some(&row) {
+            changed += 1;
             upd.execute(params![
                 row.id,
                 row.title,
@@ -317,6 +324,7 @@ pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry
         }
         for t in &g.track_ids {
             if cur_album.get(t) != Some(&id) {
+                changed += 1;
                 set_album.execute(params![t, id])?;
             }
         }
@@ -325,10 +333,24 @@ pub fn rebuild_albums(conn: &Connection, images: &HashMap<String, Vec<ImageEntry
     let mut del = conn.prepare_cached("DELETE FROM albums WHERE id=?1")?;
     for (k, e) in &existing {
         if !keep_keys.contains(k) {
+            changed += 1;
             del.execute([e.id])?;
         }
     }
-    Ok(groups.len())
+    Ok((groups.len(), changed))
+}
+
+/// Cover key of an album whose art comes from a custom cover file: base key + `-c` + hash of the
+/// file identity (path, size, mtime).
+pub fn custom_cover_key(base: &str, file: &Path) -> String {
+    let (m, s, _) = crate::util::file_stat(file).unwrap_or((0, 0, 0));
+    let h = fnv64(&[file.to_string_lossy().to_lowercase().as_bytes(), &s.to_le_bytes(), &m.to_le_bytes()]);
+    format!("{base}-c{:08x}", (h ^ (h >> 32)) as u32)
+}
+
+/// True when a cover key was produced by [`custom_cover_key`].
+pub fn is_custom_cover_key(key: &str) -> bool {
+    key.rsplit_once('-').is_some_and(|(_, tail)| tail.len() == 9 && tail.starts_with('c') && tail[1..].chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// Per-album info used for covers.
@@ -348,9 +370,12 @@ pub fn album_art_info(conn: &Connection, id: i64) -> Result<Option<AlbumArtInfo>
         .optional()?)
 }
 
+/// ReplayGain columns fall back to the computed loudness (`rg_calc_*`) when the file has no tags.
 pub const TRACK_COLS: &str = "id, path, cue_start, cue_end, title, artist, album_artist, album, album_id, track_no,
-    disc_no, year, genre, duration, codec, lossless, sample_rate, bit_depth, channels, bitrate, rg_track_gain,
-    rg_album_gain, rg_track_peak, rg_album_peak, play_count, last_played, added_at, loved, missing, in_library";
+    disc_no, year, genre, duration, codec, lossless, sample_rate, bit_depth, channels, bitrate,
+    COALESCE(rg_track_gain, rg_calc_track_gain), COALESCE(rg_album_gain, rg_calc_album_gain),
+    COALESCE(rg_track_peak, rg_calc_track_peak), COALESCE(rg_album_peak, rg_calc_album_peak),
+    play_count, last_played, added_at, loved, missing, in_library";
 
 /// Map a row selected with `TRACK_COLS` to a Track (cover_key filled by the caller).
 pub fn track_from_row(r: &rusqlite::Row) -> rusqlite::Result<(Track, bool)> {
@@ -412,8 +437,14 @@ pub fn load_snapshot(conn: &Connection, roots: Vec<String>, custom: Option<&Cust
             let art_path: Option<String> = r.get(4)?;
             let art_track: Option<String> = r.get(5)?;
             let ck: String = r.get(6)?;
-            let has_custom = custom.is_some_and(|c| c.lookup(&artist, &title).is_some());
-            let has_art = has_custom || art_path.is_some() || art_track.is_some();
+            // A custom cover gets its own key (`<key>-c<hash of file>`) so toggling the setting or
+            // replacing the file changes the URL (thumbnails are served `immutable`).
+            let custom_file = custom.and_then(|c| c.lookup(&artist, &title));
+            let has_art = custom_file.is_some() || art_path.is_some() || art_track.is_some();
+            let ck = match &custom_file {
+                Some(p) => custom_cover_key(&ck, p),
+                None => ck,
+            };
             albums.insert(
                 id,
                 A {

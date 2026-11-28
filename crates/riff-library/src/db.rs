@@ -103,6 +103,17 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     );
     "#,
+    // v2: computed loudness (EBU R128 → ReplayGain 2.0, -18 LUFS reference). Never written to
+    // files; the snapshot falls back to these when the file has no REPLAYGAIN_* tags.
+    // `loudness_at` = when analysed (NULL = pending; analysed-but-failed rows keep NULL values).
+    r#"
+    ALTER TABLE tracks ADD COLUMN loudness_lufs      REAL;
+    ALTER TABLE tracks ADD COLUMN rg_calc_track_gain REAL;
+    ALTER TABLE tracks ADD COLUMN rg_calc_track_peak REAL;
+    ALTER TABLE tracks ADD COLUMN rg_calc_album_gain REAL;
+    ALTER TABLE tracks ADD COLUMN rg_calc_album_peak REAL;
+    ALTER TABLE tracks ADD COLUMN loudness_at        INTEGER;
+    "#,
 ];
 
 /// Open a connection with Riff's pragmas. `migrate` = run migrations (writer connection only).

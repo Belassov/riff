@@ -337,6 +337,7 @@ pub struct ExistingRow {
     pub missing: bool,
     pub in_library: bool,
     pub path: String,
+    pub duration: f64,
 }
 
 pub fn is_unchanged(job: &Job, rows: Option<&Vec<ExistingRow>>) -> bool {
@@ -388,6 +389,8 @@ pub struct ScanReport {
     pub updated: usize,
     pub removed: usize,
     pub marked_missing: usize,
+    /// Files found at a new path and re-linked to their old row (stats/playlists kept).
+    pub moved: usize,
     pub cue_sheets: usize,
     pub cue_image_sheets: usize,
     pub cue_images: usize,
@@ -395,9 +398,18 @@ pub struct ScanReport {
     pub unresolved_cues: Vec<String>,
     pub tracks_total: usize,
     pub albums_total: usize,
+    /// Album rows / track album ids written (0 = album view unchanged).
+    pub albums_changed: usize,
     pub walk_ms: u64,
     pub read_ms: u64,
     pub write_ms: u64,
     pub albums_ms: u64,
     pub total_ms: u64,
+}
+
+impl ScanReport {
+    /// Did this scan change anything the UI shows?
+    pub fn changed(&self) -> bool {
+        self.added + self.updated + self.removed + self.marked_missing + self.moved + self.albums_changed > 0
+    }
 }

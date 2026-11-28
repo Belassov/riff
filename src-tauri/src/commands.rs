@@ -7,7 +7,7 @@ use std::sync::Arc;
 use riff_core::*;
 use tauri::State;
 
-use crate::state::{AppState, SnapRef};
+use crate::state::AppState;
 
 type S<'a> = State<'a, Arc<AppState>>;
 type R<T> = Result<T, String>;
@@ -21,19 +21,30 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) 
 }
 
 // ---------------- library ----------------
+// Everything that touches the DB runs on the blocking pool: a sync `#[tauri::command]` runs on the
+// main (UI) thread, and a DB write can wait for a scan transaction.
 
+/// Pre-serialized JSON (cached per library version) → no re-serialization per call.
 #[tauri::command]
-pub async fn get_library(st: S<'_>) -> R<SnapRef> {
-    let lib = st.lib.clone();
-    blocking(move || lib.snapshot().map(SnapRef).map_err(e)).await
+pub async fn get_library(st: S<'_>) -> R<tauri::ipc::Response> {
+    let s = st.inner().clone();
+    let r = blocking(move || s.snapshot_json().map(|j| tauri::ipc::Response::new(String::clone(&j))).map_err(e)).await;
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    FIRST.call_once(|| log::info!("startup: first get_library served"));
+    r
 }
 
 #[tauri::command]
-pub fn set_library_roots(st: S<'_>, roots: Vec<String>) -> R<()> {
-    st.lib.set_roots(&roots).map_err(e)?;
-    st.restart_watcher();
-    st.spawn_rescan(false);
-    Ok(())
+pub async fn set_library_roots(st: S<'_>, roots: Vec<String>) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        s.lib.set_roots(&roots).map_err(e)?;
+        s.restart_watcher();
+        s.emit_library(); // roots are part of the snapshot
+        s.spawn_rescan(false);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -59,15 +70,39 @@ pub async fn get_track_details(st: S<'_>, id: TrackId) -> R<TrackDetails> {
 }
 
 #[tauri::command]
-pub fn set_loved(st: S<'_>, id: TrackId, loved: bool) -> R<()> {
-    st.lib.set_loved(id, loved).map_err(e)?;
-    st.emit_library();
-    Ok(())
+pub async fn set_loved(st: S<'_>, id: TrackId, loved: bool) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        s.lib.set_loved(id, loved).map_err(e)?;
+        s.emit_patch(&[id]);
+        Ok(())
+    })
+    .await
+}
+
+/// Stylized custom covers on/off. Cover keys change with the source, so the UI re-fetches the
+/// library and every <img> URL changes (thumbnails are served `immutable`).
+#[tauri::command]
+pub async fn set_custom_covers(st: S<'_>, on: bool) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        let cur = s.lib.get_setting("custom_covers").map_err(e)?.map(|v| v != "0" && v != "false").unwrap_or(true);
+        if cur != on {
+            s.lib.set_setting("custom_covers", Some(if on { "1" } else { "0" })).map_err(e)?;
+            s.emit_library();
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Seekbar peaks: DB cache first, otherwise decode (fast, off the main thread) and cache.
 #[tauri::command]
 pub async fn get_waveform(st: S<'_>, id: TrackId) -> R<Vec<f32>> {
+    if id < 0 {
+        // Spotify: peaks would need a second full download of the stream → flat bar seekbar.
+        return Ok(vec![0.35; 512]);
+    }
     let lib = st.lib.clone();
     blocking(move || {
         if let Some(p) = lib.get_waveform(id).map_err(e)? {
@@ -81,52 +116,101 @@ pub async fn get_waveform(st: S<'_>, id: TrackId) -> R<Vec<f32>> {
     .await
 }
 
+/// Start the background loudness pass now; `full` forgets computed values first.
+#[tauri::command]
+pub async fn analyze_loudness(st: S<'_>, full: bool) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        if full {
+            s.lib.reset_loudness().map_err(e)?;
+        }
+        s.kick_analyzer();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_analyze_progress(st: S<'_>) -> R<AnalyzeProgress> {
+    let s = st.inner().clone();
+    blocking(move || {
+        let mut p = s.analyzer.progress.lock().clone();
+        if !p.running {
+            (p.done, p.total) = s.lib.loudness_status().map_err(e)?;
+        }
+        Ok(p)
+    })
+    .await
+}
+
 // ---------------- playlists ----------------
 
 #[tauri::command]
-pub fn get_playlists(st: S<'_>) -> R<Vec<Playlist>> {
-    st.lib.playlists().map_err(e)
+pub async fn get_playlists(st: S<'_>) -> R<Vec<Playlist>> {
+    let lib = st.lib.clone();
+    blocking(move || lib.playlists().map_err(e)).await
 }
 
 #[tauri::command]
-pub fn create_playlist(st: S<'_>, name: String, track_ids: Vec<TrackId>) -> R<Playlist> {
-    let p = st.lib.create_playlist(&name, &track_ids).map_err(e)?;
-    st.emit_playlists();
-    Ok(p)
+pub async fn create_playlist(st: S<'_>, name: String, track_ids: Vec<TrackId>) -> R<Playlist> {
+    let s = st.inner().clone();
+    blocking(move || {
+        let p = s.lib.create_playlist(&name, &track_ids).map_err(e)?;
+        s.emit_playlists();
+        Ok(p)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn rename_playlist(st: S<'_>, id: String, name: String) -> R<()> {
-    st.lib.rename_playlist(&id, &name).map_err(e)?;
-    st.emit_playlists();
-    Ok(())
+pub async fn rename_playlist(st: S<'_>, id: String, name: String) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        s.lib.rename_playlist(&id, &name).map_err(e)?;
+        s.emit_playlists();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_playlist(st: S<'_>, id: String) -> R<()> {
-    st.lib.delete_playlist(&id).map_err(e)?;
-    st.emit_playlists();
-    Ok(())
+pub async fn delete_playlist(st: S<'_>, id: String) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        s.lib.delete_playlist(&id).map_err(e)?;
+        s.emit_playlists();
+        Ok(())
+    })
+    .await
 }
 
 /// No event here: the UI already applied the change optimistically (undo stack).
 #[tauri::command]
-pub fn set_playlist_tracks(st: S<'_>, id: String, track_ids: Vec<TrackId>) -> R<()> {
-    st.lib.set_playlist_tracks(&id, &track_ids).map_err(e)
+pub async fn set_playlist_tracks(st: S<'_>, id: String, track_ids: Vec<TrackId>) -> R<()> {
+    let lib = st.lib.clone();
+    blocking(move || lib.set_playlist_tracks(&id, &track_ids).map_err(e)).await
 }
 
 #[tauri::command]
-pub fn set_playlist_order(st: S<'_>, ids: Vec<String>) -> R<()> {
-    st.lib.set_playlist_order(&ids).map_err(e)?;
-    st.emit_playlists();
-    Ok(())
+pub async fn set_playlist_order(st: S<'_>, ids: Vec<String>) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        s.lib.set_playlist_order(&ids).map_err(e)?;
+        s.emit_playlists();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn set_playlist_eq_preset(st: S<'_>, id: String, preset: Option<String>) -> R<()> {
-    st.lib.set_playlist_eq_preset(&id, preset.as_deref()).map_err(e)?;
-    st.emit_playlists();
-    Ok(())
+pub async fn set_playlist_eq_preset(st: S<'_>, id: String, preset: Option<String>) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        s.lib.set_playlist_eq_preset(&id, preset.as_deref()).map_err(e)?;
+        s.emit_playlists();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -142,8 +226,9 @@ pub async fn import_playlist_files(st: S<'_>, paths: Vec<String>) -> R<Vec<Playl
 }
 
 #[tauri::command]
-pub fn export_playlist(st: S<'_>, id: String, path: String) -> R<()> {
-    st.lib.export_playlist(&id, std::path::Path::new(&path)).map_err(e)
+pub async fn export_playlist(st: S<'_>, id: String, path: String) -> R<()> {
+    let lib = st.lib.clone();
+    blocking(move || lib.export_playlist(&id, std::path::Path::new(&path)).map_err(e)).await
 }
 
 // ---------------- player ----------------
