@@ -28,6 +28,7 @@ import { useUi } from '@/store/ui';
 import { clearQueue, insertIntoQueue, playQueueItem, removeQueueItem } from './queueActions';
 import { isNoopGap, moveToGap } from './reorder';
 import { upNextContext, upNextIndices } from './upNext';
+import { useContextName } from './contextName';
 
 // Kept for older importers (fullscreen now-playing); new code imports from './upNext'.
 export { upNextIndices };
@@ -71,7 +72,7 @@ export function QueueTab() {
   const t = useT();
   const queue = usePlayer(useShallow((s) => s.queue));
   const repeatOne = usePlayer((s) => s.repeat === 'one');
-  const ctxName = usePlayer((s) => s.context?.sourceName ?? null);
+  const ctxName = useContextName();
   // The engine's promise (`upNext`, the real shuffle order too) minus the queue rows above.
   // One selector: [upNextIndex, trackId, upNextIndex, trackId, …].
   const next = usePlayer(useShallow((s) => upNextContext(s).flatMap((e) => [e.index, e.trackId])));

@@ -35,6 +35,9 @@
 .tt-head{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:var(--cols);column-gap:14px;align-items:center;height:var(--head-h);padding:0 16px 0 20px;background:var(--s1);border-bottom:1px solid var(--line2)}
 .tt-h{transition:color var(--dur-2) var(--ease-out);display:flex;justify-content:flex-start;align-items:center;gap:4px;height:100%;color:var(--mu);font-family:var(--font-mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;min-width:0;overflow:hidden}
 .tt-h.r{justify-content:flex-end}
+/* long translated headers end in «…» instead of being cut (a right-aligned one used to lose its first letters) */
+.tt-hl{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tt-arrow{flex:none}
 /* text column header cell: sort button + resize handle sitting in the 14px column gap */
 /* no transitions on the header grid: with reduced motion every property gets a 1 ms transition (motion.css), which
    would make the header trail the rows by a frame while a column is being dragged */

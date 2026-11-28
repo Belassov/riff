@@ -39,6 +39,7 @@ import { TimeText } from '@/features/transport/TimeText';
 import { Volume } from '@/features/transport/Volume';
 import { Waveform } from '@/features/transport/Waveform';
 import '@/features/transport/transport.css';
+import { useContextName } from '@/features/nowplaying/contextName';
 import { LiveBackdrop } from './LiveBackdrop';
 import { closeNpFull } from './store';
 import './npfull.css';
@@ -247,7 +248,7 @@ const Backdrop = memo(function Backdrop({ coverKey }: { coverKey: string | null 
 const Meta = memo(function Meta({ t: trk }: { t: Track }) {
   const t = useT();
   const status = usePlayer((s) => s.status);
-  const source = usePlayer((s) => s.context?.sourceName ?? null);
+  const source = useContextName();
   return (
     <div className="npf-meta" key={trk.id}>
       <div className={`label npf-kicker ${status === 'playing' ? 'on' : ''}`}>{t(STATUS[status])}{source ? ` · ${source}` : ''}</div>

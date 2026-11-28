@@ -70,7 +70,7 @@
 .pal-secondary{font-size:12px;color:var(--mu)}
 .pal-right{flex:none;font-size:11px;color:var(--mu);white-space:nowrap}
 .pal-empty{padding:28px 16px;text-align:center;font-size:13px;color:var(--mu)}
-.pal-foot{flex:none;display:flex;gap:16px;padding:9px 16px;border-top:1px solid var(--line);font-size:10.5px;color:var(--mu);background:var(--s2);overflow:hidden;white-space:nowrap}
+.pal-foot{flex:none;display:flex;flex-wrap:wrap;column-gap:16px;row-gap:4px;padding:9px 16px;border-top:1px solid var(--line);font-size:10.5px;color:var(--mu);background:var(--s2);overflow:hidden;white-space:nowrap}
 
 /* ---------- EQ modal (§3.9) ---------- */
 .eq{overflow-y:auto;overflow-x:hidden}
@@ -92,7 +92,7 @@
 .eq-freq{font-size:10.5px;color:var(--mu);white-space:nowrap;text-transform:none}
 /* narrow windows drop the unit: «1 кГц» → «1k» (so 1 kHz does not read as «1») */
 .eq-k{display:none}
-.eq-preamp .eq-freq{text-transform:uppercase}
+.eq-preamp .eq-freq{text-transform:uppercase;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .eq-field{position:relative;height:240px}
 .eq-grid{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none}
 .eq-grid i{display:block;height:1px;background:var(--line)}

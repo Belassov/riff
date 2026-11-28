@@ -7,7 +7,7 @@ export const eq = {
   resetTitle: 'Alle Bänder und Vorverstärkung auf 0 dB (rückgängig machbar)',
   presets: 'Voreinstellungen',
   presetAria: 'Equalizer-Voreinstellung',
-  preamp: 'Vorverstärkung',
+  preamp: 'Preamp',
   unitKhz: ' kHz',
   unitHz: ' Hz',
   bandTitle: '{freq}: {db} · Doppelklick für 0',

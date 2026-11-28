@@ -7,7 +7,7 @@ export const stats = {
   since: 'Histórico desde {date}',
   historyTitle: 'Histórico de audição',
   period: 'Período',
-  range: { week: '7 dias', month: '30 dias', year: 'Ano', all: 'Todo o período' },
+  range: { week: '7 dias', month: '30 dias', year: 'Ano', all: 'Tudo' },
   rangeText: { week: 'nos últimos 7 dias', month: 'nos últimos 30 dias', year: 'no último ano', all: 'de todos os tempos' },
   disabledNote: 'O histórico está desativado, as novas reproduções não são registradas.',
   enable: 'Ativar',

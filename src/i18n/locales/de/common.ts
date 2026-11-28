@@ -12,8 +12,8 @@ export const common = {
     folders: p({ one: '{n} Ordner', other: '{n} Ordner' }),
   },
   dur: {
-    min: '{m} Min.',
-    hmin: '{h} Std. {m} Min.',
+    min: '{m} min',
+    hmin: '{h} h {m} min',
   },
   unit: {
     db: '{v} dB',
@@ -23,8 +23,8 @@ export const common = {
     bit: '{v} Bit',
     kbps: '{v} kbit/s',
     sec: '{v} s',
-    min: '{v} Min.',
-    hours: '{v} Std.',
+    min: '{v} min',
+    hours: '{v} h',
     percent: '{v} %',
     kb: '{v} KB',
     mb: '{v} MB',

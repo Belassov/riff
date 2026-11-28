@@ -8,7 +8,7 @@ export const eq: typeof En = {
   resetTitle: 'Усі смуги та підсилення — на 0 дБ (можна скасувати)',
   presets: 'Пресети',
   presetAria: 'Пресет еквалайзера',
-  preamp: 'Предпідсилення',
+  preamp: 'Preamp',
   unitKhz: ' кГц',
   unitHz: ' Гц',
   bandTitle: '{freq}: {db} · подвійний клік — 0',

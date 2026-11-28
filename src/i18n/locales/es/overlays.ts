@@ -32,7 +32,7 @@ export const overlays: typeof En = {
   zoom: {
     title: 'Zoom de la interfaz, %',
     label: 'Zoom de la interfaz',
-    keys: 'Ctrl + · Ctrl − · Ctrl 0: más grande, más pequeño, 100 %. El minirreproductor siempre está al 100 %.',
+    keys: 'Ctrl + · Ctrl − · Ctrl 0: más grande, más pequeño, 100 %. El minirreproductor siempre está al 100 %.',
     unavailable: 'No está disponible en esta versión de la aplicación.',
     browser: 'En un navegador es el zoom del propio navegador: Ctrl + y Ctrl −.',
   },

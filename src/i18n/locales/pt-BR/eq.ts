@@ -7,7 +7,7 @@ export const eq = {
   resetTitle: 'Todas as bandas e o pré-amplificador em 0 dB (dá para desfazer)',
   presets: 'Predefinições',
   presetAria: 'Predefinição do equalizador',
-  preamp: 'Pré-amplificador',
+  preamp: 'Pré-amp.',
   unitKhz: ' kHz',
   unitHz: ' Hz',
   bandTitle: '{freq}: {db} · clique duplo para 0',

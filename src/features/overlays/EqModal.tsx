@@ -71,7 +71,7 @@ export function EqModal() {
         <div className="eq-preamp">
           <div className="eq-val mono">{fmtDb(eq.preamp)}</div>
           <VSlider value={eq.preamp} onChange={setPreamp} label={t('eq.preamp')} neutral />
-          <div className="eq-freq mono">{t('eq.preamp').toUpperCase()}</div>
+          <div className="eq-freq mono" title={t('eq.preamp')}>{t('eq.preamp').toUpperCase()}</div>
         </div>
         <div className="eq-div" />
         <div className="eq-scale mono" aria-hidden><span>+12</span><span>+6</span><span>0</span><span>−6</span><span>−12</span></div>

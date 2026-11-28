@@ -172,7 +172,7 @@ export const settings = {
       auto: 'Auto',
       hint: 'Égalise le volume des titres.\u00A0«\u00A0Auto\u00A0» suit l’album, et le titre en lecture aléatoire.',
       preamp: { label: 'Préampli', kw: 'préampli db preamp', hint: 'Pour les titres avec des données ReplayGain', aria: 'Préampli ReplayGain' },
-      noTags: { label: 'Préampli sans données ReplayGain', kw: 'préampli sans tags db preamp no tags', short: 'Sans données ReplayGain', hint: 'Les masters modernes très forts sonnent plus régulièrement à −6…−9 dB', aria: 'Préampli pour les titres sans ReplayGain' },
+      noTags: { label: 'Préampli sans données ReplayGain', kw: 'préampli sans tags db preamp no tags', short: 'Sans données ReplayGain', hint: 'Masters modernes très forts : −6…−9 dB sonnent mieux', aria: 'Préampli pour les titres sans ReplayGain' },
       preventClip: { label: 'Éviter l’écrêtage', kw: 'écrêtage crête limite clip peak limit', hint: 'Limite le gain selon le niveau de crête du titre' },
       thisTrack: 'Ce titre\u00A0: {text}',
       disabledWithTags: 'ReplayGain est désactivé — le volume du titre n’est pas modifié',

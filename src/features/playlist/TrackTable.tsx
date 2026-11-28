@@ -389,7 +389,7 @@ function HeadCell({ k, label, right, sort, onSort, resize }: { k: SortKey; label
     <button className={'tt-h' + (on ? ' on' : '') + (right ? ' r' : '')} onClick={() => onSort(k)} tabIndex={-1}
       role={text ? undefined : 'columnheader'} aria-sort={text ? undefined : ariaSort}
       title={on ? (sort.dir === 1 ? t('playlist.table.sortAsc') : t('playlist.table.sortDesc')) : t('playlist.table.sortBy')}>
-      {label}{on && <span className="tt-arrow" aria-hidden>{sort.dir === 1 ? '↑' : '↓'}</span>}
+      <span className="tt-hl">{label}</span>{on && <span className="tt-arrow" aria-hidden>{sort.dir === 1 ? '↑' : '↓'}</span>}
     </button>
   );
   // Text columns get a wrapper so the resize handle can sit in the column gap, outside the (clipped) button.

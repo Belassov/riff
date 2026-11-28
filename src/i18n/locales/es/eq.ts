@@ -8,7 +8,7 @@ export const eq: typeof En = {
   resetTitle: 'Todas las bandas y la preamplificación a 0 dB (se puede deshacer)',
   presets: 'Preajustes',
   presetAria: 'Preajuste del ecualizador',
-  preamp: 'Preamplificación',
+  preamp: 'Preamp',
   unitKhz: ' kHz',
   unitHz: ' Hz',
   bandTitle: '{freq}: {db} · doble clic para 0',

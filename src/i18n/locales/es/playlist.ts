@@ -28,7 +28,7 @@ export const playlist: typeof En = {
     colTitle: 'Título',
     colAlbum: 'Álbum',
     colYear: 'Año',
-    colTime: 'Duración',
+    colTime: 'Tiempo',
     sortBy: 'Ordenar',
     sortAsc: 'Ascendente: haz clic para descendente',
     sortDesc: 'Descendente: haz clic para quitar el orden',

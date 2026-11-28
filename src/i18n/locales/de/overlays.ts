@@ -115,10 +115,10 @@ export const overlays = {
     playlist: 'Playlist',
     smartPlaylist: 'Smarte Playlist',
     autoPlaylist: 'Automatische Playlist',
-    footNav: '↑↓ auswählen',
+    footNav: '↑↓ wählen',
     footOpen: 'Eingabe öffnen',
-    footPlay: 'Umschalt+Eingabe abspielen',
-    footQueue: 'Strg+Eingabe zur Warteschlange',
+    footPlay: 'Umschalt+Eingabe spielen',
+    footQueue: 'Strg+Eingabe: einreihen',
     footClose: 'Esc schließen',
   },
   details: {
