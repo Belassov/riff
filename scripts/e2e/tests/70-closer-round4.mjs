@@ -136,7 +136,8 @@ test('keyboard: Enter on the sidebar «+» opens its menu; a new playlist is cre
   await riff.press('Alt+ArrowDown');
   const after = await riff.poll(order, (o) => o.indexOf('kbd-order') === before.length - 2, { what: 'moved one down' });
   assert.equal(after[0], before[0], '«Все треки» is still first');
-  assert.deepEqual(await riff.eval(() => window.__riffTest.api.getPlaylists().then((l) => l.map((p) => p.name))), after, 'the order is saved in the backend');
+  // saves go one at a time (the last may still be on its way): the backend ends with exactly what is on screen
+  await riff.poll(() => riff.eval(() => window.__riffTest.api.getPlaylists().then((l) => l.map((p) => p.name))), (l) => JSON.stringify(l) === JSON.stringify(after), { what: 'the order is saved in the backend' });
   // Delete → confirm (Esc cancels and gives the focus back; Enter confirms)
   await riff.press('Delete');
   await riff.waitFor(() => window.__riffTest.useUi.getState().modal?.kind === 'confirm');

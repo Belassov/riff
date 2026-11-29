@@ -43,10 +43,20 @@ export const usePlaylists = create<PlaylistsStore>((set, get) => ({
  */
 const pendingOrders: string[] = [];
 const orderKey = (ids: PlaylistId[]) => ids.join('\n');
+let orderChain: Promise<void> = Promise.resolve();
+/** `list` sorted by `order`; playlists missing from `order` (new ones) keep their place after the known ones. */
+export function withOrder<T extends { id: PlaylistId }>(list: T[], order: string[]): T[] {
+  const pos = new Map(order.map((id, i) => [id, i]));
+  return list.map((p, i) => ({ p, k: pos.get(String(p.id)) ?? order.length + i })).sort((a, b) => a.k - b.k).map((x) => x.p);
+}
 /** Persist a new sidebar order (the store's `list` is already reordered by the caller). */
 export function savePlaylistOrder(ids: PlaylistId[]): Promise<void> {
   const key = orderKey(ids); pendingOrders.push(key);
-  return api.setPlaylistOrder(ids).catch((e) => { const i = pendingOrders.indexOf(key); if (i >= 0) pendingOrders.splice(i, 1); throw e; });
+  // One at a time: the backend runs commands on a thread pool, so two quick saves could land in the wrong order and
+  // leave an older order on disk (Alt+↑ ↑ ↓ under load).
+  const run = orderChain.then(() => api.setPlaylistOrder(ids));
+  orderChain = run.catch(() => {});
+  return run.catch((e) => { const i = pendingOrders.indexOf(key); if (i >= 0) pendingOrders.splice(i, 1); throw e; });
 }
 
 api.on('playlists:changed', (list) => {
@@ -55,7 +65,11 @@ api.on('playlists:changed', (list) => {
     const newest = i === pendingOrders.length - 1;
     pendingOrders.splice(0, i + 1);
     if (!newest) return;
-  } else pendingOrders.length = 0; // some other change: the backend's list is the truth
+  } else if (pendingOrders.length) {
+    // Some other change (a new / renamed playlist…) sent before our newer order reached the backend: take its
+    // content, keep our order — a late echo of «create» used to put a just-moved playlist back at the end.
+    list = withOrder(list, pendingOrders[pendingOrders.length - 1].split('\n'));
+  }
   usePlaylists.setState({ list: localizePlaylists(list) });
 });
 
