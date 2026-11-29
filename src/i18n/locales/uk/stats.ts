@@ -6,6 +6,8 @@ export const stats: PartialMessages<typeof En> = {
   title: 'Статистика',
   since: 'Історія з {date}',
   historyTitle: 'Історія прослуховувань',
+  historyTopic: 'налаштування історії прослуховувань',
+  stalePeriod: 'Поки завантажується вибраний період, показано дані за попередній ({period})',
   period: 'Період',
   range: { week: '7 днів', month: '30 днів', year: 'Рік', all: 'Увесь час' },
   rangeText: { week: 'за останні 7 днів', month: 'за останні 30 днів', year: 'за останній рік', all: 'за весь час' },

@@ -7,6 +7,7 @@ export const dupes = {
   sameAlbum: 'Só no mesmo álbum',
   sameAlbumHint: 'Considera duplicatas apenas as cópias dentro de um mesmo álbum (senão um álbum e uma coletânea também contam)',
   swap: 'Remover cópias piores das playlists',
+  stale: 'Mostrando os resultados anteriores enquanto a busca por duplicatas é atualizada',
   swapAllHint: 'Substitui as cópias piores pelas melhores em todas as playlists. Os arquivos não são alterados; desfaça com Ctrl+Z',
   swapGroupHint: 'Substitui as cópias piores desta gravação pela melhor nas playlists. Os arquivos não são alterados; desfaça com Ctrl+Z',
   failed: 'Não foi possível encontrar duplicatas:',

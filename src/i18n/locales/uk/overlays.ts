@@ -100,6 +100,7 @@ export const overlays: PartialMessages<typeof En> = {
     label: 'Пошук і команди',
     placeholder: 'Трек, альбом, виконавець або команда',
     empty: 'За запитом «{q}» нічого не знайдено',
+    emptyHint: 'Введіть менше літер або пошукайте за іменем виконавця. Працюють і російська, і англійська розкладки.',
     group: {
       recent: 'Нещодавні',
       commands: 'Команди',
@@ -126,6 +127,7 @@ export const overlays: PartialMessages<typeof En> = {
     footClose: 'Esc закрити',
   },
   details: {
+    loadTopic: 'властивості треку',
     label: 'Властивості треку',
     title: 'Властивості',
     loved: 'Улюблений',

@@ -163,6 +163,8 @@ export const player = {
     shuffle: 'Mélanger la file d’attente',
     shuffled: 'File d’attente mélangée',
     changedSinceShuffle: 'La file d’attente a changé depuis le mélange',
+    editFailed: 'Impossible de modifier la file d’attente',
+    undoFailed: 'Impossible d’annuler la modification de la file d’attente',
     cleared: 'File d’attente vidée\u00A0· {tracks}',
     empty: 'La file d’attente est vide.\u00A0«\u00A0+\u00A0» sur un titre l’ajoute à la fin de la file, Ctrl + clic sur\u00A0«\u00A0+\u00A0» le lit ensuite. Tu peux aussi y glisser des titres.',
     nextFrom: 'À suivre depuis\u00A0«\u00A0{name}\u00A0»',

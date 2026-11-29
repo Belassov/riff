@@ -3,6 +3,7 @@ import type { headphones as En } from '../en/headphones';
 import { pl } from './pl';
 
 export const headphones: PartialMessages<typeof En> = {
+  failureTopics: { settings: 'ajustes de auriculares', bypass: 'comparación A/B', profile: 'perfil de auriculares' },
   ohm: 'Ohm',
   sec: { title: 'Corrección de auriculares', kw: 'auriculares respuesta en frecuencia eq autoeq headphones frequency response' },
   suggest: {
@@ -24,6 +25,7 @@ export const headphones: PartialMessages<typeof En> = {
     filters: 'Filtros',
   },
   ab: {
+    unknown: 'No se pudo confirmar el estado de A/B',
     title: 'Comparar con y sin corrección (Ctrl B). Mantén pulsado para comparar mientras tanto',
     unavailable: 'A/B está disponible cuando la corrección está activada',
     b: 'B: sin corrección',

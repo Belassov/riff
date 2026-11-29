@@ -7,6 +7,8 @@ export const stats: PartialMessages<typeof En> = {
   title: '统计',
   since: '历史记录始于 {date}',
   historyTitle: '收听历史',
+  historyTopic: '收听历史设置',
+  stalePeriod: '正在加载所选时段，暂时显示上一时段（{period}）的数据',
   period: '时间段',
   range: { week: '7 天', month: '30 天', year: '一年', all: '全部时间' },
   rangeText: { week: '最近 7 天', month: '最近 30 天', year: '最近一年', all: '有史以来' },

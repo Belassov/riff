@@ -163,6 +163,8 @@ export const player = {
     shuffle: 'Warteschlange mischen',
     shuffled: 'Warteschlange gemischt',
     changedSinceShuffle: 'Die Warteschlange hat sich seit dem Mischen geändert',
+    editFailed: 'Die Warteschlange konnte nicht geändert werden',
+    undoFailed: 'Die Änderung der Warteschlange konnte nicht rückgängig gemacht werden',
     cleared: 'Warteschlange geleert · {tracks}',
     empty: 'Die Warteschlange ist leer. „+“ an einem Titel hängt ihn ans Ende der Warteschlange, Strg + Klick auf „+“ spielt ihn als Nächstes. Du kannst Titel auch hierher ziehen.',
     nextFrom: 'Als Nächstes aus „{name}“',

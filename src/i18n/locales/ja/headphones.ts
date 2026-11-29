@@ -2,6 +2,7 @@
 import { p } from '../../types';
 
 export const headphones = {
+  failureTopics: { settings: 'ヘッドホン設定', bypass: 'A/B 比較', profile: 'ヘッドホンプロファイル' },
   ohm: 'Ohm',
   sec: { title: 'ヘッドホン補正', kw: 'ヘッドホン 周波数特性 イコライザー headphones frequency response eq autoeq' },
   suggest: {
@@ -23,6 +24,7 @@ export const headphones = {
     filters: 'フィルター',
   },
   ab: {
+    unknown: 'A/B 比較の状態を確認できませんでした',
     title: '補正の有無を比較 (Ctrl B)。押している間だけ比較することもできます',
     unavailable: 'A/B 比較は補正がオンのときに利用できます',
     b: 'B — 補正なし',

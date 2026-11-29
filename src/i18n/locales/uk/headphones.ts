@@ -2,6 +2,7 @@ import { p, type PartialMessages } from '../../types';
 import type { headphones as En } from '../en/headphones';
 
 export const headphones: PartialMessages<typeof En> = {
+  failureTopics: { settings: 'налаштування навушників', bypass: 'порівняння A/B', profile: 'профіль навушників' },
   ohm: 'Ом',
   sec: { title: 'Корекція навушників', kw: 'навушники амплітудно-частотна характеристика eq autoeq headphones frequency response' },
   suggest: {
@@ -28,6 +29,7 @@ export const headphones: PartialMessages<typeof En> = {
     filters: 'Фільтри',
   },
   ab: {
+    unknown: 'Не вдалося підтвердити стан A/B',
     title: 'Порівняти зі скоригованим і нескоригованим звуком (Ctrl B). Утримуйте, щоб порівнювати, доки натиснуто',
     unavailable: 'A/B доступне, коли корекцію ввімкнено',
     b: 'B — без корекції',

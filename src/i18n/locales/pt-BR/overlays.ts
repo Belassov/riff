@@ -100,6 +100,7 @@ export const overlays = {
     label: 'Pesquisa e comandos',
     placeholder: 'Faixa, álbum, artista ou comando',
     empty: 'Nada encontrado para “{q}”',
+    emptyHint: 'Digite menos letras ou busque pelo artista. Os layouts de teclado russo e inglês funcionam.',
     group: {
       recent: 'Recentes',
       commands: 'Comandos',
@@ -126,6 +127,7 @@ export const overlays = {
     footClose: 'Esc fechar',
   },
   details: {
+    loadTopic: 'propriedades da faixa',
     label: 'Propriedades da faixa',
     title: 'Propriedades',
     loved: 'Favorita',

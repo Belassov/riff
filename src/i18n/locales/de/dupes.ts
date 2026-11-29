@@ -7,6 +7,7 @@ export const dupes = {
   sameAlbum: 'Nur im selben Album',
   sameAlbumHint: 'Nur Kopien innerhalb eines Albums als Duplikate zählen (sonst zählen auch Album und Compilation)',
   swap: 'Schlechtere Kopien aus Playlists entfernen',
+  stale: 'Bis die Duplikatsuche aktualisiert ist, siehst du die bisherigen Ergebnisse',
   swapAllHint: 'Schlechtere Kopien in allen Playlists durch die besten ersetzen. Dateien bleiben unverändert; rückgängig mit Strg+Z',
   swapGroupHint: 'Schlechtere Kopien dieser Aufnahme in Playlists durch die beste ersetzen. Dateien bleiben unverändert; rückgängig mit Strg+Z',
   failed: 'Duplikate konnten nicht gesucht werden:',

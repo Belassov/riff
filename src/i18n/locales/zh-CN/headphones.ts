@@ -3,6 +3,7 @@ import { p, type PartialMessages } from '../../types';
 import type { headphones as En } from '../en/headphones';
 
 export const headphones: PartialMessages<typeof En> = {
+  failureTopics: { settings: '耳机设置', bypass: 'A/B 对比', profile: '耳机配置文件' },
   ohm: '欧姆',
   sec: { title: '耳机校正', kw: '耳机 频率响应 校正 headphones frequency response eq autoeq' },
   suggest: {
@@ -24,6 +25,7 @@ export const headphones: PartialMessages<typeof En> = {
     filters: '滤波器',
   },
   ab: {
+    unknown: '无法确认 A/B 对比状态',
     title: '对比开启与关闭校正的效果 (Ctrl B)。按住可临时对比',
     unavailable: '开启校正后才能使用 A/B 对比',
     b: 'B：无校正',

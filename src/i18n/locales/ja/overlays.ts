@@ -100,6 +100,7 @@ export const overlays = {
     label: '検索とコマンド',
     placeholder: '曲、アルバム、アーティスト、コマンド',
     empty: '「{q}」は見つかりませんでした',
+    emptyHint: '文字数を減らすか、アーティスト名で検索してください。ロシア語と英語のキーボード配列に対応しています。',
     group: {
       recent: '最近使った項目',
       commands: 'コマンド',
@@ -126,6 +127,7 @@ export const overlays = {
     footClose: 'Esc 閉じる',
   },
   details: {
+    loadTopic: '曲のプロパティ',
     label: '曲のプロパティ',
     title: 'プロパティ',
     loved: 'お気に入り',

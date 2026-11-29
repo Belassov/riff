@@ -2,6 +2,7 @@
 import { p } from '../../types';
 
 export const headphones = {
+  failureTopics: { settings: 'configurações dos fones de ouvido', bypass: 'comparação A/B', profile: 'perfil dos fones de ouvido' },
   ohm: 'ohms',
   sec: { title: 'Correção dos fones', kw: 'fones de ouvido headphones resposta de frequência eq autoeq correção' },
   suggest: {
@@ -23,6 +24,7 @@ export const headphones = {
     filters: 'Filtros',
   },
   ab: {
+    unknown: 'Não foi possível confirmar o estado da comparação A/B',
     title: 'Comparar com e sem correção (Ctrl B). Mantenha pressionado para comparar enquanto segura',
     unavailable: 'O A/B está disponível quando a correção está ativada',
     b: 'B — sem correção',

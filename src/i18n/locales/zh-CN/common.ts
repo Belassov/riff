@@ -63,6 +63,11 @@ export const common: PartialMessages<typeof En> = {
     loading: '正在加载…',
     none: '无',
   },
+  failure: {
+    save: '无法保存：{topic}',
+    load: '无法加载：{topic}',
+    run: '无法启动：{topic}',
+  },
   key: {
     space: '空格',
   },

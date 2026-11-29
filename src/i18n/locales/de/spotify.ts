@@ -1,5 +1,6 @@
 /** Deutsch — Namespace `spotify`. */
 export const spotify = {
+  failureTopics: { playlists: 'Spotify-Playlists', albums: 'gespeicherte Spotify-Alben', quality: 'Spotify-Streamingqualität', status: 'Status des Spotify-Kontos' },
   err: {
     notLoggedIn: 'Spotify: nicht angemeldet',
     loginCancelled: 'Anmeldung abgebrochen',

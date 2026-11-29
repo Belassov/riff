@@ -8,6 +8,7 @@ export const dupes: PartialMessages<typeof En> = {
   sameAlbum: '仅限同一专辑',
   sameAlbumHint: '只把同一专辑内的副本视为重复（否则专辑与合集中的同一曲目也算重复）',
   swap: '从播放列表中移除较差的副本',
+  stale: '正在更新重复项搜索结果，暂时显示上次的结果',
   swapAllHint: '在所有播放列表中，用最佳副本替换较差的副本。文件不会被更改，可按 Ctrl+Z 撤销',
   swapGroupHint: '在播放列表中，用最佳副本替换此录音的较差副本。文件不会被更改，可按 Ctrl+Z 撤销',
   failed: '无法查找重复项：',

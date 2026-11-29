@@ -43,6 +43,8 @@ export const smart: PartialMessages<typeof En> = {
     updated: 'Reglas de «{name}» actualizadas · {count}',
     created: 'Lista inteligente «{name}» creada · {count}',
     saveFailed: 'No se pudo guardar: {error}',
+    ruleSavedRenameFailed: 'Se guardaron las reglas. No se pudo cambiar el nombre de la lista.',
+    reloadTopic: 'lista inteligente',
   },
   field: {
     title: 'Título', artist: 'Artista', albumArtist: 'Artista del álbum', album: 'Álbum', genre: 'Género', codec: 'Formato', path: 'Ruta del archivo',

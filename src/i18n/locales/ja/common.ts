@@ -62,6 +62,11 @@ export const common = {
     loading: '読み込み中…',
     none: 'なし',
   },
+  failure: {
+    save: '保存できませんでした：{topic}',
+    load: '読み込めませんでした：{topic}',
+    run: '開始できませんでした：{topic}',
+  },
   key: {
     space: 'スペース',
   },

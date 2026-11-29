@@ -42,6 +42,8 @@ export const smart = {
     updated: '「{name}」の条件を更新しました · {count}',
     created: 'スマートプレイリスト「{name}」を作成しました · {count}',
     saveFailed: '保存できませんでした：{error}',
+    ruleSavedRenameFailed: '条件を保存しました。プレイリスト名は変更できませんでした。',
+    reloadTopic: 'スマートプレイリスト',
   },
   field: {
     title: 'タイトル', artist: 'アーティスト', albumArtist: 'アルバムアーティスト', album: 'アルバム', genre: 'ジャンル', codec: 'フォーマット', path: 'ファイルパス',

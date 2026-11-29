@@ -3,6 +3,7 @@ import type { PartialMessages } from '../../types';
 import type { spotify as En } from '../en/spotify';
 
 export const spotify: PartialMessages<typeof En> = {
+  failureTopics: { playlists: 'Spotify 播放列表', albums: 'Spotify 已收藏的专辑', quality: 'Spotify 流媒体音质', status: 'Spotify 账户状态' },
   err: {
     notLoggedIn: 'Spotify：未登录',
     loginCancelled: '登录已取消',

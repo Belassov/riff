@@ -100,6 +100,7 @@ export const overlays = {
     label: 'Suche und Befehle',
     placeholder: 'Titel, Album, Interpret oder Befehl',
     empty: 'Nichts gefunden für „{q}“',
+    emptyHint: 'Gib weniger Buchstaben ein oder suche nach einem Interpreten. Russische und englische Tastaturlayouts funktionieren.',
     group: {
       recent: 'Zuletzt',
       commands: 'Befehle',
@@ -126,6 +127,7 @@ export const overlays = {
     footClose: 'Esc schließen',
   },
   details: {
+    loadTopic: 'Titeleigenschaften',
     label: 'Titeleigenschaften',
     title: 'Eigenschaften',
     loved: 'Favorit',

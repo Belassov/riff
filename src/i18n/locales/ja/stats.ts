@@ -6,6 +6,8 @@ export const stats = {
   title: '統計',
   since: '{date} 以降の履歴',
   historyTitle: '再生履歴',
+  historyTopic: '再生履歴の設定',
+  stalePeriod: '選択した期間を読み込む間、直前に表示していた期間（{period}）のデータを表示します',
   period: '期間',
   range: { week: '7 日間', month: '30 日間', year: '1 年', all: '全期間' },
   rangeText: { week: '過去 7 日間', month: '過去 30 日間', year: '過去 1 年間', all: '全期間' },

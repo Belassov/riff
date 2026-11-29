@@ -62,6 +62,11 @@ export const common: PartialMessages<typeof En> = {
     loading: 'Завантаження…',
     none: 'Немає',
   },
+  failure: {
+    save: 'Не вдалося зберегти: {topic}',
+    load: 'Не вдалося завантажити: {topic}',
+    run: 'Не вдалося запустити: {topic}',
+  },
   key: {
     space: 'Пробіл',
   },

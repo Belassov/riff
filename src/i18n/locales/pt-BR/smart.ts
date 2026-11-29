@@ -42,6 +42,8 @@ export const smart = {
     updated: 'Regras de “{name}” atualizadas · {count}',
     created: 'Playlist inteligente “{name}” criada · {count}',
     saveFailed: 'Não foi possível salvar: {error}',
+    ruleSavedRenameFailed: 'Regras salvas. Não foi possível renomear a playlist.',
+    reloadTopic: 'playlist inteligente',
   },
   field: {
     title: 'Título', artist: 'Artista', albumArtist: 'Artista do álbum', album: 'Álbum', genre: 'Gênero', codec: 'Formato', path: 'Caminho do arquivo',

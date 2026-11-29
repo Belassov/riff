@@ -62,6 +62,11 @@ export const common = {
     loading: 'Carregando…',
     none: 'Nenhum',
   },
+  failure: {
+    save: 'Não foi possível salvar: {topic}',
+    load: 'Não foi possível carregar: {topic}',
+    run: 'Não foi possível iniciar: {topic}',
+  },
   key: {
     space: 'Espaço',
   },

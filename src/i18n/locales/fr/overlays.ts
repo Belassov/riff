@@ -100,6 +100,7 @@ export const overlays = {
     label: 'Recherche et commandes',
     placeholder: 'Titre, album, artiste ou commande',
     empty: 'Aucun résultat pour\u00A0«\u00A0{q}\u00A0»',
+    emptyHint: 'Tape moins de lettres ou cherche par artiste. Les dispositions de clavier russe et anglaise fonctionnent.',
     group: {
       recent: 'Récents',
       commands: 'Commandes',
@@ -126,6 +127,7 @@ export const overlays = {
     footClose: 'Échap fermer',
   },
   details: {
+    loadTopic: 'propriétés du titre',
     label: 'Propriétés du titre',
     title: 'Propriétés',
     loved: 'Favori',

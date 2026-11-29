@@ -6,6 +6,8 @@ export const stats = {
   title: 'Statistik',
   since: 'Verlauf seit {date}',
   historyTitle: 'Hörverlauf',
+  historyTopic: 'Einstellung für den Hörverlauf',
+  stalePeriod: 'Bis der gewählte Zeitraum geladen ist, siehst du den bisherigen Zeitraum ({period})',
   period: 'Zeitraum',
   range: { week: '7 Tage', month: '30 Tage', year: 'Jahr', all: 'Gesamt' },
   rangeText: { week: 'in den letzten 7 Tagen', month: 'in den letzten 30 Tagen', year: 'im letzten Jahr', all: 'insgesamt' },

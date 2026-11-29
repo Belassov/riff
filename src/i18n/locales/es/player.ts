@@ -164,6 +164,8 @@ export const player: PartialMessages<typeof En> = {
     shuffle: 'Mezclar la cola',
     shuffled: 'Cola mezclada',
     changedSinceShuffle: 'La cola ha cambiado desde que se mezcló',
+    editFailed: 'No se pudo actualizar la cola',
+    undoFailed: 'No se pudo deshacer el cambio en la cola',
     cleared: 'Cola vaciada · {tracks}',
     empty: 'La cola está vacía. El «+» de una pista la añade al final de la cola; Ctrl + clic en «+» la reproduce a continuación. También puedes arrastrar pistas aquí.',
     nextFrom: 'A continuación, de «{name}»',

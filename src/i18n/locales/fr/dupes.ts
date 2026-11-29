@@ -7,6 +7,7 @@ export const dupes = {
   sameAlbum: 'Même album uniquement',
   sameAlbumHint: 'Ne compter comme doublons que les copies au sein d’un même album (sinon un album et une compilation comptent aussi)',
   swap: 'Retirer les moins bonnes copies des playlists',
+  stale: 'Les résultats précédents restent affichés pendant la recherche de doublons',
   swapAllHint: 'Remplace les moins bonnes copies par les meilleures dans toutes les playlists. Les fichiers ne changent pas\u00A0; annulation avec Ctrl+Z',
   swapGroupHint: 'Remplace les moins bonnes copies de cet enregistrement par la meilleure dans les playlists. Les fichiers ne changent pas\u00A0; annulation avec Ctrl+Z',
   failed: 'Impossible de chercher les doublons\u00A0:',

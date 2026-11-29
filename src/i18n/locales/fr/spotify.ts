@@ -1,6 +1,7 @@
 /** Namespace `spotify` — the Spotify view, sidebar, account page, commands. */
 
 export const spotify = {
+  failureTopics: { playlists: 'playlists Spotify', albums: 'albums Spotify enregistrés', quality: 'qualité du streaming Spotify', status: 'état du compte Spotify' },
   err: {
     notLoggedIn: 'Spotify\u00A0: non connecté',
     loginCancelled: 'connexion annulée',

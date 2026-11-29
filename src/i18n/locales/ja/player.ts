@@ -161,6 +161,8 @@ export const player = {
     shuffle: '再生キューをシャッフル',
     shuffled: '再生キューをシャッフルしました',
     changedSinceShuffle: 'シャッフル後に再生キューが変更されました',
+    editFailed: '再生キューを更新できませんでした',
+    undoFailed: '再生キューの変更を取り消せませんでした',
     cleared: '再生キューをクリアしました · {tracks}',
     empty: '再生キューは空です。曲の「+」で再生キューの末尾に追加、Ctrl + 「+」クリックで次に再生します。曲をここにドラッグすることもできます。',
     nextFrom: '「{name}」から次に再生',

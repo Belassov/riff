@@ -8,6 +8,7 @@ export const dupes: PartialMessages<typeof En> = {
   sameAlbum: 'Solo del mismo álbum',
   sameAlbumHint: 'Cuenta como duplicados solo las copias dentro de un mismo álbum (si no, también cuentan un álbum y una recopilación)',
   swap: 'Quitar las peores copias de las listas',
+  stale: 'Se muestran los resultados anteriores mientras se actualiza la búsqueda de duplicados',
   swapAllHint: 'Sustituye las peores copias por las mejores en todas las listas. Los archivos no se modifican; se deshace con Ctrl+Z',
   swapGroupHint: 'Sustituye las peores copias de esta grabación por la mejor en las listas. Los archivos no se modifican; se deshace con Ctrl+Z',
   failed: 'No se pudieron buscar duplicados:',

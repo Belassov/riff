@@ -2,6 +2,7 @@
 import { p } from '../../types';
 
 export const headphones = {
+  failureTopics: { settings: 'Kopfhörereinstellungen', bypass: 'A/B-Vergleich', profile: 'Kopfhörerprofil' },
   ohm: 'Ohm',
   sec: { title: 'Kopfhörerkorrektur', kw: 'kopfhörer frequenzgang eq autoeq headphones frequency response' },
   suggest: {
@@ -23,6 +24,7 @@ export const headphones = {
     filters: 'Filter',
   },
   ab: {
+    unknown: 'Der A/B-Status konnte nicht bestätigt werden',
     title: 'Mit und ohne Korrektur vergleichen (Strg B). Gedrückt halten, um zu vergleichen',
     unavailable: 'A/B ist verfügbar, wenn die Korrektur eingeschaltet ist',
     b: 'B – ohne Korrektur',

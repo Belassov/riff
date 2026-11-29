@@ -42,6 +42,8 @@ export const smart: PartialMessages<typeof En> = {
     updated: 'Правила «{name}» оновлено · {count}',
     created: 'Розумний плейлист «{name}» створено · {count}',
     saveFailed: 'Не вдалося зберегти: {error}',
+    ruleSavedRenameFailed: 'Правила збережено. Не вдалося перейменувати плейлист.',
+    reloadTopic: 'розумний плейлист',
   },
   field: {
     title: 'Назва', artist: 'Виконавець', albumArtist: 'Виконавець альбому', album: 'Альбом', genre: 'Жанр', codec: 'Формат', path: 'Шлях до файлу',

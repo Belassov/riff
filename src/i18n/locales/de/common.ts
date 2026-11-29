@@ -62,6 +62,11 @@ export const common = {
     loading: 'Wird geladen …',
     none: 'Keine',
   },
+  failure: {
+    save: 'Speichern fehlgeschlagen: {topic}',
+    load: 'Laden fehlgeschlagen: {topic}',
+    run: 'Start fehlgeschlagen: {topic}',
+  },
   key: {
     space: 'Leertaste',
   },

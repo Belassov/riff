@@ -101,6 +101,7 @@ export const overlays: PartialMessages<typeof En> = {
     label: 'Buscar y comandos',
     placeholder: 'Pista, álbum, artista o comando',
     empty: 'No se encontró nada para «{q}»',
+    emptyHint: 'Escribe menos letras o busca por artista. Puedes usar la distribución de teclado rusa o inglesa.',
     group: {
       recent: 'Recientes',
       commands: 'Comandos',
@@ -127,6 +128,7 @@ export const overlays: PartialMessages<typeof En> = {
     footClose: 'Esc cerrar',
   },
   details: {
+    loadTopic: 'propiedades de la pista',
     label: 'Propiedades de la pista',
     title: 'Propiedades',
     loved: 'Favorita',

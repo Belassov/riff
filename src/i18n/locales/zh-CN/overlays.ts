@@ -101,6 +101,7 @@ export const overlays: PartialMessages<typeof En> = {
     label: '搜索和命令',
     placeholder: '曲目、专辑、艺人或命令',
     empty: '没有找到与“{q}”相关的内容',
+    emptyHint: '试着少输几个字母，或按艺术家搜索。支持俄语和英语键盘布局。',
     group: {
       recent: '最近',
       commands: '命令',
@@ -127,6 +128,7 @@ export const overlays: PartialMessages<typeof En> = {
     footClose: 'Esc 关闭',
   },
   details: {
+    loadTopic: '曲目属性',
     label: '曲目属性',
     title: '属性',
     loved: '喜欢',

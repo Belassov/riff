@@ -43,6 +43,8 @@ export const smart: PartialMessages<typeof En> = {
     updated: '“{name}”的规则已更新 · {count}',
     created: '已创建智能播放列表“{name}” · {count}',
     saveFailed: '无法保存：{error}',
+    ruleSavedRenameFailed: '规则已保存。无法重命名播放列表。',
+    reloadTopic: '智能播放列表',
   },
   field: {
     title: '标题', artist: '艺人', albumArtist: '专辑艺人', album: '专辑', genre: '流派', codec: '格式', path: '文件路径',

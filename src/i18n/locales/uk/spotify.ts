@@ -2,6 +2,7 @@ import type { PartialMessages } from '../../types';
 import type { spotify as En } from '../en/spotify';
 
 export const spotify: PartialMessages<typeof En> = {
+  failureTopics: { playlists: 'плейлисти Spotify', albums: 'збережені альбоми Spotify', quality: 'якість звуку Spotify', status: 'стан облікового запису Spotify' },
   err: {
     notLoggedIn: 'Spotify: вхід не виконано',
     loginCancelled: 'вхід скасовано',

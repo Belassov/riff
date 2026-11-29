@@ -172,6 +172,8 @@ export const player: PartialMessages<typeof En> = {
     shuffle: 'Перемішати чергу',
     shuffled: 'Чергу перемішано',
     changedSinceShuffle: 'Черга змінилася після перемішування',
+    editFailed: 'Не вдалося змінити чергу',
+    undoFailed: 'Не вдалося скасувати зміну черги',
     cleared: 'Чергу очищено · {tracks}',
     empty: 'Черга порожня. «+» на треку додає його в кінець черги, Ctrl + клік на «+» — зіграє наступним. Треки можна й перетягнути сюди.',
     nextFrom: 'Далі з «{name}»',

@@ -6,6 +6,8 @@ export const stats = {
   title: 'Statistiques',
   since: 'Historique depuis le {date}',
   historyTitle: 'Historique d’écoute',
+  historyTopic: 'réglage de l’historique d’écoute',
+  stalePeriod: 'La période précédente ({period}) reste affichée pendant le chargement de celle que tu as choisie',
   period: 'Période',
   range: { week: '7 jours', month: '30 jours', year: 'Année', all: 'Tout' },
   rangeText: { week: 'ces 7 derniers jours', month: 'ces 30 derniers jours', year: 'cette dernière année', all: 'depuis toujours' },

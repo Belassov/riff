@@ -2,6 +2,7 @@ import type { PartialMessages } from '../../types';
 import type { spotify as En } from '../en/spotify';
 
 export const spotify: PartialMessages<typeof En> = {
+  failureTopics: { playlists: 'listas de Spotify', albums: 'álbumes guardados de Spotify', quality: 'calidad de streaming de Spotify', status: 'estado de la cuenta de Spotify' },
   err: {
     notLoggedIn: 'Spotify: sesión no iniciada',
     loginCancelled: 'inicio de sesión cancelado',

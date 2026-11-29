@@ -1,5 +1,6 @@
 /** Namespace `spotify`. */
 export const spotify = {
+  failureTopics: { playlists: 'Spotify のプレイリスト', albums: 'Spotify で保存したアルバム', quality: 'Spotify のストリーミング音質', status: 'Spotify アカウントの状態' },
   err: {
     notLoggedIn: 'Spotify：サインインしていません',
     loginCancelled: 'サインインがキャンセルされました',

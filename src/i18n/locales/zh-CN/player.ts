@@ -162,6 +162,8 @@ export const player: PartialMessages<typeof En> = {
     shuffle: '打乱队列',
     shuffled: '已打乱队列',
     changedSinceShuffle: '队列打乱后已发生变化',
+    editFailed: '无法更新队列',
+    undoFailed: '无法撤销队列更改',
     cleared: '队列已清空 · {tracks}',
     empty: '队列为空。点击曲目上的“+”可将其添加到队列末尾，按住 Ctrl 点击“+”则下一首播放。你也可以把曲目拖到这里。',
     nextFrom: '接下来来自“{name}”',

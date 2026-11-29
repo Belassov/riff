@@ -163,6 +163,8 @@ export const player = {
     shuffle: 'Embaralhar fila',
     shuffled: 'Fila embaralhada',
     changedSinceShuffle: 'A fila mudou desde que foi embaralhada',
+    editFailed: 'Não foi possível atualizar a fila',
+    undoFailed: 'Não foi possível desfazer a alteração na fila',
     cleared: 'Fila limpa · {tracks}',
     empty: 'A fila está vazia. O «+» em uma faixa a adiciona ao fim da fila; Ctrl + clique no «+» — toca em seguida. Você também pode arrastar faixas para cá.',
     nextFrom: 'A seguir de «{name}»',

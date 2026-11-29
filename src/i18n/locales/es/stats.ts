@@ -7,6 +7,8 @@ export const stats: PartialMessages<typeof En> = {
   title: 'Estadísticas',
   since: 'Historial desde {date}',
   historyTitle: 'Historial de reproducción',
+  historyTopic: 'ajuste del historial de reproducción',
+  stalePeriod: 'Se muestra el periodo anterior ({period}) mientras se carga el seleccionado',
   period: 'Periodo',
   range: { week: '7 días', month: '30 días', year: 'Año', all: 'Siempre' },
   rangeText: { week: 'en los últimos 7 días', month: 'en los últimos 30 días', year: 'en el último año', all: 'de todos los tiempos' },

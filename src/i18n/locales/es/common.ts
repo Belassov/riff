@@ -63,6 +63,11 @@ export const common: PartialMessages<typeof En> = {
     loading: 'Cargando…',
     none: 'Ninguno',
   },
+  failure: {
+    save: 'No se pudo guardar: {topic}',
+    load: 'No se pudo cargar: {topic}',
+    run: 'No se pudo iniciar: {topic}',
+  },
   key: {
     space: 'Espacio',
   },
