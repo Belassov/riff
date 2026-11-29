@@ -255,7 +255,12 @@ export function useTrackList(opts: TrackListOptions) {
         const h = hit(cur().containerRef.current, e.target); if (!h) return;
         const { order, base } = cur(); const k = order[h.i]; if (k === undefined) return;
         // «+»: toggle in queue; Ctrl+click = play next (front of the queue).
-        if (h.act === 'queue') { if (e.ctrlKey || e.metaKey) void playNext([base[k]]); else void toggleQueue(base[k]); return; }
+        if (h.act === 'queue') {
+          const seen = h.btn?.dataset.queueThrough;
+          if (e.ctrlKey || e.metaKey) void playNext([base[k]]);
+          else void toggleQueue(base[k], seen === undefined ? null : Number(seen));
+          return;
+        }
         if (h.act === 'more') {
           ensureSelected(h.i);
           const r = h.btn!.getBoundingClientRect();

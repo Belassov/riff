@@ -91,6 +91,115 @@ fn ctx(ids: &[TrackId], index: usize) -> PlayContext {
     PlayContext { source_id: "pl".into(), source_name: "Test".into(), track_ids: ids.to_vec(), index }
 }
 
+/// Remember the rows the UI saw, then consume the head and append another copy of track 2.
+fn shifted_queue(tag: &str) -> (Rig, Vec<QueueKey>) {
+    let r = rig(tag, &[(1, 8.0), (2, 8.0), (3, 8.0)], NullConfig { speed: 1.0, ..Default::default() });
+    r.p.set_queue(vec![1, 2, 1, 3]);
+    r.p.sync();
+    let seen = r.p.state().queue_keys;
+    r.p.next();
+    r.p.pause();
+    r.p.enqueue(vec![2]);
+    r.p.sync();
+    assert_eq!(r.p.state().queue, [2, 1, 3, 2]);
+    (r, seen)
+}
+
+#[test]
+fn atomic_queue_insert_move_remove_and_play_address_occurrences() {
+    use QueueEdit::*;
+    use QueueEditResult::{Applied, Unchanged};
+    use QueueGap::*;
+    let (r, seen) = shifted_queue("atomic-rows");
+    let edit = |op| r.p.edit_queue(op).unwrap();
+    assert_eq!(edit(Remove { key: seen[0] }), Unchanged, "the consumed copy stays gone");
+    assert_eq!(edit(Play { key: seen[0] }), Unchanged);
+    assert_eq!(edit(Move { key: seen[0], at: End }), Unchanged);
+    assert_eq!(edit(Move { key: seen[1], at: Before(seen[0]) }), Unchanged);
+    assert_eq!(edit(Insert { at: Before(seen[3]), ids: vec![3, 1] }), Applied);
+    assert_eq!(r.p.state().queue, [2, 1, 3, 1, 3, 2]);
+    assert_eq!(edit(Move { key: seen[2], at: After(seen[3]) }), Applied);
+    assert_eq!(r.p.state().queue, [2, 3, 1, 3, 1, 2]);
+    assert_eq!(edit(Remove { key: seen[1] }), Applied);
+    assert_eq!(edit(Remove { key: seen[1] }), Unchanged, "a repeated delete preserves the later copy");
+    assert_eq!(edit(Play { key: seen[2] }), Applied);
+    r.p.pause();
+    r.p.sync();
+    assert_eq!(r.p.state().track_id, Some(1));
+    assert_eq!(r.p.state().queue, [3, 1, 3, 2], "play removes the later occurrence of track 1");
+    assert_eq!(edit(Insert { at: Before(seen[0]), ids: vec![2] }), Applied);
+    assert_eq!(r.p.state().queue, [3, 1, 3, 2, 2], "drop with a vanished anchor appends");
+}
+
+#[test]
+fn atomic_queue_insert_after_a_natural_end_preserves_the_remaining_occurrences() {
+    let r = rig("atomic-natural", &[(1, 8.0), (2, 8.0), (3, 0.2)], NullConfig { speed: 1.0, ..Default::default() });
+    r.p.set_queue(vec![1, 2, 1]);
+    r.p.sync();
+    let seen = r.p.state().queue_keys;
+    r.p.play_context(ctx(&[3], 0));
+    r.wait("queued head heard", |r| r.p.state().track_id == Some(1));
+    r.p.pause();
+    r.p.enqueue(vec![2]);
+    let edit = QueueEdit::Insert { at: QueueGap::Before(seen[2]), ids: vec![3] };
+    assert_eq!(r.p.edit_queue(edit).unwrap(), QueueEditResult::Applied);
+    let state = r.p.state();
+    assert_eq!(state.queue, [2, 3, 1, 2]);
+    assert_eq!([state.queue_keys[0], state.queue_keys[2]], [seen[1], seen[2]]);
+}
+
+#[test]
+fn atomic_queue_clear_returns_only_removed_entries_and_undo_prepends() {
+    use QueueEdit::*;
+    let (r, seen) = shifted_queue("atomic-clear");
+    let QueueEditResult::Cleared { ids } = r.p.edit_queue(Clear).unwrap() else { panic!("expected a clear receipt") };
+    assert_eq!(ids, [2, 1, 3, 2]);
+    r.p.enqueue(vec![3]);
+    r.p.play_next(vec![1]);
+    r.p.edit_queue(Insert { at: QueueGap::Front, ids }).unwrap();
+    assert_eq!(r.p.state().queue, [2, 1, 3, 2, 1, 3]);
+    assert_eq!(r.p.edit_queue(Remove { key: seen[1] }).unwrap(), QueueEditResult::Unchanged);
+    let newest = *r.p.state().queue_keys.iter().max().unwrap();
+    r.p.edit_queue(SetQueued { track: 1, seen: Some(newest) }).unwrap();
+    assert_eq!(r.p.state().queue, [2, 3, 2, 3]);
+    r.p.edit_queue(SetQueued { track: 1, seen: None }).unwrap();
+    assert_eq!(r.p.edit_queue(SetQueued { track: 1, seen: Some(newest) }).unwrap(), QueueEditResult::Unchanged);
+    assert_eq!(r.p.edit_queue(SetQueued { track: 1, seen: None }).unwrap(), QueueEditResult::Unchanged);
+    assert_eq!(r.p.state().queue, [2, 3, 2, 3, 1]);
+}
+
+#[test]
+fn atomic_queue_shuffle_undo_checks_the_live_prefix_including_duplicate_keys() {
+    use QueueEdit::*;
+    use QueueEditResult::*;
+    let (r, _) = shifted_queue("atomic-shuffle");
+    let original = r.p.state();
+    let Shuffled { before, after } = r.p.edit_queue(Shuffle).unwrap() else { panic!("expected a shuffle receipt") };
+    let shuffled = r.p.state();
+    assert_ne!(shuffled.queue, original.queue);
+    assert_eq!(before, original.queue_keys);
+    assert_eq!(after, shuffled.queue_keys);
+    r.p.enqueue(vec![2, 3]);
+    assert_eq!(r.p.edit_queue(UndoShuffle { before, after }).unwrap(), Applied);
+    assert_eq!(r.p.state().queue, [2, 1, 3, 2, 2, 3]);
+    assert!(r.p.state().queue_keys.starts_with(&original.queue_keys));
+
+    let Shuffled { before, after } = r.p.edit_queue(Shuffle).unwrap() else { panic!("expected a shuffle receipt") };
+    let same_tracks = r.p.state().queue;
+    r.p.next();
+    r.p.pause();
+    r.p.sync();
+    let remaining = r.p.state().queue_keys;
+    assert_eq!(remaining, after[1..]);
+    assert_eq!(r.p.edit_queue(UndoShuffle { before: before.clone(), after: after.clone() }).unwrap(), Unchanged);
+    assert_eq!(r.p.state().queue_keys, remaining);
+    r.p.set_queue(same_tracks);
+    r.p.sync();
+    let replaced = r.p.state().queue_keys;
+    assert_eq!(r.p.edit_queue(UndoShuffle { before, after }).unwrap(), Unchanged);
+    assert_eq!(r.p.state().queue_keys, replaced);
+}
+
 #[test]
 fn queue_plays_before_context_and_keeps_index() {
     let r = rig("queue", &[(1, 0.4), (2, 0.4), (3, 0.4), (5, 0.4)], fast());
@@ -1596,6 +1705,7 @@ fn shutdown_fades_out_and_ends_the_engine() {
     assert!(!r.p.is_alive());
     r.p.play(); // ignored, must not hang
     r.p.sync();
+    assert!(r.p.edit_queue(QueueEdit::Clear).is_err(), "a dead engine must reject an edit");
     // the capture ends in silence reached through a fade, not a cut: no step from full level to 0
     let left: Vec<f32> = cap.lock().iter().step_by(2).copied().collect();
     let last = left.iter().rposition(|v| v.abs() > 1e-6).expect("audio");

@@ -3,14 +3,14 @@
 export const canShuffleQueue = <T>(items: readonly T[]) => items.some((item) => item !== items[0]);
 
 /** Fisher–Yates on a copy. If it happens to reproduce the input, swap two distinct items. */
-export function shuffledQueue<T>(items: readonly T[]): T[] {
+export function shuffledQueue<T>(items: readonly T[], equal = (a: T, b: T) => a === b): T[] {
   const out = items.slice();
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [out[i], out[j]] = [out[j], out[i]];
   }
-  if (out.every((id, i) => id === items[i])) {
-    const other = out.findIndex((id) => id !== out[0]);
+  if (out.every((item, i) => equal(item, items[i]))) {
+    const other = out.findIndex((item) => !equal(item, out[0]));
     if (other >= 0) [out[0], out[other]] = [out[other], out[0]];
   }
   return out;

@@ -144,6 +144,22 @@ export interface OutputInfo {
   bitPerfect: boolean;
 }
 
+/** Monotonically increasing, process-local identity of one enqueue. */
+export type QueueKey = number;
+export type QueueGap = 'front' | 'end' | { before: QueueKey } | { after: QueueKey };
+export type QueueEdit =
+  | { kind: 'insert'; at: QueueGap; ids: TrackId[] }
+  | { kind: 'remove' | 'play'; key: QueueKey }
+  | { kind: 'move'; key: QueueKey; at: QueueGap }
+  /** Table button: null adds if absent, otherwise remove copies through the newest displayed key. */
+  | { kind: 'setQueued'; track: TrackId; seen: QueueKey | null }
+  | { kind: 'clear' | 'shuffle' }
+  | { kind: 'undoShuffle'; before: QueueKey[]; after: QueueKey[] };
+export type QueueEditResult =
+  | { kind: 'unchanged' | 'applied' }
+  | { kind: 'cleared'; ids: TrackId[] }
+  | { kind: 'shuffled'; before: QueueKey[]; after: QueueKey[] };
+
 export interface PlayerState {
   status: PlaybackStatus;
   trackId: TrackId | null;
@@ -160,6 +176,8 @@ export interface PlayerState {
   stopAfterCurrent: boolean;
   /** User queue ("+" in rows). Plays before continuing the context. */
   queue: TrackId[];
+  /** Parallel to queue, optional when empty. Restoring a session assigns fresh keys. */
+  queueKeys?: QueueKey[];
   /** (Wire detail of the Tauri transport: `player:state` events leave out an unchanged `trackIds` list — src-tauri
    *  `wire.rs`; `api/tauri.ts` puts it back, so listeners always get the whole context.) */
   context: PlayContext | null;
@@ -667,7 +685,10 @@ export interface Backend {
   setShuffle(on: boolean): Promise<void>;
   setRepeat(mode: RepeatMode): Promise<void>;
   setStopAfterCurrent(on: boolean): Promise<void>;
+  /** Explicit full replacement (e.g. test setup). Interactive edits use editQueue. */
   setQueue(trackIds: TrackId[]): Promise<void>;
+  /** Applies to the current queue. Missing move anchors are a no-op. Inserts with a missing anchor append. */
+  editQueue(edit: QueueEdit): Promise<QueueEditResult>;
   /** Insert at front of queue ("play next"). */
   playNext(trackIds: TrackId[]): Promise<void>;
   /** Append to queue. */

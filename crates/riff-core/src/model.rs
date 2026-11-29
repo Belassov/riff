@@ -135,6 +135,41 @@ pub struct OutputInfo {
     pub bit_perfect: bool,
 }
 
+/// Monotonically increasing identity of one enqueue, including repeated tracks. Process-local.
+pub type QueueKey = u64;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QueueGap {
+    Front,
+    End,
+    Before(QueueKey),
+    After(QueueKey),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum QueueEdit {
+    Insert { at: QueueGap, ids: Vec<TrackId> },
+    Remove { key: QueueKey },
+    Move { key: QueueKey, at: QueueGap },
+    Play { key: QueueKey },
+    /// The table button adds once, or removes the track's occurrences seen when it was drawn.
+    SetQueued { track: TrackId, seen: Option<QueueKey> },
+    Clear,
+    Shuffle,
+    UndoShuffle { before: Vec<QueueKey>, after: Vec<QueueKey> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum QueueEditResult {
+    Unchanged,
+    Applied,
+    Cleared { ids: Vec<TrackId> },
+    Shuffled { before: Vec<QueueKey>, after: Vec<QueueKey> },
+}
+
 // PERSISTED (data/audio.json → `player`). Every persisted struct in this file carries a struct-level
 // `#[serde(default)]`: a file written by an older (or newer) Riff must load field by field —
 // adding a field never resets the user's settings. Keep it that way for new persisted structs.
@@ -153,6 +188,9 @@ pub struct PlayerState {
     pub repeat: RepeatMode,
     pub stop_after_current: bool,
     pub queue: Vec<TrackId>,
+    /// Parallel to `queue`. Session restore assigns fresh keys, including for old sessions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub queue_keys: Vec<QueueKey>,
     pub context: Option<PlayContext>,
     pub output: Option<OutputInfo>,
     /// Short user-facing message (Russian, no file path) of the last non-fatal error; the detailed
@@ -245,6 +283,7 @@ impl Default for PlayerState {
             repeat: RepeatMode::Off,
             stop_after_current: false,
             queue: vec![],
+            queue_keys: vec![],
             context: None,
             output: None,
             last_error: None,

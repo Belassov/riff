@@ -345,6 +345,7 @@ pub fn run() {
             commands::set_repeat,
             commands::set_stop_after_current,
             commands::set_queue,
+            commands::edit_queue,
             commands::play_next,
             commands::enqueue,
             commands::get_eq,

@@ -430,6 +430,11 @@ pub fn set_queue(st: S<'_>, track_ids: Vec<TrackId>) {
     st.player.set_queue(track_ids)
 }
 #[tauri::command]
+pub async fn edit_queue(st: S<'_>, edit: QueueEdit) -> R<QueueEditResult> {
+    let player = st.player.clone();
+    blocking(move || player.edit_queue(edit).map_err(e)).await
+}
+#[tauri::command]
 pub fn play_next(st: S<'_>, track_ids: Vec<TrackId>) {
     st.player.play_next(track_ids)
 }

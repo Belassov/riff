@@ -7,6 +7,7 @@
  * (the play context's index → "n-th occurrence of this id") shows as playing; see `playingOcc`.
  */
 import { memo, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { PlayerState, Track, TrackId } from '@/api/types';
 import { Bars } from '@/components/Bars';
 import { Icon } from '@/components/Icon';
@@ -15,6 +16,7 @@ import { formatTime } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { usePlayFail } from '@/features/transport/playerErrors';
+import { queueMark } from '@/features/nowplaying/queueMarks';
 import { useCursorRow, useSelected, type Selection } from './selection';
 import { hiddenHit } from './filterWhy';
 
@@ -23,15 +25,14 @@ export { Bars };
 
 /**
  * One player subscription per row: play state (0 = not current, 1 = current but paused/stopped,
- * 2 = playing) and queue position (-1 = not queued), packed into one number so the selector result
- * is a primitive (no re-render unless this row's state really changed).
+ * 2 = playing), queue position (-1 = not queued) and the newest occurrence seen for removal.
  */
-function useRowPlayer(id: TrackId, src = '', dup = 0, dupN = 1): [playing: number, queuePos: number] {
-  const code = usePlayer((s) => {
+function useRowPlayer(id: TrackId, src = '', dup = 0, dupN = 1) {
+  return usePlayer(useShallow((s) => {
     const mine = s.trackId === id && (dupN <= 1 || Math.min(playingOcc(s, id, src), dupN - 1) === dup);
-    return (mine ? (s.status === 'playing' ? 2 : 1) : 0) + 4 * (s.queue.indexOf(id) + 1);
-  });
-  return [code & 3, (code >> 2) - 1];
+    const mark = queueMark(s, id);
+    return [mine ? (s.status === 'playing' ? 2 : 1) : 0, mark?.position ?? -1, mark?.newest] as const;
+  }));
 }
 
 /**
@@ -74,11 +75,11 @@ function useUnplayable(id: TrackId, missing: boolean | undefined): string | unde
 }
 const Warn = ({ why }: { why: string }) => <span className="c-warn" title={why} aria-label={why}><Icon name="warning" size={13} /></span>;
 
-function RowButtons({ q }: { q: number }) {
+function RowButtons({ q, newest }: { q: number; newest?: number }) {
   const t = useT();
   return (
     <>
-      <button className={q >= 0 ? 'rb rb-q queued' : 'rb rb-q'} data-act="queue" tabIndex={-1}
+      <button className={q >= 0 ? 'rb rb-q queued' : 'rb rb-q'} data-act="queue" data-queue-through={newest} tabIndex={-1}
         title={q >= 0 ? t('playlist.row.inQueue', { n: String(q + 1) }) : t('playlist.row.addQueue')}>{q < 0 ? '+' : q < 99 ? q + 1 : '99+'}</button>
       <button className="rb rb-more" data-act="more" tabIndex={-1} title={t('playlist.row.more')}><Icon name="more" size={16} /></button>
     </>
@@ -126,7 +127,7 @@ export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showN
   const t = useLibrary((s) => s.tracks.get(id));
   const selected = useSelected(sel, k);
   const cursor = useCursorRow(sel, k);
-  const [playing, q] = useRowPlayer(id, src, dup, dupN);
+  const [playing, q, newest] = useRowPlayer(id, src, dup, dupN);
   const bad = useUnplayable(id, t?.missing);
   return (
     <div className={rowClass('tt-row', playing, selected, cursor, !!bad) + (hit ? ' hit' : '')} data-i={i} role="row" aria-rowindex={i + 2} aria-selected={selected} aria-current={playing ? 'true' : undefined} style={{ transform: `translateY(${top}px)` }}>
@@ -136,7 +137,7 @@ export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showN
       {showAlbum && <div className="c-album ellipsis" role="gridcell">{t?.album}</div>}
       {showYear && <div className="c-year" role="gridcell">{t?.year ?? ''}</div>}
       <div className="c-dur" role="gridcell">{t ? dur(t.duration) : ''}</div>
-      <RowButtons q={q} />
+      <RowButtons q={q} newest={newest} />
     </div>
   );
 });
@@ -147,7 +148,7 @@ export const AlbumRow = memo(function AlbumRow({ i, k, id, sel }: AlbumRowProps)
   const t = useLibrary((s) => s.tracks.get(id));
   const selected = useSelected(sel, k);
   const cursor = useCursorRow(sel, k);
-  const [playing, q] = useRowPlayer(id);
+  const [playing, q, newest] = useRowPlayer(id);
   const bad = useUnplayable(id, t?.missing);
   // Compilations / «feat.» tracks: the track artist after the title when it is not the album's artist.
   const albumArtist = useLibrary((s) => (t ? s.albums.get(t.albumId)?.artist : undefined));
@@ -159,7 +160,7 @@ export const AlbumRow = memo(function AlbumRow({ i, k, id, sel }: AlbumRowProps)
         ? <div className="c-title al-t" role="gridcell" title={`${t!.title} · ${other}`}>{bad && <Warn why={bad} />}<span className="al-t-name ellipsis">{t!.title}</span><span className="al-t-artist ellipsis">{other}</span></div>
         : <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title}</div>}
       <div className="c-dur" role="gridcell">{t ? dur(t.duration) : ''}</div>
-      <RowButtons q={q} />
+      <RowButtons q={q} newest={newest} />
     </div>
   );
 });

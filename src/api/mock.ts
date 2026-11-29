@@ -7,7 +7,7 @@
  */
 import type {
   Album, AlbumAutoEq, AnalyzeProgress, AudioSettings, AutoEqOverride, AutoEqSettings, Backend, BackendEvents, EqState, HeadphoneProfile, HeadphoneSettings, LibrarySnapshot,
-  OutputDevice, PlayContext, Playlist, PlayerState, Track, TrackId, VizFrame,
+  OutputDevice, PlayContext, Playlist, PlayerState, QueueEdit, QueueEditResult, QueueGap, Track, TrackId, VizFrame,
 } from './types';
 import { UP_NEXT_LEN, UP_NEXT_QUEUE_MAX } from './types';
 import { addTick } from '@/lib/canvas';
@@ -19,6 +19,7 @@ import { createMockTools } from './mockTools';
 import { createMockSystem } from './mockSystem';
 import { createMockRecovery } from './mockRecovery';
 import { createMockSleep } from './mockSleep';
+import { moveToGap, shuffledQueue } from '@/features/nowplaying/reorder';
 
 type Listener = (p: unknown) => void;
 
@@ -170,6 +171,8 @@ export function createMockBackend(): Backend {
   // from the current track on), `orderPos` = where the context stands, `fromQueue` = the current
   // track came from the queue (the context does not move). `upNext` walks it — a promise.
   let order: number[] = [], orderPos = 0, fromQueue = false;
+  let queue: { key: number; track: TrackId }[] = [], nextQueueKey = 1;
+  const entries = (ids: TrackId[]) => ids.map((track) => ({ track, key: nextQueueKey++ }));
   const shuffleArr = <T,>(a: T[]) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const buildOrder = () => {
     const c = st.context; if (!c) { order = []; orderPos = 0; return; }
@@ -200,7 +203,10 @@ export function createMockBackend(): Backend {
   };
   const upNext = () => upNextWalk().map(([id]) => id);
   const pos = () => (st.status === 'playing' ? st.position + (Date.now() - st.positionAt) / 1000 : st.position);
-  const push = () => { st.positionAt = Date.now(); st.upNext = upNext(); syncViz(); emit('player:state', structuredClone(st)); };
+  const push = () => {
+    st.queue = queue.map((e) => e.track); st.queueKeys = queue.map((e) => e.key);
+    st.positionAt = Date.now(); st.upNext = upNext(); syncViz(); emit('player:state', structuredClone(st));
+  };
   const load = (id: TrackId | null, play = true) => {
     // Like the real backend: a play counts when ≥ 50 % or ≥ 4 min was heard (not at track start).
     const prev = st.trackId ? byId.get(st.trackId) : undefined;
@@ -217,7 +223,7 @@ export function createMockBackend(): Backend {
   const advance = (manual: boolean) => {
     if (!manual && st.stopAfterCurrent) { st.stopAfterCurrent = false; st.status = 'stopped'; st.position = 0; push(); return; }
     if (!manual && st.repeat === 'one' && st.trackId) { load(st.trackId); return; }
-    if (st.queue.length) { fromQueue = true; load(st.queue.shift()!); return; }
+    if (queue.length) { fromQueue = true; load(queue.shift()!.track); return; }
     const c = st.context; if (!c || !c.trackIds.length) { load(null); return; }
     let p = orderPos + 1;
     if (p >= order.length && st.repeat !== 'all' && audio.autoContinue) {
@@ -229,6 +235,73 @@ export function createMockBackend(): Backend {
     orderPos = p; fromQueue = false; c.index = order[p]; load(c.trackIds[order[p]]);
   };
   setInterval(() => { if (st.status === 'playing' && st.trackId && pos() >= st.duration) advance(false); }, 250);
+
+  const gapIndex = (at: QueueGap) => {
+    if (at === 'front') return 0;
+    if (at === 'end') return queue.length;
+    if ('before' in at) return queue.findIndex((e) => e.key === at.before);
+    const i = queue.findIndex((e) => e.key === at.after);
+    return i < 0 ? -1 : i + 1;
+  };
+  const editQueue = (edit: QueueEdit): QueueEditResult => {
+    const unchanged = { kind: 'unchanged' } as const;
+    let result: QueueEditResult = { kind: 'applied' };
+    switch (edit.kind) {
+      case 'insert': {
+        if (!edit.ids.length) return unchanged;
+        const anchor = gapIndex(edit.at), gap = anchor < 0 ? queue.length : anchor;
+        queue = queue.slice(0, gap).concat(entries(edit.ids), queue.slice(gap));
+        break;
+      }
+      case 'move': {
+        const from = queue.findIndex((e) => e.key === edit.key), gap = gapIndex(edit.at);
+        if (from < 0 || gap < 0 || gap === from || gap === from + 1) return unchanged;
+        queue = moveToGap(queue, from, gap);
+        break;
+      }
+      case 'play':
+      case 'remove': {
+        const i = queue.findIndex((e) => e.key === edit.key);
+        if (i < 0) return unchanged;
+        const [entry] = queue.splice(i, 1);
+        if (edit.kind === 'play') { fromQueue = true; load(entry.track); return result; }
+        break;
+      }
+      case 'setQueued': {
+        const { track, seen } = edit;
+        if (seen === null) {
+          if (queue.some((e) => e.track === track)) return unchanged;
+          queue.push(...entries([track]));
+        } else {
+          const remaining = queue.filter((e) => e.track !== track || e.key > seen);
+          if (remaining.length === queue.length) return unchanged;
+          queue = remaining;
+        }
+        break;
+      }
+      case 'clear':
+        result = { kind: 'cleared', ids: queue.map((e) => e.track) };
+        queue = [];
+        break;
+      case 'shuffle': {
+        if (!queue.some((e) => e.track !== queue[0].track)) return unchanged;
+        const before = queue.map((e) => e.key);
+        queue = shuffledQueue(queue, (a, b) => a.track === b.track);
+        result = { kind: 'shuffled', before, after: queue.map((e) => e.key) };
+        break;
+      }
+      case 'undoShuffle': {
+        const { before, after } = edit;
+        if (before.length !== after.length || !after.every((key, i) => queue[i]?.key === key)) return unchanged;
+        const prefix = new Map(queue.slice(0, after.length).map((e) => [e.key, e]));
+        if (new Set(before).size !== prefix.size || !before.every((key) => prefix.has(key))) return unchanged;
+        queue = before.map((key) => prefix.get(key)!).concat(queue.slice(after.length));
+        break;
+      }
+    }
+    st.position = pos(); push();
+    return result;
+  };
 
   // synthetic viz shaped like the real engine output (auto-gained bands ≈0.45 mean with beat-driven motion,
   // 50 ms RMS ≈0.6 that pumps on kicks, sample peak a few dB above): kick on beats, snare on 2/4, hats on 8ths.
@@ -345,7 +418,7 @@ export function createMockBackend(): Backend {
     playUpNext: async (index, trackId) => {
       const e = upNextWalk()[index]; if (!e || e[0] !== trackId) return; // the list moved on
       const [id, p] = e, c = st.context;
-      if (p < 0) { const i = st.queue.indexOf(id); if (i >= 0) st.queue.splice(i, 1); fromQueue = true; load(id); return; }
+      if (p < 0) { queue.splice(index, 1); fromQueue = true; load(id); return; }
       if (!c) return;
       orderPos = p; fromQueue = false; c.index = order[p]; load(id);
     },
@@ -362,9 +435,10 @@ export function createMockBackend(): Backend {
     setShuffle: async (on) => { st.position = pos(); if (st.shuffle !== on) { st.shuffle = on; buildOrder(); } push(); },
     setRepeat: async (m) => { st.position = pos(); st.repeat = m; push(); },
     setStopAfterCurrent: async (on) => { st.position = pos(); st.stopAfterCurrent = on; push(); },
-    setQueue: async (ids) => { st.position = pos(); st.queue = [...ids]; push(); },
-    playNext: async (ids) => { st.position = pos(); st.queue = [...ids, ...st.queue]; push(); },
-    enqueue: async (ids) => { st.position = pos(); st.queue = [...st.queue, ...ids]; push(); },
+    setQueue: async (ids) => { st.position = pos(); queue = entries(ids); push(); },
+    editQueue: async (edit) => editQueue(edit),
+    playNext: async (ids) => { editQueue({ kind: 'insert', at: 'front', ids }); },
+    enqueue: async (ids) => { editQueue({ kind: 'insert', at: 'end', ids }); },
 
     getEq: async () => structuredClone(eq),
     setEq: async (e) => { eq = structuredClone(e); },

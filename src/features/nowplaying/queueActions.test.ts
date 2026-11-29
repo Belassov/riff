@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '@/api';
 import { t } from '@/i18n';
 import { dismissToast, useUi } from '@/store/ui';
-import { shuffleQueue } from './queueActions';
+import { clearQueue, shuffleQueue } from './queueActions';
+import { queueMark } from './queueMarks';
 
 async function shuffleWithUndo() {
   const [a, b] = (await api.getLibrary()).tracks;
@@ -17,8 +18,9 @@ async function shuffleWithUndo() {
   return { original, shuffled, undo: toast.action!.run };
 }
 
-describe('undo from the shuffle toast', () => {
+describe('undo from queue toasts', () => {
   afterEach(async () => {
+    vi.restoreAllMocks();
     await api.stop();
     await api.setQueue([]);
     for (const toast of useUi.getState().toasts) dismissToast(toast.id);
@@ -40,4 +42,36 @@ describe('undo from the shuffle toast', () => {
     expect((await api.getPlayerState()).queue).toEqual(shuffled.slice(1));
     expect(useUi.getState().toasts.at(-1)?.text).toBe(t('player.queue.changedSinceShuffle'));
   });
+
+  it('reports a failed clear undo and retries once in front of later additions', async () => {
+    await api.setQueue([1, 2, 1]);
+    await clearQueue();
+    const undo = useUi.getState().toasts.at(-1)!.action!.run;
+    await api.enqueue([3]);
+    vi.spyOn(api, 'editQueue').mockRejectedValueOnce(new Error('unavailable'));
+    await undo();
+    const retry = useUi.getState().toasts.at(-1)!;
+    expect(retry.text).toBe(t('player.queue.undoFailed'));
+    expect(retry.action?.label).toBe(t('common.action.retry'));
+    expect((await api.getPlayerState()).queue).toEqual([3]);
+    await api.enqueue([4]);
+    await Promise.all([retry.action!.run(), retry.action!.run()]);
+    expect((await api.getPlayerState()).queue).toEqual([1, 2, 1, 3, 4]);
+  });
+});
+
+it('the table removes only the copies behind its displayed queue badge', async () => {
+  const [a, b] = (await api.getLibrary()).tracks;
+  try {
+    await api.setQueue([a.id, b.id, a.id]);
+    const seen = queueMark(await api.getPlayerState(), a.id)!.newest;
+    await api.next();
+    await api.playNext([a.id]);
+    await api.editQueue({ kind: 'setQueued', track: a.id, seen });
+    expect((await api.getPlayerState()).queue).toEqual([a.id, b.id]);
+    expect((await api.editQueue({ kind: 'setQueued', track: a.id, seen })).kind).toBe('unchanged');
+  } finally {
+    await api.stop();
+    await api.setQueue([]);
+  }
 });

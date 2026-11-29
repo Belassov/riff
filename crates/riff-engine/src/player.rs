@@ -1,7 +1,7 @@
 //! Player controller — the only API the Tauri glue needs.
 //!
-//! `Player` is a cheap `Clone + Send + Sync` handle. Every mutating call is a non-blocking message
-//! to the *engine thread*, which owns all playback state and the output device lifecycle. Reads
+//! `Player` is a cheap `Clone + Send + Sync` handle. Mutations are messages to the *engine thread*,
+//! which owns playback state and the output device lifecycle. `edit_queue` waits for its result. Reads
 //! (`state()`, `eq()`, `audio_settings()`) come from a snapshot the engine thread publishes, with the
 //! position refreshed from the renderer's lock-free "heard position" atomics.
 //!
@@ -66,7 +66,7 @@ use parking_lot::Mutex;
 use riff_core::i18n::tr;
 use riff_core::{
     now_ms, AudioSettings, CrossfeedLevel, EqState, OutputDevice, OutputInfo, OutputMode, PlayContext, PlaybackStatus, PlayerErrorKind,
-    PlayerState, RepeatMode, ShuffleMode, TrackId, VizBatch,
+    PlayerState, QueueEdit, QueueEditResult, QueueGap, QueueKey, RepeatMode, ShuffleMode, TrackId, VizBatch,
 };
 use rtrb::{Producer, RingBuffer};
 use std::collections::VecDeque;
@@ -76,6 +76,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+mod queue;
+use queue::{new_queue_entries, random, QueueEntry};
 
 /// A user-initiated open that has not finished after this long is an error.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -202,8 +205,7 @@ enum Cmd {
     Repeat(RepeatMode),
     StopAfterCurrent(bool),
     SetQueue(Vec<TrackId>),
-    PlayNext(Vec<TrackId>),
-    Enqueue(Vec<TrackId>),
+    EditQueue(QueueEdit, Option<Sender<QueueEditResult>>),
     Eq(EqState),
     Headphone(Option<ParametricEq>),
     HeadphoneStrength(f32, f32),
@@ -327,6 +329,8 @@ impl Player {
                     sink,
                     backend: opts.backend,
                     st: PlayerState::default(),
+                    queue: Vec::new(),
+                    queue_dirty: false,
                     eq: opts.eq,
                     hp: None,
                     hp_strength: 1.0,
@@ -501,10 +505,16 @@ impl Player {
         self.send(Cmd::SetQueue(ids))
     }
     pub fn play_next(&self, ids: Vec<TrackId>) {
-        self.send(Cmd::PlayNext(ids))
+        self.send(Cmd::EditQueue(QueueEdit::Insert { at: QueueGap::Front, ids }, None))
     }
     pub fn enqueue(&self, ids: Vec<TrackId>) {
-        self.send(Cmd::Enqueue(ids))
+        self.send(Cmd::EditQueue(QueueEdit::Insert { at: QueueGap::End, ids }, None))
+    }
+    /// The reply describes exactly what this command changed, even if another edit follows it.
+    pub fn edit_queue(&self, edit: QueueEdit) -> Result<QueueEditResult, crossbeam_channel::RecvError> {
+        let (tx, rx) = bounded(1);
+        self.send(Cmd::EditQueue(edit, Some(tx)));
+        rx.recv()
     }
     pub fn set_eq(&self, eq: EqState) {
         self.send(Cmd::Eq(eq))
@@ -642,7 +652,7 @@ impl Player {
 enum Origin {
     /// Position in the play order (`order`).
     Context(usize),
-    Queue,
+    Queue(QueueKey),
     /// Repeat-one replay: no queue/context advance.
     Same,
     /// Not part of the context (restored track that is no longer in it).
@@ -692,6 +702,9 @@ struct Ctl {
     sink: EventSink,
     backend: OutputBackend,
     st: PlayerState,
+    queue: Vec<QueueEntry>,
+    /// Rebuild the two wire arrays only after an edit or consumption, including for large queues.
+    queue_dirty: bool,
     eq: EqState,
     /// Headphone correction profile + strength / bass strength.
     hp: Option<ParametricEq>,
@@ -1096,6 +1109,13 @@ impl Ctl {
 
     /// Publish the snapshot (no event).
     fn publish(&mut self) {
+        if self.queue_dirty {
+            self.st.queue.clear();
+            self.st.queue.extend(self.queue.iter().map(|e| e.track));
+            self.st.queue_keys.clear();
+            self.st.queue_keys.extend(self.queue.iter().map(|e| e.key));
+            self.queue_dirty = false;
+        }
         self.st.position = self.heard_position();
         self.st.position_at = now_ms();
         self.st.output = self.output_info();
@@ -1193,12 +1213,7 @@ impl Ctl {
                 _ => catch_unwind(AssertUnwindSafe(|| self.resolver.shuffle_hints(&ctx.track_ids))).ok().flatten().filter(|h| h.len() == n),
             };
             let mut state = self.rng;
-            let mut rand = || {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                state
-            };
+            let mut rand = || random(&mut state);
             let (order, pos) = match (mode, hints) {
                 (ShuffleMode::Smart, Some(h)) => (shuffle::smart_order(&h, Some(cur), &mut rand), 0),
                 (ShuffleMode::Albums, Some(h)) => shuffle::album_order(&h, Some(cur), &mut rand),
@@ -1241,16 +1256,16 @@ impl Ctl {
     fn up_next_walk(&self) -> Vec<(TrackId, Origin)> {
         use riff_core::{UP_NEXT_LEN, UP_NEXT_QUEUE_MAX};
         let Some(cur) = self.cur.as_ref() else { return Vec::new() };
-        let mut out = Vec::with_capacity(UP_NEXT_LEN + self.st.queue.len().min(UP_NEXT_QUEUE_MAX));
+        let mut out = Vec::with_capacity(UP_NEXT_LEN + self.queue.len().min(UP_NEXT_QUEUE_MAX));
         let mut ctx_pos = match cur.origin {
             Origin::Context(p) => p,
             _ => self.order_pos,
         };
-        let (mut qskip, mut from_ctx) = (0, 0);
+        let (mut queued, mut from_ctx) = (0, 0);
         for e in &self.spliced {
             match e.origin {
                 Origin::Same => continue,
-                Origin::Queue => qskip += 1,
+                Origin::Queue(_) => queued += 1,
                 Origin::Context(p) => {
                     ctx_pos = p;
                     from_ctx += 1;
@@ -1260,13 +1275,14 @@ impl Ctl {
             out.push((e.track_id, e.origin));
         }
         let n = self.order.len();
+        let mut pending = self.unspliced_queue();
         while from_ctx < UP_NEXT_LEN {
-            if let Some(&t) = self.st.queue.get(qskip) {
-                if qskip >= UP_NEXT_QUEUE_MAX {
+            if let Some(e) = pending.next() {
+                if queued >= UP_NEXT_QUEUE_MAX {
                     break; // a huge queue: what follows it is far away
                 }
-                qskip += 1;
-                out.push((t, Origin::Queue));
+                queued += 1;
+                out.push((e.track, Origin::Queue(e.key)));
                 continue;
             }
             if n == 0 {
@@ -1292,17 +1308,16 @@ impl Ctl {
     }
 
     /// The next item after a base (origin, track). `natural` = end of track (repeat-one and
-    /// stop-after-current apply); manual next ignores them. `queue_skip` = queue items already
-    /// spliced but not yet popped.
-    fn compute_next(&self, base: Origin, base_track: Option<TrackId>, queue_skip: usize, natural: bool) -> Option<(TrackId, Origin)> {
+    /// stop-after-current apply); manual next ignores them and discards buffered audio.
+    fn compute_next(&self, base: Origin, base_track: Option<TrackId>, natural: bool) -> Option<(TrackId, Origin)> {
         if natural && self.st.stop_after_current {
             return None;
         }
         if natural && self.st.repeat == RepeatMode::One {
             return base_track.map(|t| (t, Origin::Same));
         }
-        if let Some(&t) = self.st.queue.get(queue_skip) {
-            return Some((t, Origin::Queue));
+        if let Some(e) = if natural { self.unspliced_queue().next() } else { self.queue.first() } {
+            return Some((e.track, Origin::Queue(e.key)));
         }
         let n = self.order.len();
         if n == 0 {
@@ -1335,13 +1350,9 @@ impl Ctl {
             && self.st.context.as_ref().is_some_and(|c| !c.track_ids.is_empty())
     }
 
-    fn apply_origin(&mut self, origin: Origin, track: TrackId) {
+    fn apply_origin(&mut self, origin: Origin) {
         match origin {
-            Origin::Queue => {
-                if let Some(i) = self.st.queue.iter().position(|&t| t == track) {
-                    self.st.queue.remove(i);
-                }
-            }
+            Origin::Queue(key) => { self.remove_queue_key(key); }
             Origin::Context(p) => self.order_pos = p,
             Origin::Same | Origin::Single => {}
         }
@@ -1358,7 +1369,7 @@ impl Ctl {
         if self.pending_start.is_some() || self.pending_open.is_some() {
             return;
         }
-        if self.compute_next(base.1, Some(base.2), qskip_of(&self.spliced), true).is_none()
+        if self.compute_next(base.1, Some(base.2), true).is_none()
             && self.can_auto_continue()
             && self.ending_notified != Some(base.0)
         {
@@ -1395,7 +1406,7 @@ impl Ctl {
     fn pick_next(&mut self, origin: Origin, track: TrackId) -> Option<Entry> {
         let (mut origin, mut track) = (origin, track);
         for _ in 0..50 {
-            let (tid, o) = self.compute_next(origin, Some(track), qskip_of(&self.spliced), true)?;
+            let (tid, o) = self.compute_next(origin, Some(track), true)?;
             if let Some(src) = self.resolve(tid) {
                 let seq = match &self.upcoming {
                     Some(u) if u.track_id == tid && u.origin == o => u.seq,
@@ -1417,10 +1428,7 @@ impl Ctl {
             }
             match o {
                 // a queue entry that cannot be played is dropped from the queue
-                Origin::Queue => {
-                    let i = self.st.queue.iter().position(|&t| t == tid)?;
-                    self.st.queue.remove(i);
-                }
+                Origin::Queue(key) => { self.remove_queue_key(key); }
                 Origin::Same => return None, // repeat-one of a track that is gone
                 _ => (origin, track) = (o, tid),
             }
@@ -1594,7 +1602,7 @@ impl Ctl {
         self.spliced.clear();
         self.upcoming = None;
         if advance {
-            self.apply_origin(origin, track);
+            self.apply_origin(origin);
         }
         self.epoch += 1;
         self.next_seq += 1;
@@ -1731,15 +1739,15 @@ impl Ctl {
 
     /// After `track` failed to start: move past it and try the following one.
     fn skip_failed(&mut self, track: TrackId, origin: Origin, play: bool, attempts: u32) {
-        let limit = self.order.len() as u32 + self.st.queue.len() as u32 + 1;
+        let limit = self.order.len() as u32 + self.queue.len() as u32 + 1;
         if attempts >= limit.min(50) {
             self.stop_playback();
             return;
         }
         // Treat the failed one as played so the cursor moves on.
-        self.apply_origin(origin, track);
+        self.apply_origin(origin);
         let base = if origin == Origin::Same { Origin::Single } else { origin };
-        match self.compute_next(base, Some(track), 0, false) {
+        match self.compute_next(base, Some(track), false) {
             Some((t, o)) if t != track || o != origin => self.start(t, o, 0.0, play, true, attempts + 1),
             _ => self.stop_playback(),
         }
@@ -1790,7 +1798,7 @@ impl Ctl {
                         return;
                     }
                     e.started = true;
-                    self.apply_origin(e.origin, e.track_id);
+                    self.apply_origin(e.origin);
                     self.st.track_id = Some(e.track_id);
                     self.st.duration = if e.src.duration > 0.0 {
                         e.src.duration
@@ -1834,7 +1842,7 @@ impl Ctl {
                     let play = self.st.status == PlaybackStatus::Playing;
                     self.start(up.track_id, up.origin, 0.0, play, true, 0);
                 } else {
-                    let ran_out = self.can_auto_continue() && self.st.queue.is_empty();
+                    let ran_out = self.can_auto_continue() && self.queue.is_empty();
                     self.st.stop_after_current = false;
                     self.stop_playback();
                     if ran_out {
@@ -1869,9 +1877,9 @@ impl Ctl {
                 if let Some(mut u) = entry {
                     u.info = Some(info);
                     self.spliced.push_back(u);
-                    let queued = self.st.queue.len();
+                    let queued = self.queue.len();
                     self.announce_next();
-                    if !announced || self.st.queue.len() != queued {
+                    if !announced || self.queue.len() != queued {
                         // What comes next is not what the state promised (`up_next`: a replaced
                         // announcement got spliced, an unplayable queue entry was dropped): say so.
                         self.emit_state();
@@ -1885,10 +1893,8 @@ impl Ctl {
                     let e = self.source_error(u.track_id, &u.src.path, &err, Phase::Open);
                     self.report(e);
                     self.fail_streak += 1;
-                    if u.origin == Origin::Queue {
-                        if let Some(i) = self.st.queue.iter().position(|&t| t == u.track_id) {
-                            self.st.queue.remove(i);
-                        }
+                    if let Origin::Queue(key) = u.origin {
+                        self.remove_queue_key(key);
                     }
                     let base_seq = self.spliced.back().or(self.cur.as_ref()).map(|b| b.seq);
                     let Some(base_seq) = base_seq else { return };
@@ -1921,7 +1927,7 @@ impl Ctl {
                         let pos = self.st.position;
                         return self.park(pos, true);
                     }
-                    match self.compute_next(c.origin, Some(c.track_id), 0, false) {
+                    match self.compute_next(c.origin, Some(c.track_id), false) {
                         Some((t, o)) if t != c.track_id => self.start(t, o, 0.0, true, true, 1),
                         _ => self.stop_playback(),
                     }
@@ -2140,8 +2146,8 @@ impl Ctl {
                     } else if let Some(t) = self.ctx_track(self.order_pos) {
                         let p = self.order_pos;
                         self.start(t, Origin::Context(p), 0.0, true, true, 0);
-                    } else if let Some(&t) = self.st.queue.first() {
-                        self.start(t, Origin::Queue, 0.0, true, true, 0);
+                    } else if let Some(e) = self.queue.first() {
+                        self.start(e.track, Origin::Queue(e.key), 0.0, true, true, 0);
                     }
                 }
             },
@@ -2171,12 +2177,12 @@ impl Ctl {
             }
             Cmd::Next => {
                 let Some(c) = self.cur.clone() else { return self.command(Cmd::Play) };
-                let mut next = self.compute_next(c.origin, Some(c.track_id), 0, false);
+                let mut next = self.compute_next(c.origin, Some(c.track_id), false);
                 // The announced next track already failed to open (reported then): step over it.
                 for _ in 0..self.preopen_failed.len() {
                     match next {
                         Some((t, o)) if self.preopen_failed.contains(&(c.seq, t)) => {
-                            next = self.compute_next(o, Some(t), 0, false).filter(|&(n, _)| n != t);
+                            next = self.compute_next(o, Some(t), false).filter(|&(n, _)| n != t);
                         }
                         _ => break,
                     }
@@ -2260,21 +2266,16 @@ impl Ctl {
                 self.emit_state();
             }
             Cmd::SetQueue(q) => {
-                self.st.queue = q;
+                self.queue = new_queue_entries(q).collect();
+                self.queue_dirty = true;
                 self.announce_next();
                 self.emit_state();
             }
-            Cmd::PlayNext(ids) => {
-                let mut q = ids;
-                q.append(&mut self.st.queue);
-                self.st.queue = q;
-                self.announce_next();
-                self.emit_state();
-            }
-            Cmd::Enqueue(ids) => {
-                self.st.queue.extend(ids);
-                self.announce_next();
-                self.emit_state();
+            Cmd::EditQueue(edit, reply) => {
+                let result = self.edit_queue(edit);
+                if let Some(reply) = reply {
+                    let _ = reply.send(result);
+                }
             }
             Cmd::Eq(eq) => {
                 self.eq = eq.clone();
@@ -2405,7 +2406,8 @@ impl Ctl {
                 self.st.shuffle = s.shuffle;
                 self.st.repeat = s.repeat;
                 self.st.stop_after_current = s.stop_after_current;
-                self.st.queue = s.queue.clone();
+                self.queue = new_queue_entries(s.queue).collect();
+                self.queue_dirty = true;
                 self.st.context = s.context.clone();
                 self.missing_reported.clear();
                 self.cancel_open();
@@ -2496,11 +2498,6 @@ impl Ctl {
         self.announce_next();
         self.emit_state();
     }
-}
-
-/// Queue items the decoder already spliced but that were not popped yet (popped when heard).
-fn qskip_of(spliced: &VecDeque<Entry>) -> usize {
-    spliced.iter().filter(|e| e.origin == Origin::Queue).count()
 }
 
 /// The app's resolver is foreign code running on the engine thread: a panic in it counts as

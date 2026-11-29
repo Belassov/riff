@@ -14,7 +14,7 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'r
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useShallow } from 'zustand/react/shallow';
 import { api } from '@/api';
-import { UP_NEXT_QUEUE_MAX, type TrackId } from '@/api/types';
+import { UP_NEXT_QUEUE_MAX, type QueueGap, type QueueKey, type TrackId } from '@/api/types';
 import { openAlbum } from '@/actions';
 import { runCommand } from '@/commands/registry';
 import { Icon } from '@/components/Icon';
@@ -26,8 +26,8 @@ import { getTrack, useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { useUi } from '@/store/ui';
 import { usePlayFail } from '@/features/transport/playerErrors';
-import { clearQueue, insertIntoQueue, playQueueItem, removeQueueItem } from './queueActions';
-import { canShuffleQueue, isNoopGap, moveToGap } from './reorder';
+import { clearQueue, insertIntoQueue, moveQueueItem, playQueueItem, removeQueueItem } from './queueActions';
+import { canShuffleQueue, isNoopGap } from './reorder';
 import { nextNote, upNextContext, upNextIndices } from './upNext';
 import { useContextName } from './contextName';
 
@@ -40,8 +40,9 @@ const QROW_H = 50;
 const FLIP_MAX = 40;
 const PAGE = 8;
 
-/** Stable row keys for a queue that may contain the same track twice: «id#occurrence». */
-const rowKeys = (q: TrackId[]) => { const seen = new Map<TrackId, number>(); return q.map((id) => { const n = seen.get(id) ?? 0; seen.set(id, n + 1); return `${id}#${n}`; }); };
+const EMPTY_KEYS: QueueKey[] = [];
+const queueGap = (keys: QueueKey[], gap: number): QueueGap =>
+  gap <= 0 ? 'front' : gap >= keys.length ? 'end' : { before: keys[gap] };
 
 /**
  * Queue motion for the mounted rows: a row that stays glides from its old slot (FLIP via the `translate`
@@ -49,20 +50,20 @@ const rowKeys = (q: TrackId[]) => { const seen = new Map<TrackId, number>(); ret
  * key order, so nothing is measured; rows that only scroll into view never animate (the effect runs on queue
  * changes, not on scroll).
  */
-function useQueueFlip(list: React.RefObject<HTMLDivElement | null>, keys: string[]) {
-  const prev = useRef<string[] | null>(null);
+function useQueueFlip(list: React.RefObject<HTMLDivElement | null>, keys: QueueKey[]) {
+  const prev = useRef<QueueKey[] | null>(null);
   useLayoutEffect(() => {
     const was = prev.current; prev.current = keys;
     const el = list.current;
     if (!was || !el || !motionOn() || Math.abs(was.length - keys.length) > FLIP_MAX) return;
     const rows = el.querySelectorAll<HTMLElement>('[data-qkey]');
     if (!rows.length) return;
-    const old = new Map<string, number>();
+    const old = new Map<QueueKey, number>();
     for (let i = 0; i < was.length; i++) old.set(was[i], i);
     const dur = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-3')) || 200;
     const far = (el.parentElement?.parentElement?.clientHeight ?? 600) + QROW_H; // rows from far away slide in from the edge
     for (const r of rows) {
-      const from = old.get(r.dataset.qkey!), to = Number(r.dataset.qi);
+      const to = Number(r.dataset.qi), from = old.get(keys[to]);
       if (from === undefined) r.animate([{ opacity: 0, translate: '-8px 0' }, { opacity: 1, translate: '0 0' }], { duration: dur, easing: 'cubic-bezier(.22,1,.36,1)' });
       else if (from !== to) glide(r, 0, Math.max(-far, Math.min(far, (from - to) * QROW_H)), dur);
     }
@@ -71,6 +72,9 @@ function useQueueFlip(list: React.RefObject<HTMLDivElement | null>, keys: string
 
 export function QueueTab({ queue }: { queue: TrackId[] }) {
   const t = useT();
+  const keys = usePlayer(useShallow((s) => s.queueKeys ?? EMPTY_KEYS));
+  const displayed = useRef(keys);
+  useLayoutEffect(() => { displayed.current = keys; }, [keys]);
   const note = usePlayer(nextNote); // stop-after-current / repeat-one: what the end of this track really does
   const ctxName = useContextName();
   // The engine's promise (`upNext`, the real shuffle order too) minus the queue rows above.
@@ -86,18 +90,16 @@ export function QueueTab({ queue }: { queue: TrackId[] }) {
   useLayoutEffect(() => { setScrollEl(rootRef.current?.closest<HTMLElement>('.np-body') ?? null); }, []);
 
   const v = useVirtualizer({ count: queue.length, getScrollElement: () => scrollEl, estimateSize: () => QROW_H, overscan: 6 });
-  const keys = useMemo(() => rowKeys(queue), [queue]);
   useQueueFlip(listRef, keys);
 
-  /** Keyboard cursor / last clicked row (-1 = none). */
-  const [cur, setCur] = useState(-1);
-  const curIdx = Math.min(cur, queue.length - 1);
-  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [cursor, setCursor] = useState<QueueKey | null>(null);
+  const curIdx = useMemo(() => cursor === null ? -1 : keys.indexOf(cursor), [cursor, keys]);
+  const [dragFrom, setDragFrom] = useState<QueueKey | null>(null);
 
   /** Insertion gap (0..length) under a viewport y; one layout read. */
   const gapAtY = useCallback((y: number) => {
     const el = listRef.current; if (!el) return 0;
-    return Math.max(0, Math.min(usePlayer.getState().queue.length, Math.round((y - el.getBoundingClientRect().top) / QROW_H)));
+    return Math.max(0, Math.min(displayed.current.length, Math.round((y - el.getBoundingClientRect().top) / QROW_H)));
   }, []);
   const showLine = useCallback((gap: number | null) => {
     const line = lineRef.current; if (!line) return;
@@ -106,11 +108,16 @@ export function QueueTab({ queue }: { queue: TrackId[] }) {
   }, []);
 
   // ---- local pointer reorder (with edge autoscroll) ----
-  const onRowDown = useCallback((e: React.PointerEvent, index: number) => {
+  const onRowDown = useCallback((e: React.PointerEvent, key: QueueKey) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
-    setCur(index);
-    const d = { from: index, y0: e.clientY, y: e.clientY, started: false, gap: index, raf: 0 };
-    const place = () => { d.gap = gapAtY(d.y); showLine(isNoopGap(d.from, d.gap) ? null : d.gap); };
+    setCursor(key);
+    const d = { y0: e.clientY, y: e.clientY, started: false, raf: 0 };
+    let rows = displayed.current, from = rows.indexOf(key);
+    const place = () => {
+      if (rows !== displayed.current) { rows = displayed.current; from = rows.indexOf(key); }
+      const gap = gapAtY(d.y);
+      showLine(from < 0 || isNoopGap(from, gap) ? null : gap);
+    };
     const autoscroll = () => {
       d.raf = 0;
       const sc = rootRef.current?.closest<HTMLElement>('.np-body'); if (!sc || !d.started) return;
@@ -123,7 +130,7 @@ export function QueueTab({ queue }: { queue: TrackId[] }) {
     };
     const onMove = (ev: PointerEvent) => {
       d.y = ev.clientY;
-      if (!d.started) { if (Math.abs(d.y - d.y0) < 4) return; d.started = true; setDragFrom(d.from); }
+      if (!d.started) { if (Math.abs(d.y - d.y0) < 4) return; d.started = true; setDragFrom(key); }
       place();
       if (!d.raf) d.raf = requestAnimationFrame(autoscroll);
     };
@@ -132,9 +139,9 @@ export function QueueTab({ queue }: { queue: TrackId[] }) {
       cancelAnimationFrame(d.raf);
       const moved = d.started; d.started = false;
       showLine(null); setDragFrom(null);
-      if (ev.type !== 'pointerup' || !moved || isNoopGap(d.from, d.gap)) return;
-      void api.setQueue(moveToGap(usePlayer.getState().queue, d.from, d.gap));
-      setCur(d.gap > d.from ? d.gap - 1 : d.gap);
+      if (ev.type !== 'pointerup' || !moved) return;
+      const latest = displayed.current, index = latest.indexOf(key), gap = gapAtY(ev.clientY);
+      if (index >= 0 && !isNoopGap(index, gap)) void moveQueueItem(key, queueGap(latest, gap));
     };
     window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onEnd); window.addEventListener('pointercancel', onEnd);
   }, [gapAtY, showLine]);
@@ -144,29 +151,34 @@ export function QueueTab({ queue }: { queue: TrackId[] }) {
     accepts: (p) => p.kind === 'tracks',
     onOver: (_p, pt) => showLine(gapAtY(pt.y)),
     onLeave: () => showLine(null),
-    onDrop: (p, pt) => { showLine(null); if (p.kind === 'tracks') void insertIntoQueue(p.trackIds, gapAtY(pt.y)); },
+    onDrop: (p, pt) => { showLine(null); if (p.kind === 'tracks') void insertIntoQueue(p.trackIds, queueGap(displayed.current, gapAtY(pt.y))); },
   });
 
   // ---- keyboard (the list is one tab stop) ----
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.target !== e.currentTarget) return; // the ✕ buttons keep their own keys
-    const q = usePlayer.getState().queue, n = q.length; if (!n) return;
-    const i = Math.max(0, Math.min(n - 1, cur));
-    const go = (to: number) => { const t = Math.max(0, Math.min(n - 1, to)); setCur(t); v.scrollToIndex(t, { align: 'auto' }); };
+    const n = keys.length; if (!n) return;
+    const i = Math.max(0, curIdx);
+    const go = (to: number) => { const t = Math.max(0, Math.min(n - 1, to)); setCursor(keys[t]); v.scrollToIndex(t, { align: 'auto' }); };
     const k = e.key;
     let used = true;
     if (e.altKey && !e.ctrlKey && (k === 'ArrowUp' || k === 'ArrowDown')) {
       const to = i + (k === 'ArrowDown' ? 1 : -1);
-      if (cur >= 0 && to >= 0 && to < n) { void api.setQueue(moveToGap(q, i, to > i ? to + 1 : to)); go(to); }
+      if (curIdx >= 0 && to >= 0 && to < n) {
+        void moveQueueItem(keys[i], to > i ? { after: keys[to] } : { before: keys[to] });
+        v.scrollToIndex(to, { align: 'auto' });
+      }
     } else if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) used = false; // volume, seek ±30 s … stay global
-    else if (k === 'ArrowDown') go(cur < 0 ? 0 : i + 1);
-    else if (k === 'ArrowUp') go(cur < 0 ? n - 1 : i - 1);
+    else if (k === 'ArrowDown') go(curIdx < 0 ? 0 : i + 1);
+    else if (k === 'ArrowUp') go(curIdx < 0 ? n - 1 : i - 1);
     else if (k === 'Home') go(0);
     else if (k === 'End') go(n - 1);
     else if (k === 'PageDown') go(i + PAGE);
     else if (k === 'PageUp') go(i - PAGE);
-    else if (k === 'Enter') { if (cur >= 0) void playQueueItem(i); }
-    else if (k === 'Delete' || k === 'Backspace') { if (cur >= 0) void removeQueueItem(i); }
+    else if (k === 'Enter') { if (curIdx >= 0) void playQueueItem(keys[i]); }
+    else if (k === 'Delete' || k === 'Backspace') {
+      if (curIdx >= 0) { void removeQueueItem(keys[i]); setCursor(keys[i + 1] ?? keys[i - 1] ?? null); }
+    }
     else used = false;
     if (used) { e.preventDefault(); e.stopPropagation(); }
   };
@@ -175,24 +187,23 @@ export function QueueTab({ queue }: { queue: TrackId[] }) {
   const onContextMenu = (e: React.MouseEvent) => {
     const row = (e.target as HTMLElement).closest<HTMLElement>('[data-qrow]');
     const i = row ? Number(row.dataset.qi) : e.target === e.currentTarget ? curIdx : -1;
-    const q = usePlayer.getState().queue; const id = q[i];
-    if (id == null) return;
+    const id = queue[i], key = keys[i];
+    if (id == null || key == null) return;
     e.preventDefault();
-    setCur(i);
+    setCursor(key);
     const trk = getTrack(id);
     // Keyboard-opened menus have no pointer position: anchor them to the row.
     const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : (() => { const r = listRef.current!.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + i * QROW_H + QROW_H - 6) }; })();
-    const still = () => { const now = usePlayer.getState().queue; return now[i] === id ? i : now.indexOf(id); };
     useUi.setState({ menu: {
       kind: 'custom', ...at, title: trk ? artistTitle(trk) : t('player.queue.title'),
       items: [
-        { label: t('player.queue.playNow'), hint: 'Enter', run: () => { const j = still(); if (j >= 0) void playQueueItem(j); } },
-        ...(i > 0 ? [{ label: t('player.queue.toFront'), run: () => { const j = still(); if (j > 0) void api.setQueue(moveToGap(usePlayer.getState().queue, j, 0)); } }] : []),
-        { label: t('player.queue.remove'), hint: 'Del', run: () => { const j = still(); if (j >= 0) void removeQueueItem(j); } },
+        { label: t('player.queue.playNow'), hint: 'Enter', run: () => void playQueueItem(key) },
+        ...(i > 0 ? [{ label: t('player.queue.toFront'), run: () => void moveQueueItem(key, 'front') }] : []),
+        { label: t('player.queue.remove'), hint: 'Del', run: () => void removeQueueItem(key) },
         ...(trk && trk.albumId > 0 ? [{ label: t('player.queue.goAlbum'), run: () => openAlbum(trk.albumId) }] : []),
         ...(trk ? [{ label: t('player.queue.properties'), run: () => useUi.setState({ detailsTrackId: trk.id, overlay: 'details' }) }] : []),
         { label: t('player.queue.saveAsPlaylist'), run: () => runCommand('queue.saveAsPlaylist') },
-        ...(canShuffleQueue(q) ? [{ label: t('player.queue.shuffle'), run: () => runCommand('queue.shuffle') }] : []),
+        ...(canShuffleQueue(queue) ? [{ label: t('player.queue.shuffle'), run: () => runCommand('queue.shuffle') }] : []),
         { label: t('player.queue.clear'), run: () => void clearQueue() },
       ],
     } });
@@ -209,7 +220,7 @@ export function QueueTab({ queue }: { queue: TrackId[] }) {
       >
         {v.getVirtualItems().map((it) => (
           <QueueRow key={keys[it.index]} rowKey={keys[it.index]} index={it.index} top={it.start} trackId={queue[it.index]}
-            dragging={dragFrom === it.index} cur={curIdx === it.index} onDown={onRowDown} />
+            dragging={dragFrom === keys[it.index]} cur={curIdx === it.index} onDown={onRowDown} />
         ))}
         <div ref={lineRef} className="np-qline" />
       </div>
@@ -232,17 +243,17 @@ export function QueueTab({ queue }: { queue: TrackId[] }) {
 }
 
 const QueueRow = memo(function QueueRow({ rowKey, index, top, trackId, dragging, cur, onDown }: {
-  rowKey: string; index: number; top: number; trackId: TrackId; dragging: boolean; cur: boolean; onDown: (e: React.PointerEvent, i: number) => void;
+  rowKey: QueueKey; index: number; top: number; trackId: TrackId; dragging: boolean; cur: boolean; onDown: (e: React.PointerEvent, key: QueueKey) => void;
 }) {
   const t = useT();
   const trk = useLibrary((s) => s.tracks.get(trackId));
   return (
     <div
-      data-qrow data-qkey={rowKey} data-qi={index} id={`q-${rowKey}`} role="option" aria-selected={cur}
+      data-qrow data-qkey={`${trackId}#${rowKey}`} data-qi={index} id={`q-${rowKey}`} role="option" aria-selected={cur}
       className={`np-qrow${dragging ? ' dragging' : ''}${cur ? ' cur' : ''}`}
       style={{ transform: `translateY(${top}px)` }}
-      onPointerDown={(e) => onDown(e, index)}
-      onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('button')) void playQueueItem(index); }}
+      onPointerDown={(e) => onDown(e, rowKey)}
+      onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('button')) void playQueueItem(rowKey); }}
       title={t('player.queue.rowTip')}
     >
       <span className="np-qno mono">{index + 1}</span>
@@ -255,15 +266,12 @@ const QueueRow = memo(function QueueRow({ rowKey, index, top, trackId, dragging,
         // Slide the row out (--dur-2), then remove; the rows below glide up (useQueueFlip).
         const row = e.currentTarget.closest<HTMLElement>('[data-qrow]');
         const ms = motionOn() ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-2')) || 0 : 0;
-        if (!row || !ms) { void removeQueueItem(index); return; }
+        if (!row || !ms) { void removeQueueItem(rowKey); return; }
         row.style.pointerEvents = 'none';
         const anim = row.animate([{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: '16px 0' }], { duration: ms, easing: 'cubic-bezier(.65,0,.35,1)', fill: 'forwards' });
         anim.finished.then(async () => {
-          const q = usePlayer.getState().queue;
-          const i = q[index] === trackId ? index : q.indexOf(trackId);
-          if (i >= 0) await removeQueueItem(i);
-          // Same track queued twice → React may reuse this element for the survivor: un-hide it.
-          setTimeout(() => { if (row.isConnected) { anim.cancel(); row.style.pointerEvents = ''; } }, 250);
+          await removeQueueItem(rowKey);
+          anim.cancel(); row.style.pointerEvents = '';
         }, () => { /* cancelled */ });
       }}><Icon name="close" size={13} style={{ strokeWidth: 2.4 }} /></button>
     </div>

@@ -442,7 +442,7 @@ impl AppState {
         if self.session_frozen.load(Ordering::SeqCst) {
             return; // exit in progress: the final session is on disk (lifecycle.rs `shutdown`)
         }
-        let player = if self.player.is_alive() {
+        let mut player = if self.player.is_alive() {
             self.player.state()
         } else {
             // dead engine: its view still says "playing"; `last` holds what `on_engine_died` set
@@ -450,6 +450,8 @@ impl AppState {
             s.last_error = None;
             s
         };
+        // Row handles belong to the running engine. Restore derives fresh handles from queue.
+        player.queue_keys.clear();
         let file = AudioFile { audio: self.player.audio_settings(), eq: self.player.eq(), player: Some(player), headphones: self.headphones.settings() };
         let Ok(bytes) = serde_json::to_vec(&file) else { return };
         if *last == bytes {

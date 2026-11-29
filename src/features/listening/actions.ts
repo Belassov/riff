@@ -70,19 +70,20 @@ export function addCurrentToPlaylist(anchor?: { x: number; y: number }) {
 const toSound = () => ({ label: t('common.action.configure'), run: () => openSettings('sound') });
 
 export async function setShuffleMode(mode: ShuffleMode) {
-  await patchAudio({ shuffleMode: mode });
-  toast(t('listening.toast.shuffle', { mode: lower(shuffleModeLabel(mode)) }), toSound());
+  await patchAudio({ shuffleMode: mode }, () => toast(t('listening.toast.shuffle', { mode: lower(shuffleModeLabel(mode)) }), toSound()));
 }
 
 export async function toggleAutoContinue() {
-  const on = !(await audioSettings())?.autoContinue;
-  await patchAudio({ autoContinue: on });
-  toast(t(on ? 'listening.toast.autoContinueOn' : 'listening.toast.autoContinueOff'), toSound());
+  const settings = await audioSettings();
+  if (!settings) return;
+  const on = !settings.autoContinue;
+  await patchAudio({ autoContinue: on }, () => toast(t(on ? 'listening.toast.autoContinueOn' : 'listening.toast.autoContinueOff'), toSound()));
 }
 
 export async function setCrossfeed(level: CrossfeedLevel) {
   const st = useHeadphones.getState();
   if (!st.s) await st.load();
-  useHeadphones.getState().update({ crossfeed: level });
-  toast(t('listening.toast.crossfeed', { level: lower(crossfeedLabel(level)) }), { label: t('common.action.configure'), run: () => openSettings('headphones') });
+  useHeadphones.getState().update({ crossfeed: level }, false, () => {
+    toast(t('listening.toast.crossfeed', { level: lower(crossfeedLabel(level)) }), { label: t('common.action.configure'), run: () => openSettings('headphones') });
+  });
 }
