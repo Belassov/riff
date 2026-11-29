@@ -26,7 +26,16 @@ interface PlaylistsStore {
 
 export const usePlaylists = create<PlaylistsStore>((set, get) => ({
   list: [], undo: [], redo: [],
-  async load() { set({ list: localizePlaylists(await api.getPlaylists()) }); },
+  async load() {
+    const version = orderVersion;
+    let list = await api.getPlaylists();
+    // A snapshot taken before a local reorder (or while one is still being saved) carries an older order: keep its
+    // content, take the order from the screen. `createPlaylist` reloads after the «create» echo has already shown the
+    // new playlist, so Alt+↑ pressed in between used to be undone when this snapshot landed (and Alt+↓ then found the
+    // playlist last and did nothing).
+    if (version !== orderVersion || pendingOrders.length) list = withOrder(list, get().list.map((p) => String(p.id)));
+    set({ list: localizePlaylists(list) });
+  },
   byId: (id) => get().list.find((p) => p.id === id),
   async edit(id, after, label) {
     const p = get().byId(id); if (!p || p.kind !== 'normal') return;
@@ -44,6 +53,8 @@ export const usePlaylists = create<PlaylistsStore>((set, get) => ({
 const pendingOrders: string[] = [];
 const orderKey = (ids: PlaylistId[]) => ids.join('\n');
 let orderChain: Promise<void> = Promise.resolve();
+/** Bumped by every sidebar reorder, so `load()` can tell that its snapshot was requested before one. */
+let orderVersion = 0;
 /** `list` sorted by `order`; playlists missing from `order` (new ones) keep their place after the known ones. */
 export function withOrder<T extends { id: PlaylistId }>(list: T[], order: string[]): T[] {
   const pos = new Map(order.map((id, i) => [id, i]));
@@ -51,7 +62,7 @@ export function withOrder<T extends { id: PlaylistId }>(list: T[], order: string
 }
 /** Persist a new sidebar order (the store's `list` is already reordered by the caller). */
 export function savePlaylistOrder(ids: PlaylistId[]): Promise<void> {
-  const key = orderKey(ids); pendingOrders.push(key);
+  const key = orderKey(ids); pendingOrders.push(key); orderVersion++;
   // One at a time: the backend runs commands on a thread pool, so two quick saves could land in the wrong order and
   // leave an older order on disk (Alt+↑ ↑ ↓ under load).
   const run = orderChain.then(() => api.setPlaylistOrder(ids));
