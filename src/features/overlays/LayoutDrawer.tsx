@@ -1,27 +1,27 @@
 /**
  * «Оформление» drawer (360 px, right; overlay id 'layout', Ctrl+Shift+L) — DESIGN_BRIEF §3.10. Appearance only:
  * style + theme, track-list density and columns, panels, UI zoom, and a collapsed «Дополнительно» (animations,
- * waveform pulse, accent from cover, stylized covers, fullscreen-view options, remaining time).
+ * waveform pulse, mini player layout, accent from cover, stylized covers, fullscreen-view options, remaining time).
  * Every change applies immediately via useSettings. The settings search (features/settings/elsewhere.ts) lists
  * these controls — update it when one is added here.
  */
 import { useShallow } from 'zustand/react/shallow';
 import { t as tr, useT, type Key } from '@/i18n';
 import { STYLES } from '@/lib/theme';
-import { defaults, useSettings, type UiSettings } from '@/store/settings';
-import { Adv } from '@/features/settings/rows';
+import { defaults, MINI_VARIANTS, PANEL_COVERS, useSettings, type UiSettings } from '@/store/settings';
+import { Adv, Choice } from '@/features/settings/rows';
 import { CloseButton, OverlayFrame, Segment, ToggleRow } from './shared';
 import { toast } from '@/store/ui';
 import { ZoomRow } from './ZoomRow';
 import { CARD_SIZES, type CardSize } from '@/features/library/albumSort';
 import { useColumnFit } from '@/features/playlist/columnFit';
 
-const PANELS: Array<[keyof UiSettings['panels'], Key]> = [
-  ['sidebar', 'overlays.layout.panelSidebar'], ['right', 'overlays.layout.panelRight'], ['cover', 'overlays.layout.panelCover'], ['viz', 'overlays.layout.panelViz'],
+const PANELS: Array<[Exclude<keyof UiSettings['panels'], 'cover'>, Key]> = [
+  ['sidebar', 'overlays.layout.panelSidebar'], ['right', 'overlays.layout.panelRight'], ['viz', 'overlays.layout.panelViz'],
 ];
 const COLUMNS: Array<[keyof UiSettings['columns'], Key]> = [['no', 'overlays.layout.colNo'], ['album', 'overlays.layout.colAlbum'], ['year', 'overlays.layout.colYear']];
 /** Everything this drawer controls (+ panel and column widths) — what «По умолчанию» resets and its toast restores. */
-const LOOK = ['style', 'mode', 'density', 'panels', 'columns', 'customCovers', 'sidebarWidth', 'rightWidth', 'animations', 'wavePulse',
+const LOOK = ['style', 'mode', 'density', 'panels', 'miniVariant', 'columns', 'customCovers', 'sidebarWidth', 'rightWidth', 'animations', 'wavePulse',
   'accentFromCover', 'npCoverBg', 'npBgLive', 'npBgReact', 'npClock', 'colWidths', 'uiZoom', 'timeRemaining', 'followPlayback', 'albumCardSize'] as const satisfies ReadonlyArray<keyof UiSettings>;
 
 /** «По умолчанию» resets only the look — not hotkeys, position memory or Авто-EQ. */
@@ -39,7 +39,7 @@ export function LayoutDrawer() {
   const s = useSettings(useShallow((x) => ({
     style: x.style, mode: x.mode, density: x.density, panels: x.panels, columns: x.columns, customCovers: x.customCovers, animations: x.animations,
     wavePulse: x.wavePulse, accentFromCover: x.accentFromCover, npCoverBg: x.npCoverBg, npBgLive: x.npBgLive, npBgReact: x.npBgReact, npClock: x.npClock, colWidths: x.colWidths, timeRemaining: x.timeRemaining,
-    followPlayback: x.followPlayback, albumCardSize: x.albumCardSize,
+    followPlayback: x.followPlayback, albumCardSize: x.albumCardSize, miniVariant: x.miniVariant,
   })));
   const fit = useColumnFit(useShallow((c) => ({ album: c.album, year: c.year })));
   const set = useSettings.getState().set;
@@ -89,12 +89,18 @@ export function LayoutDrawer() {
         <section className="drawer-sec">
           <div className="label drawer-label">{t('overlays.layout.panels')}</div>
           {PANELS.map(([k, l]) => <ToggleRow key={k} label={t(l)} on={s.panels[k]} onChange={(v) => set({ panels: { ...s.panels, [k]: v } })} />)}
+          <Choice label={t('overlays.layout.panelCover')}>
+            <Segment label={t('overlays.layout.panelCover')} value={s.panels.cover} options={PANEL_COVERS.map((v) => [v, t(`overlays.layout.coverSize.${v}`)])} onChange={(cover) => set({ panels: { ...s.panels, cover } })} />
+          </Choice>
         </section>
 
         <ZoomRow />
 
         <section className="drawer-sec">
           <Adv id="drawer.adv">
+            <Choice label={t('overlays.layout.miniPlayer')}>
+              <Segment label={t('overlays.layout.miniPlayer')} value={s.miniVariant} options={MINI_VARIANTS.map((v) => [v, t(`overlays.layout.miniVariant.${v}`)])} onChange={(miniVariant) => set({ miniVariant })} />
+            </Choice>
             <ToggleRow label={t('overlays.layout.animations')} hint={t('overlays.layout.animationsHint')} on={s.animations} onChange={(animations) => set({ animations })} />
             <div className="set-choice">
               <div className="set-choice-l">{t('overlays.layout.wavePulse')}</div>

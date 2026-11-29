@@ -7,7 +7,7 @@
  *   - Needs the Tauri capability `core:webview:allow-set-webview-zoom`. Without it the feature reports
  *     «unavailable» (commands disabled, the setting row greyed) instead of pretending to work.
  *   - In a plain browser (`npm run dev`) the browser's own zoom is the same feature, so nothing is intercepted there.
- *   - The 400×330 mini player always renders at 100 %.
+ *   - Both fixed-size mini player layouts render at 100 %.
  */
 import { create } from 'zustand';
 import { isTauri } from '@/api';

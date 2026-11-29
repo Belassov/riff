@@ -1,12 +1,12 @@
 /** Commands owned by the overlays feature (settings entry points). Palette/EQ/layout/hotkeys open via core.ts. */
-import { registerCommands } from '@/commands/registry';
+import { registerCommands, type Command } from '@/commands/registry';
 import { getTrack } from '@/store/library';
 import { usePlayer } from '@/store/player';
-import { useSettings } from '@/store/settings';
-import { openAlbumEq, toast } from '@/store/ui';
+import { MINI_VARIANTS, PANEL_COVERS, useSettings } from '@/store/settings';
+import { openAlbumEq, openOverlay, toast } from '@/store/ui';
 import { addLibraryFolder } from '@/actions';
 import { openSettings } from './settingsNav';
-import { t } from '@/i18n';
+import { lower, t } from '@/i18n';
 import { setZoom, stepZoom, zoomAvailable, zoomLabel } from '@/lib/zoom';
 
 /** Ctrl+= / Ctrl+− / Ctrl+0: «Масштаб интерфейса» (lib/zoom.ts). In a plain browser the keys stay with the browser's own zoom. */
@@ -16,7 +16,30 @@ function zoomBy(dir: 1 | -1 | 0) {
   toast(t('overlays.toast.zoom', { v: zoomLabel(next) }));
 }
 
+const configureAppearance = () => ({ label: t('common.action.configure'), run: () => openOverlay('layout') });
+
 registerCommands([
+  ...PANEL_COVERS.map((cover): Command => {
+    const title = () => t('overlays.cmd.panelCover', { size: lower(t(`overlays.layout.coverSize.${cover}`)) });
+    return {
+      id: `view.panelCover.${cover}`, title, group: 'view', keywords: () => t('settings.elsewhere.panelCover.kw'),
+      run: () => {
+        const s = useSettings.getState();
+        s.set({ panels: { ...s.panels, cover } });
+        toast(title(), configureAppearance());
+      },
+    };
+  }),
+  ...MINI_VARIANTS.map((miniVariant): Command => {
+    const title = () => t('overlays.cmd.miniVariant', { variant: lower(t(`overlays.layout.miniVariant.${miniVariant}`)) });
+    return {
+      id: `view.miniVariant.${miniVariant}`, title, group: 'view', keywords: () => t('settings.elsewhere.miniVariant.kw'),
+      run: () => {
+        useSettings.getState().set({ miniVariant });
+        toast(title(), configureAppearance());
+      },
+    };
+  }),
   { id: 'view.zoomIn', title: () => t('overlays.cmd.zoomIn'), group: 'view', keys: ['Ctrl+=', 'Ctrl+Shift+='], global: true, keywords: () => t('overlays.cmd.zoomInKw'), enabled: zoomAvailable, run: () => zoomBy(1) },
   { id: 'view.zoomOut', title: () => t('overlays.cmd.zoomOut'), group: 'view', keys: ['Ctrl+-'], global: true, keywords: () => t('overlays.cmd.zoomOutKw'), enabled: zoomAvailable, run: () => zoomBy(-1) },
   { id: 'view.zoomReset', title: () => t('overlays.cmd.zoomReset'), group: 'view', keys: ['Ctrl+0'], global: true, keywords: () => t('overlays.cmd.zoomResetKw'), enabled: zoomAvailable, run: () => zoomBy(0) },

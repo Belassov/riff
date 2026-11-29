@@ -27,7 +27,7 @@ import { usePlayer } from '@/store/player';
 import { useUi } from '@/store/ui';
 import { usePlayFail } from '@/features/transport/playerErrors';
 import { clearQueue, insertIntoQueue, playQueueItem, removeQueueItem } from './queueActions';
-import { isNoopGap, moveToGap } from './reorder';
+import { canShuffleQueue, isNoopGap, moveToGap } from './reorder';
 import { nextNote, upNextContext, upNextIndices } from './upNext';
 import { useContextName } from './contextName';
 
@@ -69,9 +69,8 @@ function useQueueFlip(list: React.RefObject<HTMLDivElement | null>, keys: string
   }, [list, keys]);
 }
 
-export function QueueTab() {
+export function QueueTab({ queue }: { queue: TrackId[] }) {
   const t = useT();
-  const queue = usePlayer(useShallow((s) => s.queue));
   const note = usePlayer(nextNote); // stop-after-current / repeat-one: what the end of this track really does
   const ctxName = useContextName();
   // The engine's promise (`upNext`, the real shuffle order too) minus the queue rows above.
@@ -193,6 +192,7 @@ export function QueueTab() {
         ...(trk && trk.albumId > 0 ? [{ label: t('player.queue.goAlbum'), run: () => openAlbum(trk.albumId) }] : []),
         ...(trk ? [{ label: t('player.queue.properties'), run: () => useUi.setState({ detailsTrackId: trk.id, overlay: 'details' }) }] : []),
         { label: t('player.queue.saveAsPlaylist'), run: () => runCommand('queue.saveAsPlaylist') },
+        ...(canShuffleQueue(q) ? [{ label: t('player.queue.shuffle'), run: () => runCommand('queue.shuffle') }] : []),
         { label: t('player.queue.clear'), run: () => void clearQueue() },
       ],
     } });

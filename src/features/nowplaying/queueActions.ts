@@ -5,6 +5,7 @@ import { t } from '@/i18n';
 import { tracksWord } from '@/lib/format';
 import { usePlayer } from '@/store/player';
 import { toast } from '@/store/ui';
+import { canShuffleQueue, shuffledQueue } from './reorder';
 
 /** Play queue item `i` right now (it leaves the queue; the rest keeps its order). */
 export async function playQueueItem(i: number) {
@@ -14,6 +15,25 @@ export async function playQueueItem(i: number) {
 }
 
 export const removeQueueItem = (i: number) => api.setQueue(usePlayer.getState().queue.filter((_, j) => j !== i));
+
+export async function shuffleQueue() {
+  const before = usePlayer.getState().queue;
+  if (!canShuffleQueue(before)) return;
+  const shuffled = shuffledQueue(before);
+  await api.setQueue(shuffled);
+  toast(t('player.queue.shuffled'), {
+    label: t('common.action.undo'),
+    run: async () => {
+      const { queue } = await api.getPlayerState();
+      // Preserve appends. If playback or another edit changed the shuffled entries, keep the newer queue.
+      if (shuffled.every((id, i) => queue[i] === id)) {
+        await api.setQueue([...before, ...queue.slice(shuffled.length)]);
+      } else {
+        toast(t('player.queue.changedSinceShuffle'));
+      }
+    },
+  });
+}
 
 /** Insert tracks before queue position `at` (0..length). */
 export async function insertIntoQueue(ids: TrackId[], at: number) {

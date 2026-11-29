@@ -11,7 +11,7 @@ import { registerCommands } from './registry';
 import { getActiveList } from '@/features/playlist/trackList';
 import { clearQueue } from '@/features/nowplaying/queueActions';
 import { expectScanFeedback } from '@/features/header/scanFeedback';
-import { leaveNpFull } from '@/features/nowplaying-full/store';
+import { toggleMini } from '@/features/mini/window';
 import { dismissWhatsNew, useWhatsNew } from '@/features/whatsnew/store';
 
 const setStyle = (style: StyleName) => useSettings.getState().set({ style });
@@ -59,14 +59,7 @@ registerCommands([
   { id: 'view.layout', title: () => t('app.cmd.layout'), group: 'view', keys: ['Ctrl+Shift+L'], keywords: () => t('app.cmd.layoutKw'), run: () => openOverlay('layout') },
   { id: 'view.settings', title: () => t('app.cmd.settings'), group: 'app', keys: ['Ctrl+,'], keywords: () => t('app.cmd.settingsKw'), run: () => openOverlay('settings') },
   { id: 'view.hotkeys', title: () => t('app.cmd.hotkeys'), group: 'app', keys: ['F1', 'Shift+?'], keywords: () => t('app.cmd.hotkeysKw'), run: () => openOverlay('hotkeys') },
-  { id: 'view.mini', title: () => t('app.cmd.mini'), group: 'view', keys: ['Ctrl+M'], run: async () => {
-      const on = !useUi.getState().mini;
-      // from fullscreen «Сейчас играет»: the window first returns to its normal size — that is the size to come back to
-      if (on) await leaveNpFull();
-      useUi.setState({ mini: on });
-      await api.setMiniMode(on);
-    },
-  },
+  { id: 'view.mini', title: () => t('app.cmd.mini'), group: 'view', keys: ['Ctrl+M'], run: toggleMini },
   { id: 'view.toggleMode', title: () => t('app.cmd.toggleMode'), group: 'view', keys: ['Ctrl+Shift+T'], run: () => useSettings.getState().set({ mode: useSettings.getState().mode === 'dark' ? 'light' : 'dark' }) },
   // «Стиль: <Name>» for every registered theme (ids stay view.styleKinetic / view.styleRiso … for saved hotkeys).
   ...STYLES.map((st) => ({

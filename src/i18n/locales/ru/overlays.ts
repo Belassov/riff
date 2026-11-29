@@ -10,6 +10,8 @@ export const overlays: typeof En = {
     autoEqOff: 'Авто-EQ выключен',
   },
   cmd: {
+    panelCover: 'Обложка в правой панели: {size}',
+    miniVariant: 'Мини-плеер: {variant}',
     zoomIn: 'Масштаб интерфейса: крупнее',
     zoomInKw: 'zoom увеличить размер',
     zoomOut: 'Масштаб интерфейса: мельче',
@@ -185,6 +187,9 @@ export const overlays: typeof En = {
     panelSidebar: 'Список плейлистов',
     panelRight: 'Панель «Сейчас играет»',
     panelCover: 'Обложка',
+    coverSize: { big: 'Большая', small: 'Маленькая', off: 'Нет' },
+    miniPlayer: 'Мини-плеер',
+    miniVariant: { card: 'Карточка', strip: 'Полоса' },
     panelViz: 'Спектр и VU-метры',
     animations: 'Анимации',
     animationsHint: 'Плавные переходы интерфейса',

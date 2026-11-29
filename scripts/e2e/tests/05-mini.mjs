@@ -2,6 +2,7 @@
 import { test } from '../lib/test.mjs';
 
 test('mini player on/off resizes the window to 400×330 and back', async ({ riff, page, assert, note }) => {
+  await riff.eval(() => window.__riffTest.useSettings.getState().set({ miniVariant: 'card' }));
   const full = await riff.windowSize();
   assert.ok(full.width >= 480 && full.height >= 420, `normal window: ${full.width}×${full.height}`);
 

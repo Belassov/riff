@@ -6,11 +6,15 @@ import { useEq } from '@/store/eq';
 import { toast } from '@/store/ui';
 import { useSettings } from '@/store/settings';
 import { resetEq } from './eqActions';
+import { usePlayer } from '@/store/player';
+import { shuffleQueue } from './queueActions';
+import { canShuffleQueue } from './reorder';
 
 /** Make sure the store mirrors the backend before mutating (first use may happen before any EQ UI mounted). */
 async function withEq(fn: () => void) { const s = useEq.getState(); if (!s.loaded) await s.load(); fn(); }
 
 registerCommands([
+  { id: 'queue.shuffle', title: () => t('player.queue.shuffle'), group: 'playback', keywords: () => t('player.np.cmd.shuffleQueueKw'), enabled: () => canShuffleQueue(usePlayer.getState().queue), run: shuffleQueue },
   {
     id: 'eq.toggle', title: () => t('player.np.cmd.eqToggle'), group: 'sound', keywords: () => t('player.np.cmd.eqToggleKw'),
     run: () => withEq(() => { useEq.getState().toggle(); toast(useEq.getState().eq.enabled ? t('player.np.eqOn') : t('player.np.eqOff')); }),

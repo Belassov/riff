@@ -10,12 +10,15 @@ import { isStyleName, type StyleName } from '@/lib/styles';
 /** Theme ids come from the registry (src/lib/styles.ts). */
 export type { StyleName };
 export type Mode = 'dark' | 'light';
+export const PANEL_COVERS = ['big', 'small', 'off'] as const;
+export const MINI_VARIANTS = ['card', 'strip'] as const;
 
 export interface UiSettings {
   style: StyleName;
   mode: Mode;
   density: 'medium' | 'compact';
-  panels: { sidebar: boolean; right: boolean; cover: boolean; viz: boolean };
+  panels: { sidebar: boolean; right: boolean; cover: (typeof PANEL_COVERS)[number]; viz: boolean };
+  miniVariant: (typeof MINI_VARIANTS)[number];
   columns: { no: boolean; album: boolean; year: boolean };
   /** Prefer stylized custom covers (album_covers/, artist_covers/) over embedded art. */
   customCovers: boolean;
@@ -86,7 +89,8 @@ export interface UiSettings {
 
 export const defaults: UiSettings = {
   style: 'kinetic', mode: 'dark', density: 'medium',
-  panels: { sidebar: true, right: true, cover: true, viz: true },
+  panels: { sidebar: true, right: true, cover: 'big', viz: true },
+  miniVariant: 'card',
   columns: { no: true, album: true, year: true },
   accentFromCover: false, npCoverBg: true, npClock: false, npBgLive: true, npBgReact: 'strong', colWidths: {}, filterHighlight: false, lastSeenVersion: null,
   customCovers: true, sidebarWidth: 236, rightWidth: 320, scroll: {}, cursor: {}, sorts: {}, libraryNav: { artist: null, albumId: null }, albumCardSize: 'm', albumSort: 'artist', lastPlaylistId: null,
@@ -128,10 +132,17 @@ function syncAutoEq() {
   void api.setAutoEqSettings({ mode, strength }).catch(() => {});
 }
 
+/** Older ui.json files stored cover visibility at the same key as a boolean. */
+export function migratePanelCover(cover: unknown): UiSettings['panels']['cover'] {
+  if (typeof cover === 'boolean') return cover ? 'big' : 'off';
+  return PANEL_COVERS.find((mode) => mode === cover) ?? defaults.panels.cover;
+}
+
 export async function loadSettings() {
   const saved = (await api.loadUiState()) as Partial<UiSettings> | null;
   const merged = { ...defaults, ...(saved ?? {}) };
-  merged.panels = { ...defaults.panels, ...(saved?.panels ?? {}) };
+  merged.panels = { ...defaults.panels, ...saved?.panels, cover: migratePanelCover(saved?.panels?.cover) };
+  merged.miniVariant = MINI_VARIANTS.find((v) => v === saved?.miniVariant) ?? defaults.miniVariant;
   merged.columns = { ...defaults.columns, ...(saved?.columns ?? {}) };
   if (!isStyleName(merged.style)) merged.style = defaults.style; // theme removed/renamed since the file was saved
   migrateAutoEq(merged, saved as { autoEq?: unknown } | null);

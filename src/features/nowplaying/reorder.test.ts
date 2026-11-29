@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { gapAt, isNoopGap, moveToGap } from './reorder';
+import { describe, expect, it, vi } from 'vitest';
+import { canShuffleQueue, gapAt, isNoopGap, moveToGap, shuffledQueue } from './reorder';
 import { snapDb } from '@/store/eq';
 
 describe('queue reorder', () => {
@@ -21,6 +21,26 @@ describe('queue reorder', () => {
   it('gapAt uses row midpoints', () => {
     const mids = [10, 30, 50];
     expect(gapAt(0, mids)).toBe(0); expect(gapAt(20, mids)).toBe(1); expect(gapAt(49, mids)).toBe(2); expect(gapAt(99, mids)).toBe(3);
+  });
+});
+
+describe('queue shuffle', () => {
+  it('changes the visible order even if every random swap leaves it alone', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.999);
+    try {
+      const source = [5, 5, 7];
+      expect(shuffledQueue(source)).toEqual([7, 5, 5]);
+      expect(source).toEqual([5, 5, 7]);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('only offers shuffle when at least two distinct tracks are queued', () => {
+    expect(canShuffleQueue([])).toBe(false);
+    expect(canShuffleQueue([1])).toBe(false);
+    expect(canShuffleQueue([1, 1])).toBe(false);
+    expect(canShuffleQueue([1, 1, 2])).toBe(true);
   });
 });
 

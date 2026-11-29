@@ -8,7 +8,7 @@ use tauri::{AppHandle, LogicalSize, Manager, Size, WebviewWindow};
 #[derive(Default)]
 pub struct MiniState(pub Mutex<Option<WindowGeom>>);
 
-/// Mini player size (logical px). The UI may pass another size to `set_mini_mode`.
+/// Default card size (logical px). The UI passes the selected variant's size to `set_mini_mode`.
 pub const MINI_W: f64 = 400.0;
 pub const MINI_H: f64 = 330.0;
 /// Normal window minimum size (logical px) — keep in sync with tauri.conf.json.
@@ -66,26 +66,25 @@ pub fn set_mini_mode(
     let mut saved = state.0.lock().map_err(|e| e.to_string())?;
     if on {
         let mw = width.unwrap_or(MINI_W).clamp(200.0, 1200.0);
-        let mh = height.unwrap_or(MINI_H).clamp(120.0, 1200.0);
+        let mh = height.unwrap_or(MINI_H).clamp(88.0, 1200.0);
         let first = saved.is_none();
         if first {
             *saved = current_geom(&window);
+            let _ = window.unmaximize();
+            let _ = window.set_decorations(false);
+            let _ = window.set_resizable(false);
         }
-        let _ = window.unmaximize();
-        let _ = window.set_decorations(false);
-        let _ = window.set_resizable(false);
         let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(mw, mh))));
         let _ = window.set_size(Size::Logical(LogicalSize::new(mw, mh)));
-        let _ = window.set_always_on_top(true);
-        if let Some(h) = hwnd(&window) {
-            crate::os::chrome::set_round_corners(h, true);
-        }
         if first {
+            let _ = window.set_always_on_top(true);
+            if let Some(h) = hwnd(&window) {
+                crate::os::chrome::set_round_corners(h, true);
+            }
             let pos = read_window_file().and_then(|g| g.mini_x.zip(g.mini_y));
-            if let Some((x, y)) = pos {
-                let (pw, ph) = window.inner_size().map(|s| (s.width, s.height)).unwrap_or((400, 330));
-                let probe = WindowGeom { x, y, width: pw, height: ph, ..Default::default() };
-                if geom_on_screen(&probe, &monitors_of(&window)) {
+            if let (Some((x, y)), Ok(size)) = (pos, window.inner_size()) {
+                let probe = WindowGeom { x, y, width: size.width, height: size.height, ..Default::default() };
+                if visible_on_monitor(&probe, &monitors_of(&window)) {
                     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
                 }
             }
@@ -297,15 +296,18 @@ fn update_window_file(f: impl FnOnce(&mut WindowGeom)) {
     }
 }
 
-/// Is a visible chunk (≥ 120×80 px) of `g` on one of the monitors `(x, y, w, h)`?
+/// At least 120×80 px must be reachable on one monitor, including when restoring the mini strip.
+fn visible_on_monitor(g: &WindowGeom, monitors: &[(i32, i32, u32, u32)]) -> bool {
+    monitors.iter().any(|&(mx, my, mw, mh)| {
+        let ix = (g.x + g.width as i32).min(mx + mw as i32) - g.x.max(mx);
+        let iy = (g.y + g.height as i32).min(my + mh as i32) - g.y.max(my);
+        ix >= 120 && iy >= 80
+    })
+}
+
+/// A saved full window must also have plausible dimensions.
 pub fn geom_on_screen(g: &WindowGeom, monitors: &[(i32, i32, u32, u32)]) -> bool {
-    g.width >= 200
-        && g.height >= 150
-        && monitors.iter().any(|&(mx, my, mw, mh)| {
-            let ix = (g.x + g.width as i32).min(mx + mw as i32) - g.x.max(mx);
-            let iy = (g.y + g.height as i32).min(my + mh as i32) - g.y.max(my);
-            ix >= 120 && iy >= 80
-        })
+    g.width >= 200 && g.height >= 150 && visible_on_monitor(g, monitors)
 }
 
 /// Riff 0.1.0 saved the geometry of the *maximized* window as the normal one (`x = y = -8`, the
@@ -470,6 +472,8 @@ mod tests {
         assert!(!geom_on_screen(&g(5000, 100, 1200, 800), &mons), "unplugged monitor");
         assert!(!geom_on_screen(&g(-1400, -850, 1440, 900), &mons), "only a sliver visible");
         assert!(!geom_on_screen(&g(10, 10, 50, 50), &mons), "degenerate size");
+        assert!(visible_on_monitor(&g(100, 100, 420, 88), &mons), "restore the mini strip's last position");
+        assert!(!geom_on_screen(&g(100, 100, 420, 88), &mons), "too short for the full window");
         assert!(!geom_on_screen(&g(10, 10, 1440, 900), &[]));
     }
 

@@ -1,6 +1,10 @@
 /* Right panel «Сейчас играет» (DESIGN_BRIEF §3.6). */
 .np{flex:1;min-height:0;display:flex;flex-direction:column}
 .np-top{padding:16px 16px 12px;display:flex;flex-direction:column;gap:12px;flex:none}
+.np-info{display:flex;flex-direction:column;gap:12px;min-width:0}
+.np-info[data-cover="small"]{flex-direction:row;align-items:center}
+.np-info[data-cover="small"] .np-cover{width:96px}
+.np-info[data-cover="small"] .np-meta{flex:1}
 
 /* cover: square, full width — capped by window height so the queue keeps some room on short windows */
 .np-cover{animation:npCoverIn var(--dur-3) var(--ease-out) both;display:block;width:min(100%,max(160px,calc(100vh - 520px)));align-self:center;aspect-ratio:1;border-radius:var(--r);overflow:hidden;flex:none}
@@ -28,11 +32,14 @@
 .np-vu-lr{display:flex;justify-content:space-around;font-size:9.5px;color:var(--mu);line-height:1}
 
 /* tabs */
-.np-tabs{display:flex;align-items:stretch;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:0 8px;flex:none}
-.np-tab{height:38px;padding:0 10px;font-size:13px}
+.np-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;border-block:1px solid var(--line);padding:0 4px;flex:none}
+.np-tabs{display:flex;align-items:stretch;max-width:100%}
+.np-tab{min-height:38px;height:auto;padding:4px 6px;font-size:13px}
 .np-tab-n{font-size:12px}
-.np-action{margin-left:auto;align-self:center;height:26px;padding:0 8px;color:var(--mu);border-radius:var(--r);font-size:12px}
-.np-action:hover{color:var(--tx);background:var(--s3)}
+.np-actions{display:flex;margin-left:auto}
+.np-action{display:grid;place-items:center;min-width:28px;height:28px;padding:0 5px;color:var(--mu);border-radius:var(--r);font-size:12px}
+.np-action:hover:enabled{color:var(--tx);background:var(--s3)}
+.np-action:disabled{opacity:.5;cursor:default}
 .np-body{flex:1;min-height:0;overflow:auto}
 
 /* queue — virtualized: fixed 50px rows positioned with transform (QROW_H in QueueTab.tsx) */

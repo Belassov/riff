@@ -49,7 +49,7 @@ test('palette: a command typed by its first letters is the first row; scattered 
 });
 
 test('wide side panels (400 + 460 px) in a 1100 px window: the track table keeps 460 px, the title stays readable', async ({ riff, page, assert, note }) => {
-  await riff.eval(() => { const t = window.__riffTest; t.useSettings.getState().set({ sidebarWidth: 400, rightWidth: 460, panels: { sidebar: true, right: true, cover: true, viz: true } }); t.actions.openPlaylist('all'); });
+  await riff.eval(() => { const t = window.__riffTest; t.useSettings.getState().set({ sidebarWidth: 400, rightWidth: 460, panels: { sidebar: true, right: true, cover: 'big', viz: true } }); t.actions.openPlaylist('all'); });
   await atSize(riff, 1100, 700, async () => {
     await riff.waitFor(() => document.querySelectorAll('.tt-row').length > 3);
     // the table drops «Альбом» / «Год» a moment later (ResizeObserver on the main area): measure the settled layout

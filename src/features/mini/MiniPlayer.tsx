@@ -1,18 +1,6 @@
 /**
- * Mini player (DESIGN_BRIEF §3.11): a self-contained 400×330 card. In Tauri the backend turns the window into a
- * frameless always-on-top 400×330 window and the card fills it; in the browser the card is centered on the
- * dotted background at the same size.
- *
- *   [cover 104 poster] [state kicker / title (2 lines) / artist / album · year / format ……… ♥]     (⤢ on hover)
- *   [36-band spectrum ………………………………………………………………………… | L/R VU]
- *   [waveform seek]  0:42 ……………………… 3:36
- *   [shuffle  prev  PLAY  next  repeat]
- *   Далее: …
- *
- * Window drag: pointer-down on any passive part (not buttons / sliders / waveform) starts a native window
- * drag (`startDragging`), double-click on a passive part returns to the full window.
- * Volume: the mini player has no slider — the mouse wheel anywhere over the card changes the volume by 5 %,
- * and the kicker line shows «Громкость 72 %» for a second.
+ * Mini player (DESIGN_BRIEF §3.11): an always-on-top card with meters and a waveform, or a compact strip.
+ * Both support native window dragging from passive areas, double-click to expand, and wheel volume.
  */
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { isTauri } from '@/api';
@@ -20,9 +8,11 @@ import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
 import { useT, type Key } from '@/i18n';
+import { addTick } from '@/lib/canvas';
 import { artistTitle, formatBadge } from '@/lib/format';
 import { useLibrary } from '@/store/library';
-import { usePlayer } from '@/store/player';
+import { getPosition, usePlayer } from '@/store/player';
+import { useSettings } from '@/store/settings';
 import { PlayControls } from '@/features/transport/Controls';
 import { TimeText } from '@/features/transport/TimeText';
 import { Waveform } from '@/features/transport/Waveform';
@@ -30,6 +20,7 @@ import { LoveButton } from '@/features/transport/LoveButton';
 import { Viz } from '@/features/nowplaying/Viz';
 import { headFromQueue, nextNote, type NextNote } from '@/features/nowplaying/upNext';
 import { wheelVolume } from '@/features/transport/volumeStep';
+import { MINI_SIZES } from './window';
 import '@/features/transport/transport.css';
 import './mini.css';
 
@@ -53,8 +44,11 @@ export function MiniPlayer() {
   const status = usePlayer((s) => s.status);
   const trk = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
   const muted = usePlayer((s) => s.muted);
+  const variant = useSettings((s) => s.miniVariant);
+  const strip = variant === 'strip';
+  const size = MINI_SIZES[variant];
 
-  // Wheel over the card = volume ±5 % (non-passive listener: the stage must not scroll); brief readout in the kicker.
+  // Keep the wheel on volume across layouts, including over the progress line.
   const cardRef = useRef<HTMLDivElement>(null);
   const [volShown, setVolShown] = useState<number | null>(null);
   useEffect(() => {
@@ -79,23 +73,27 @@ export function MiniPlayer() {
     if (isTauri) { e.preventDefault(); startWindowDrag(); }
   }, []);
 
+  const volumeLabel = volShown == null ? null : t(muted ? 'player.volume.labelMuted' : 'player.mini.volume', { v: t('common.unit.percent', { v: String(volShown) }) });
+  const artistLine = strip && volumeLabel ? volumeLabel : trk?.artist ?? t('player.mini.pick');
+
   return (
     <div className={`mini-stage ${isTauri ? 'tauri' : ''}`}>
-      <div className="mini-wrap">
-        <div ref={cardRef} className="mini-card surface" onMouseDown={onMouseDown} title={isTauri ? undefined : t('player.mini.cardTip')}>
+      <div className="mini-wrap" style={isTauri ? undefined : { width: size.width }}>
+        <div ref={cardRef} className={`mini-card surface${strip ? ' mini-strip' : ''}`} style={isTauri ? undefined : { height: size.height }}
+          onMouseDown={onMouseDown} title={isTauri ? undefined : t('player.mini.cardTip')}>
           <button className="icon-btn mini-expand" title={t('player.mini.expandTip')} aria-label={t('player.mini.expand')} onClick={expand}>
             <Icon name="expand" size={15} />
           </button>
           <div className="mini-head">
             <div className="mini-cover">
-              <Cover coverKey={trk?.coverKey ?? null} size={104} artist={trk?.artist} album={trk?.album ?? 'Riff'} year={trk?.year} />
+              <Cover coverKey={trk?.coverKey ?? null} size={strip ? 64 : 104} artist={trk?.artist} album={trk?.album ?? 'Riff'} year={trk?.year} />
             </div>
             <div className="mini-meta">
-              <div className={`label mini-kicker ${status === 'playing' || volShown != null ? 'on' : ''}`} aria-live="polite">{volShown != null ? t(muted ? 'player.volume.labelMuted' : 'player.mini.volume', { v: t('common.unit.percent', { v: String(volShown) }) }) : trk ? t(STATUS[status]) : 'Riff //'}</div>
+              {!strip && <div className={`label mini-kicker ${status === 'playing' || volumeLabel ? 'on' : ''}`} aria-live="polite">{volumeLabel ?? (trk ? t(STATUS[status]) : 'Riff //')}</div>}
               <div className="mini-title" title={trk?.title}>{trk?.title ?? t('player.mini.nothing')}</div>
-              <div className="mini-artist ellipsis">{trk?.artist ?? t('player.mini.pick')}</div>
-              {trk && <div className="mini-album ellipsis">{trk.album}{trk.year ? ` · ${trk.year}` : ''}</div>}
-              {trk && (
+              <div className="mini-artist ellipsis" title={artistLine} aria-live={strip ? 'polite' : undefined}>{artistLine}</div>
+              {!strip && trk && <div className="mini-album ellipsis">{trk.album}{trk.year ? ` · ${trk.year}` : ''}</div>}
+              {!strip && trk && (
                 <div className="mini-fmt-row">
                   <span className="mini-fmt mono ellipsis">{formatBadge(trk)}</span>
                   <LoveButton className="mini-love" size={14} />
@@ -103,22 +101,53 @@ export function MiniPlayer() {
               )}
             </div>
           </div>
-          <div className="mini-viz">
-            <div className="mini-spec"><Viz kind="spectrum" /></div>
-            <div className="mini-vu"><Viz kind="vu" /></div>
-          </div>
-          <div className="mini-seek">
-            <Waveform className="mini-wave" compact />
-            <div className="mini-times mono"><TimeText className="mini-pos" /><TimeText kind="duration" /></div>
-          </div>
-          <PlayControls variant="mini" />
-          <UpNext />
+          {strip ? <>
+            <PlayControls variant="mini" shuffleRepeat={false} />
+            <LoveButton className="mini-love" size={16} />
+            <StripProgress />
+          </> : <>
+            <div className="mini-viz">
+              <div className="mini-spec"><Viz kind="spectrum" /></div>
+              <div className="mini-vu"><Viz kind="vu" /></div>
+            </div>
+            <div className="mini-seek">
+              <Waveform className="mini-wave" compact />
+              <div className="mini-times mono"><TimeText className="mini-pos" /><TimeText kind="duration" /></div>
+            </div>
+            <PlayControls variant="mini" />
+            <UpNext />
+          </>}
         </div>
-        {!isTauri && <div className="mini-hint mono">{t('player.mini.hint')}</div>}
+        {!isTauri && <div className="mini-hint mono">{t(strip ? 'player.mini.cardTip' : 'player.mini.hint')}</div>}
       </div>
     </div>
   );
 }
+
+const StripProgress = memo(function StripProgress() {
+  const t = useT();
+  const ref = useRef<HTMLProgressElement>(null);
+  useEffect(() => {
+    const bar = ref.current!;
+    let stop: (() => void) | undefined;
+    const draw = () => {
+      const { duration } = usePlayer.getState();
+      // A thousand steps keep changes under half a pixel across the strip.
+      const value = duration > 0 ? Math.round(1000 * getPosition() / duration) : 0;
+      if (bar.value !== value) bar.value = value;
+    };
+    const sync = () => {
+      draw();
+      const s = usePlayer.getState();
+      if (s.status === 'playing' && !s.loading && s.duration > 0) stop ??= addTick(draw);
+      else { stop?.(); stop = undefined; }
+    };
+    sync();
+    const unsubscribe = usePlayer.subscribe(sync);
+    return () => { unsubscribe(); stop?.(); };
+  }, []);
+  return <progress className="mini-progress" ref={ref} value={0} max={1000} aria-label={t('player.mini.progress')} />;
+});
 
 const UpNext = memo(function UpNext() {
   const t = useT();

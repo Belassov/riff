@@ -1,4 +1,20 @@
-/** Tiny pure helpers for the queue's local drag-to-reorder (kept separate from src/lib/dnd.ts on purpose). */
+/** Order changes for the explicit queue, including repeated tracks. */
+
+export const canShuffleQueue = <T>(items: readonly T[]) => items.some((item) => item !== items[0]);
+
+/** Fisher–Yates on a copy. If it happens to reproduce the input, swap two distinct items. */
+export function shuffledQueue<T>(items: readonly T[]): T[] {
+  const out = items.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  if (out.every((id, i) => id === items[i])) {
+    const other = out.findIndex((id) => id !== out[0]);
+    if (other >= 0) [out[0], out[other]] = [out[other], out[0]];
+  }
+  return out;
+}
 
 /**
  * Move item `from` so it lands before the item currently at `gap` (0..length; length = end).

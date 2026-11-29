@@ -72,6 +72,15 @@
 .pal-empty{padding:28px 16px;text-align:center;font-size:13px;color:var(--mu)}
 .pal-foot{flex:none;display:flex;flex-wrap:wrap;column-gap:16px;row-gap:4px;padding:9px 16px;border-top:1px solid var(--line);font-size:10.5px;color:var(--mu);background:var(--s2);overflow:hidden;white-space:nowrap}
 
+/* The 88 px mini strip has room for the search field and a full, clickable result. */
+@media (max-height:100px){
+  .ov-top:has(>.pal){padding:0}
+  .pal{max-height:100vh}
+  .pal-head{height:32px}
+  .pal-list{padding:0}
+  .pal-group,.pal-foot{display:none}
+}
+
 /* ---------- EQ modal (§3.9) ---------- */
 .eq{overflow-y:auto;overflow-x:hidden}
 .eq-onoff{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mu);cursor:pointer;min-width:0}
