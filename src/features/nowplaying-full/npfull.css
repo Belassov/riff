@@ -97,10 +97,15 @@
 .npf-next-row .mono{flex:none;font-size:11.5px}
 .npf-next-note{font-style:normal}
 
-@media (min-width:1000px) and (min-aspect-ratio:1/1){
-  /* Mirror the stage columns; the transport can claim more room on short screens. */
-  .npf-row{display:grid;grid-template-columns:minmax(max-content,min(40vw,58vh,560px)) minmax(0,780px);justify-content:center;gap:clamp(24px,4.5vw,72px)}
-  .npf-next{width:100%}
+/* ---- big screens (1440p and up): the caps above left a small block floating in the middle ---- */
+@media (min-width:1900px) and (min-height:1100px) and (min-aspect-ratio:1/1){
+  .npf-cover{width:min(36vw,58vh,820px)}
+  .npf-info{max-width:1080px}
+  .npf-title{font-size:clamp(68px,4.2vw,104px)}
+  .npf-artist{font-size:clamp(26px,1.6vw,36px)}
+  .npf-album{font-size:clamp(18px,1.1vw,24px)}
+  .npf-tech{font-size:14px}
+  .npf-viz{height:clamp(150px,17vh,240px)}
 }
 
 /* ---- narrow / portrait windows: cover on top, text centred ---- */
