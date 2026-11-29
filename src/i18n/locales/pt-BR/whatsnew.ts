@@ -8,6 +8,15 @@ export const whatsnew = {
     open: 'Novidades do Riff',
     openKw: 'atualização mudanças changelog notícias versão notas da versão update news release notes',
   },
+  v041: {
+    date: "29 de novembro de 2026",
+    items: {
+      queueRoom: { title: "Mais espaço para a fila", text: "A capa no painel direito pode ser grande, pequena ou ficar oculta. A fila mostra a duração total e pode ser embaralhada." },
+      miniStrip: { title: "Mini player em barra", text: "Uma barra compacta de 420×88 com capa, controles e ♥. Selecione-a em Aparência → Avançado." },
+      fsSpectrum: { title: "Espectro uniforme em tela cheia", text: "Em tela cheia (F11), o espectro começa abaixo do título e mostra as mesmas bandas do painel direito." },
+      cueNames: { title: "Títulos de arquivos CUE", text: "Os apóstrofos nos títulos não viram mais caracteres japoneses. Atualize a biblioteca uma vez para corrigir os títulos antigos." },
+    },
+  },
   v040: {
     date: "29 de novembro de 2026",
     items: {

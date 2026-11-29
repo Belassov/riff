@@ -8,6 +8,15 @@ export const whatsnew = {
     open: 'Nouveautés de Riff',
     openKw: 'mise à jour changements journal actualités version notes de version update changes changelog news release notes',
   },
+  v041: {
+    date: "29 novembre 2026",
+    items: {
+      queueRoom: { title: "Plus de place pour la file d’attente", text: "La pochette du panneau droit peut être grande, petite ou masquée. La file d’attente affiche sa durée totale et peut être mélangée." },
+      miniStrip: { title: "Mini lecteur en barre", text: "Une barre compacte de 420×88 avec la pochette, les commandes et ♥. Choisissez-la dans « Apparence → Avancé »." },
+      fsSpectrum: { title: "Spectre uniforme en plein écran", text: "En plein écran (F11), le spectre commence sous le titre et affiche les mêmes bandes que le panneau droit." },
+      cueNames: { title: "Titres issus des fichiers CUE", text: "Les apostrophes dans les titres ne se transforment plus en caractères japonais. Actualisez la bibliothèque une fois pour corriger les anciens titres." },
+    },
+  },
   v040: {
     date: "29 novembre 2026",
     items: {

@@ -8,6 +8,15 @@ export const whatsnew = {
     open: "What's new in Riff",
     openKw: 'update changes changelog news version release notes',
   },
+  v041: {
+    date: "November 29, 2026",
+    items: {
+      queueRoom: { title: "Room for the queue", text: "The cover in the right panel can be large, small or hidden. The queue shows its total length and can be shuffled." },
+      miniStrip: { title: "Mini player as a strip", text: "A slim 420×88 strip with cover, controls and ♥ — pick it in Appearance → Advanced." },
+      fsSpectrum: { title: "Even fullscreen spectrum", text: "The F11 spectrum starts under the title and uses the same bands as the right panel." },
+      cueNames: { title: "Names from CUE sheets", text: "Apostrophes in titles no longer turn into Japanese characters. Refresh the library once to fix old names." },
+    },
+  },
   v040: {
     date: "November 29, 2026",
     items: {

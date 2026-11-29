@@ -11,6 +11,15 @@ export const whatsnew: PartialMessages<typeof En> = {
     open: 'Riff 的新功能',
     openKw: '更新 更改 更新日志 新闻 版本 发行说明 update changes changelog news version release notes',
   },
+  v041: {
+    date: "2026年11月29日",
+    items: {
+      queueRoom: { title: "为队列腾出更多空间", text: "右侧面板的封面可以放大、缩小或隐藏。队列会显示总时长，也可以打乱顺序。" },
+      miniStrip: { title: "横条式迷你播放器", text: "420×88 的紧凑横条，带有封面、播放控件和 ♥。可在“外观 → 高级”中选择。" },
+      fsSpectrum: { title: "全屏频谱对齐", text: "在 F11 全屏模式下，频谱从标题下方开始显示，频段与右侧面板一致。" },
+      cueNames: { title: "CUE 文件中的标题", text: "标题中的撇号不再变成日文字符。刷新一次音乐库即可修正旧标题。" },
+    },
+  },
   v040: {
     date: "2026年11月29日",
     items: {

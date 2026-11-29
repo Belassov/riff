@@ -8,6 +8,15 @@ export const whatsnew = {
     open: 'Neuigkeiten in Riff',
     openKw: 'update änderungen changelog neuigkeiten version release notes changes news',
   },
+  v041: {
+    date: "29. November 2026",
+    items: {
+      queueRoom: { title: "Mehr Platz für die Warteschlange", text: "Das Cover im rechten Panel lässt sich groß oder klein anzeigen oder ausblenden. Die Warteschlange zeigt ihre Gesamtdauer an und lässt sich mischen." },
+      miniStrip: { title: "Mini-Player als Leiste", text: "Eine schmale Leiste (420×88) mit Cover, Bedienelementen und ♥. Wähle sie unter „Darstellung → Erweitert“." },
+      fsSpectrum: { title: "Gleichmäßiges Spektrum im Vollbild", text: "Im Vollbild (F11) beginnt das Spektrum unter dem Titel und zeigt dieselben Frequenzbänder wie das rechte Panel." },
+      cueNames: { title: "Titel aus CUE-Dateien", text: "Apostrophe in Titeln werden wieder korrekt angezeigt und erscheinen nicht mehr als japanische Schriftzeichen. Aktualisiere die Bibliothek einmal, um ältere Titel zu korrigieren." },
+    },
+  },
   v040: {
     date: "29. November 2026",
     items: {
