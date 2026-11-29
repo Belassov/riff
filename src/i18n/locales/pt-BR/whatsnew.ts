@@ -8,6 +8,15 @@ export const whatsnew = {
     open: 'Novidades do Riff',
     openKw: 'atualização mudanças changelog notícias versão notas da versão update news release notes',
   },
+  v042: {
+    date: "29 de novembro de 2026",
+    items: {
+      safeVolume: { title: "Sem sustos com o volume a 100 %", text: "O botão «Corrigir o volume» da saída bit-perfect agora pede confirmação e lembra você de abaixar o volume do amplificador." },
+      queueSafe: { title: "A fila mantém suas alterações", text: "Ao adicionar ou remover faixas durante a troca de música, as faixas adicionadas ficam na fila e as que já tocaram não voltam." },
+      palette: { title: "Busca mais clara", text: "A busca com Ctrl+K destaca as letras correspondentes e distingue álbuns com o mesmo nome pela edição e pelo ano." },
+      honest: { title: "O Riff avisa quando algo falha", text: "Se não der para salvar uma configuração, o Riff avisa e oferece a opção de tentar de novo. Os resultados anteriores aparecem identificados." },
+    },
+  },
   v041: {
     date: "29 de novembro de 2026",
     items: {

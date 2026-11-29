@@ -28,6 +28,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.4.2',
+    key: 'v042',
+    items: [
+      { id: 'safeVolume', command: 'view.settingsSound' },
+      { id: 'queueSafe', command: 'view.rightQueue' },
+      { id: 'palette', command: 'view.palette' },
+      { id: 'honest', command: 'view.settings' },
+    ],
+  },
+  {
     version: '0.4.1',
     key: 'v041',
     items: [

@@ -11,6 +11,15 @@ export const whatsnew: PartialMessages<typeof En> = {
     open: 'Riff 的新功能',
     openKw: '更新 更改 更新日志 新闻 版本 发行说明 update changes changelog news version release notes',
   },
+  v042: {
+    date: "2026年11月29日",
+    items: {
+      safeVolume: { title: "音量不会突然调到 100%", text: "bit-perfect 输出的“修正音量”按钮现在会先请你确认，并提醒你调低功放音量。" },
+      queueSafe: { title: "队列会保留更改", text: "切歌时增删曲目，新加入的曲目会留在队列中，已播放的曲目也不会重新出现。" },
+      palette: { title: "搜索结果更清楚", text: "Ctrl+K 搜索会高亮匹配的字母，并按版本和年份区分同名专辑。" },
+      honest: { title: "操作失败时会有提示", text: "设置保存失败时，Riff 会说明情况并提供重试选项。上次的结果也会明确标出。" },
+    },
+  },
   v041: {
     date: "2026年11月29日",
     items: {

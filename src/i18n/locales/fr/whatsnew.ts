@@ -8,6 +8,15 @@ export const whatsnew = {
     open: 'Nouveautés de Riff',
     openKw: 'mise à jour changements journal actualités version notes de version update changes changelog news release notes',
   },
+  v042: {
+    date: "29 novembre 2026",
+    items: {
+      safeVolume: { title: "Plus de volume à 100\u00A0% par surprise", text: "Le bouton «\u00A0Corriger le volume\u00A0» de la sortie bit-perfect demande maintenant confirmation et te rappelle de baisser le volume de ton ampli." },
+      queueSafe: { title: "La file d’attente garde tes modifications", text: "Si tu ajoutes ou retires des titres pendant un changement de morceau, les ajouts restent en file d’attente et les titres déjà lus ne reviennent pas." },
+      palette: { title: "Une recherche plus claire", text: "La recherche avec Ctrl+K surligne les lettres correspondantes et distingue les albums du même nom par édition et par année." },
+      honest: { title: "Riff te signale les erreurs", text: "Si un réglage ne peut pas être enregistré, Riff te prévient et te propose de réessayer. Les résultats précédents sont signalés." },
+    },
+  },
   v041: {
     date: "29 novembre 2026",
     items: {

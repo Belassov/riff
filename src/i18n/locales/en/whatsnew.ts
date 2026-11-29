@@ -8,6 +8,15 @@ export const whatsnew = {
     open: "What's new in Riff",
     openKw: 'update changes changelog news version release notes',
   },
+  v042: {
+    date: "November 29, 2026",
+    items: {
+      safeVolume: { title: "No surprise 100 % volume", text: "The bit-perfect «fix volume» button now asks first and reminds you to turn the amp down." },
+      queueSafe: { title: "The queue keeps what you add", text: "Adding or removing tracks while the song changes no longer loses them or brings back played ones." },
+      palette: { title: "Clearer search", text: "Ctrl+K highlights the matching letters and tells same-named albums apart (edition, year)." },
+      honest: { title: "Nothing fails silently", text: "If a setting can't be saved, Riff says so and offers to try again. Old results are no longer shown as new ones." },
+    },
+  },
   v041: {
     date: "November 29, 2026",
     items: {

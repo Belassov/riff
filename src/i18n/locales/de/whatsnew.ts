@@ -8,6 +8,15 @@ export const whatsnew = {
     open: 'Neuigkeiten in Riff',
     openKw: 'update änderungen changelog neuigkeiten version release notes changes news',
   },
+  v042: {
+    date: "29. November 2026",
+    items: {
+      safeVolume: { title: "Lautstärke auf 100 % nur nach Bestätigung", text: "„Lautstärke korrigieren“ für die Bit-Perfect-Ausgabe fragt jetzt nach und erinnert dich daran, den Verstärker leiser zu drehen." },
+      queueSafe: { title: "Änderungen an der Warteschlange bleiben erhalten", text: "Beim Hinzufügen oder Entfernen während eines Titelwechsels bleiben hinzugefügte Titel in der Warteschlange. Abgespielte Titel tauchen nicht wieder auf." },
+      palette: { title: "Übersichtlichere Suche", text: "Die Suche mit Ctrl+K hebt passende Buchstaben hervor und unterscheidet gleichnamige Alben nach Ausgabe und Jahr." },
+      honest: { title: "Riff meldet Fehler", text: "Wenn sich eine Einstellung nicht speichern lässt, meldet Riff das und bietet einen weiteren Versuch an. Bisherige Ergebnisse sind als solche gekennzeichnet." },
+    },
+  },
   v041: {
     date: "29. November 2026",
     items: {

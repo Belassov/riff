@@ -8,6 +8,15 @@ export const whatsnew = {
     open: 'Riff の新機能',
     openKw: '更新 変更点 ニュース バージョン リリースノート update changes changelog news version release notes',
   },
+  v042: {
+    date: "2026年11月29日",
+    items: {
+      safeVolume: { title: "音量がいきなり 100% になるのを防止", text: "ビットパーフェクト出力の「音量を修正」ボタンを押すと、確認画面が開き、アンプの音量を下げるよう案内します。" },
+      queueSafe: { title: "再生キューの変更を保持", text: "曲の切り替え中に曲を追加・削除しても、追加した曲はキューに残り、再生済みの曲は戻りません。" },
+      palette: { title: "検索がわかりやすく", text: "Ctrl+K の検索で一致した文字を強調表示し、同名のアルバムは版や年で見分けられます。" },
+      honest: { title: "操作に失敗したらお知らせ", text: "設定を保存できなかったときは、Riff が再試行を案内します。前回の結果を表示しているときは、その旨を表示します。" },
+    },
+  },
   v041: {
     date: "2026年11月29日",
     items: {
