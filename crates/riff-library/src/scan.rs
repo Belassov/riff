@@ -301,7 +301,7 @@ pub fn plan_cues(w: &Walked, io: &dyn ScanIo) -> CuePlans {
             );
             let plan = CuePlan {
                 cue_path: c.path_s.clone(),
-                cue_sig: format!("{}:{}", c.mtime, c.size),
+                cue_sig: format!("{}:{}:{}", c.mtime, c.size, cue::DECODER_VERSION),
                 sheet: sheet.clone(),
                 spans: cue::spans(f),
             };

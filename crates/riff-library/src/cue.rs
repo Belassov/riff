@@ -52,6 +52,11 @@ pub struct CueSpan {
     pub end: Option<f64>,
 }
 
+/// Part of every cue track's stored signature (`scan.rs`): bump it when decoding / parsing changes what a sheet
+/// yields, so the next ordinary scan re-reads every cue once (rows are updated in place: ids, play counts, ♥ stay).
+/// 2 — Latin words with a CJK character inside no longer pass for Shift-JIS («It’s» → «It痴»).
+pub const DECODER_VERSION: u32 = 2;
+
 /// Decode raw cue bytes to text (see module docs for the heuristics).
 pub fn decode_cue_bytes(b: &[u8]) -> String {
     if let Some(rest) = b.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
@@ -106,7 +111,14 @@ pub fn plausibility(s: &str) -> i64 {
         if l1 > 0 {
             score += if lat > 0 && cyr == 0 { l1 } else { -2 * l1 };
         }
-        score += 3 * kana + kanji - 3 * half - 5 * sym;
+        // A CJK character glued to Latin letters inside one word («It痴», «Won稚») is a Western code page read as
+        // Shift-JIS: CP1252 `’` (0x92) + the next letter form one double-byte character there.
+        if (kana > 0 || kanji > 0) && lat > 0 {
+            score -= 10;
+        } else {
+            score += 3 * kana + kanji;
+        }
+        score += -3 * half - 5 * sym;
     }
     score
 }
@@ -453,6 +465,16 @@ TITLE \"Акустический альбом\"
     TITLE \"Кукла колдуна\"";
         let (enc, _, _) = encoding_rs::WINDOWS_1251.encode(ru);
         assert_eq!(decode_cue_bytes(&enc), ru);
+        // English with typographic apostrophes (CP1252 0x92) is valid Shift-JIS too («It’s» → «It痴»): stays Western
+        let en = "PERFORMER \"Muse\"
+TITLE \"Will of the People\"
+  TRACK 02 AUDIO
+    TITLE \"You Make Me Feel Like It’s Halloween\"
+  TRACK 05 AUDIO
+    TITLE \"Won’t Stand Down\"";
+        let (enc, _, _) = encoding_rs::WINDOWS_1252.encode(en);
+        assert!(encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(&enc).is_some());
+        assert_eq!(decode_cue_bytes(&enc), en);
     }
 
     #[test]
