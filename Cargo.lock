@@ -4300,7 +4300,7 @@ dependencies = [
 
 [[package]]
 name = "riff"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "log",
@@ -4323,7 +4323,7 @@ dependencies = [
 
 [[package]]
 name = "riff-core"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -4331,7 +4331,7 @@ dependencies = [
 
 [[package]]
 name = "riff-engine"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -4350,7 +4350,7 @@ dependencies = [
 
 [[package]]
 name = "riff-library"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -4374,7 +4374,7 @@ dependencies = [
 
 [[package]]
 name = "riff-spotify"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
