@@ -78,6 +78,7 @@ import './styles/base.css';
 import { App } from './App';
 import { api } from './api';
 import * as commands from './commands/registry';
+import { installWheelScroll } from './lib/wheelScroll';
 import './commands';
 import { applyMotion, applyTheme, subscribeDpr } from './lib/theme';
 import { useEq } from './store/eq';
@@ -123,6 +124,7 @@ async function boot() {
   useUi.setState({ library: { artist: nav.artist && lib.artists.some((a) => a.name === nav.artist) ? nav.artist : null, albumId: nav.albumId != null && lib.albums.has(nav.albumId) ? nav.albumId : null } });
   useUi.subscribe((n, p) => { if (n.library !== p.library) useSettings.getState().set({ libraryNav: n.library }); });
   commands.installHotkeys();
+  installWheelScroll();
   window.addEventListener('beforeunload', flushSettings);
   document.addEventListener('visibilitychange', () => { if (document.hidden) void flushSettings(); });
   // Files dropped from Explorer: add to the open normal playlist, otherwise offer to play.
