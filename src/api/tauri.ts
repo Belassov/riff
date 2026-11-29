@@ -5,9 +5,12 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Backend, BackendEvents, PlayerState, TrackId, VizBatch, VizFrame } from './types';
+import { inflateLibrary } from './librarySnapshot';
+import type { Backend, BackendEvents, CompactLibrarySnapshot, PlayerState, TrackId, VizBatch, VizFrame } from './types';
 
 const call = <T = void>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
+
+const getLibrary = async () => inflateLibrary(await call<CompactLibrarySnapshot>('get_library'));
 
 /**
  * `player:state` on the wire (src-tauri/src/wire.rs): the context's id list (≈ 21 KB per event with a 4 k library) is
@@ -35,7 +38,7 @@ const libraryPulls = new Set<Promise<void>>();
 export function createTauriBackend(): Backend {
   return {
     kind: 'tauri',
-    getLibrary: () => call('get_library'),
+    getLibrary,
     setLibraryRoots: (roots) => call('set_library_roots', { roots }),
     rescan: (full = false) => call('rescan', { full }),
     importPaths: (paths) => call('import_paths', { paths }),
@@ -138,14 +141,17 @@ export function createTauriBackend(): Backend {
     on: (event, cb) => {
       let un: (() => void) | null = null; let dead = false;
       if (event === 'library:changed') {
-        // The backend only says "invalidated" (a 2.7 MB event payload would be eval'd as script);
-        // pull the snapshot over the IPC channel instead, coalescing bursts into one fetch.
+        // Pull the snapshot over IPC after invalidation, coalescing bursts into one fetch.
         let busy = false, again = false;
         const pull = async () => {
           if (busy) { again = true; return; }
           busy = true;
           try {
-            do { again = false; const s = await call<BackendEvents['library:changed']>('get_library'); if (!dead) (cb as (p: BackendEvents['library:changed']) => void)(s); } while (again && !dead);
+            do {
+              again = false;
+              const snapshot = await getLibrary();
+              if (!dead) (cb as (p: BackendEvents['library:changed']) => void)(snapshot);
+            } while (again && !dead);
           } catch (err) { console.warn('get_library failed', err); } finally { busy = false; }
         };
         listen('library:invalidated', () => { const p = pull(); libraryPulls.add(p); void p.finally(() => libraryPulls.delete(p)); }).then((u) => { if (dead) u(); else un = u; });

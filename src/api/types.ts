@@ -73,6 +73,39 @@ export interface LibrarySnapshot {
   roots: string[];
 }
 
+/** Private to the get_library IPC adapter. Indices refer to tables in this response. */
+export interface CompactLibrarySnapshot {
+  albums: Album[];
+  roots: string[];
+  /** Exact path prefixes including their final separator. */
+  directories: string[];
+  tags: Pick<Track, 'albumId' | 'album' | 'albumArtist' | 'year' | 'genre' | 'coverKey'>[];
+  formats: Pick<Track, 'codec' | 'lossless' | 'sampleRate' | 'bitDepth' | 'channels'>[];
+  tracks: CompactTrack[];
+}
+
+interface CompactTrack extends Pick<Track, 'id' | 'title' | 'duration' | 'addedAt'> {
+  dir: number;
+  file: string;
+  tags: number;
+  format: number;
+  /** Defaults to albumArtist for this row's tags. */
+  artist?: string;
+  cueStart?: number;
+  cueEnd?: number;
+  trackNo?: number;
+  discNo?: number;
+  bitrate?: number;
+  rgTrackGain?: number;
+  rgAlbumGain?: number;
+  rgTrackPeak?: number;
+  rgAlbumPeak?: number;
+  playCount?: number;
+  lastPlayed?: number;
+  loved?: boolean;
+  missing?: boolean;
+}
+
 export type PlaylistKind = 'normal' | 'auto';
 
 export interface Playlist {

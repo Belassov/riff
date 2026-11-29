@@ -1,0 +1,85 @@
+{
+  "plain": {
+    "roots": ["C:\\Music", "\\\\fileserver\\Music"],
+    "albums": [
+      { "id": 90, "title": "Blue hour", "artist": "Various artists", "year": 2001, "coverKey": "album-art", "trackIds": [113, 102, 101] },
+      { "id": 7, "title": "", "artist": "", "year": null, "coverKey": null, "trackIds": [] }
+    ],
+    "tracks": [
+      {
+        "id": 102, "path": "\\\\fileserver\\Music\\Blue hour/disc ２.flac", "cueStart": 0.0, "cueEnd": 122.375,
+        "title": "Été \"live\"", "artist": "Guest", "albumArtist": "Various artists", "album": "Blue hour", "albumId": 90,
+        "trackNo": 2, "discNo": 1, "year": 2001, "genre": "Jazz",
+        "duration": 122.375, "codec": "FLAC", "lossless": true, "sampleRate": 96000, "bitDepth": 24, "channels": 2, "bitrate": 2345,
+        "coverKey": "album-art", "rgTrackGain": -5.3, "rgAlbumGain": -2.25, "rgTrackPeak": 0.975, "rgAlbumPeak": 1.125,
+        "playCount": 8, "lastPlayed": 1790000000123, "addedAt": 1720000000000, "loved": true, "missing": false
+      },
+      {
+        "id": 101, "path": "\\\\fileserver\\Music\\Blue hour/disc ２.flac", "cueStart": 122.375,
+        "title": "Fade out", "artist": "Various artists", "albumArtist": "Various artists", "album": "Blue hour", "albumId": 90,
+        "trackNo": 3, "discNo": 1, "year": 2001, "genre": "Jazz",
+        "duration": 90.5, "codec": "FLAC", "lossless": true, "sampleRate": 96000, "bitDepth": 24, "channels": 2, "bitrate": 2345,
+        "coverKey": "album-art", "rgTrackGain": 0.0, "rgAlbumGain": -2.25, "rgTrackPeak": 0.0, "rgAlbumPeak": 1.125,
+        "playCount": 0, "lastPlayed": null, "addedAt": 1720000000000, "loved": false, "missing": false
+      },
+      {
+        "id": 113, "path": "D:\\Archive\\Blue hour\\01-demo.mp3",
+        "title": "Demo", "artist": "", "albumArtist": "", "album": "Blue Hour", "albumId": 90,
+        "trackNo": 1, "discNo": null, "year": null, "genre": "Acoustic",
+        "duration": 77.25, "codec": "MP3", "lossless": false, "sampleRate": 44100, "bitDepth": null, "channels": 1, "bitrate": 128,
+        "coverKey": null, "rgTrackGain": null, "rgAlbumGain": null, "rgTrackPeak": null, "rgAlbumPeak": null,
+        "playCount": 1, "lastPlayed": 0, "addedAt": 0, "loved": false, "missing": true
+      },
+      {
+        "id": 9, "path": "orphan.flac",
+        "title": "", "artist": "", "albumArtist": "Fold", "album": "", "albumId": 409,
+        "trackNo": null, "discNo": null, "year": null, "genre": "",
+        "duration": 0.0, "codec": "", "lossless": false, "sampleRate": 0, "bitDepth": null, "channels": 0, "bitrate": null,
+        "coverKey": "", "rgTrackGain": null, "rgAlbumGain": null, "rgTrackPeak": null, "rgAlbumPeak": null,
+        "playCount": 0, "lastPlayed": null, "addedAt": 0, "loved": false, "missing": false
+      }
+    ]
+  },
+  "wire": {
+    "roots": ["C:\\Music", "\\\\fileserver\\Music"],
+    "albums": [
+      { "id": 90, "title": "Blue hour", "artist": "Various artists", "year": 2001, "coverKey": "album-art", "trackIds": [113, 102, 101] },
+      { "id": 7, "title": "", "artist": "", "year": null, "coverKey": null, "trackIds": [] }
+    ],
+    "directories": ["\\\\fileserver\\Music\\Blue hour/", "D:\\Archive\\Blue hour\\", ""],
+    "tags": [
+      { "albumId": 90, "album": "Blue hour", "albumArtist": "Various artists", "year": 2001, "genre": "Jazz", "coverKey": "album-art" },
+      { "albumId": 90, "album": "Blue Hour", "albumArtist": "", "year": null, "genre": "Acoustic", "coverKey": null },
+      { "albumId": 409, "album": "", "albumArtist": "Fold", "year": null, "genre": "", "coverKey": "" }
+    ],
+    "formats": [
+      { "codec": "FLAC", "lossless": true, "sampleRate": 96000, "bitDepth": 24, "channels": 2 },
+      { "codec": "MP3", "lossless": false, "sampleRate": 44100, "bitDepth": null, "channels": 1 },
+      { "codec": "", "lossless": false, "sampleRate": 0, "bitDepth": null, "channels": 0 }
+    ],
+    "tracks": [
+      {
+        "id": 102, "dir": 0, "file": "disc ２.flac", "tags": 0, "format": 0,
+        "title": "Été \"live\"", "artist": "Guest", "duration": 122.375, "addedAt": 1720000000000,
+        "cueStart": 0.0, "cueEnd": 122.375, "trackNo": 2, "discNo": 1, "bitrate": 2345,
+        "rgTrackGain": -5.3, "rgAlbumGain": -2.25, "rgTrackPeak": 0.975, "rgAlbumPeak": 1.125,
+        "playCount": 8, "lastPlayed": 1790000000123, "loved": true
+      },
+      {
+        "id": 101, "dir": 0, "file": "disc ２.flac", "tags": 0, "format": 0,
+        "title": "Fade out", "duration": 90.5, "addedAt": 1720000000000,
+        "cueStart": 122.375, "trackNo": 3, "discNo": 1, "bitrate": 2345,
+        "rgTrackGain": 0.0, "rgAlbumGain": -2.25, "rgTrackPeak": 0.0, "rgAlbumPeak": 1.125
+      },
+      {
+        "id": 113, "dir": 1, "file": "01-demo.mp3", "tags": 1, "format": 1,
+        "title": "Demo", "duration": 77.25, "addedAt": 0, "trackNo": 1, "bitrate": 128,
+        "playCount": 1, "lastPlayed": 0, "missing": true
+      },
+      {
+        "id": 9, "dir": 2, "file": "orphan.flac", "tags": 2, "format": 2,
+        "title": "", "artist": "", "duration": 0.0, "addedAt": 0
+      }
+    ]
+  }
+}

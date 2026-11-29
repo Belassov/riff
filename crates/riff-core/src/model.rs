@@ -4,6 +4,11 @@
 
 use serde::{Deserialize, Serialize};
 
+mod library_snapshot;
+pub use library_snapshot::CompactLibrarySnapshot;
+#[cfg(test)]
+mod library_size_tests;
+
 pub type TrackId = i64;
 pub type AlbumId = i64;
 pub type PlaylistId = String;

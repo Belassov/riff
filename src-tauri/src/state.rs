@@ -396,8 +396,7 @@ impl AppState {
         }
     }
 
-    /// Snapshot serialized once per library version (2.7 MB for 4.4k tracks): `get_library`
-    /// hands the string to the IPC layer as-is instead of re-serializing on every call.
+    /// Compact snapshot serialized once per library version and served directly over IPC.
     pub fn snapshot_json(&self) -> anyhow::Result<Arc<String>> {
         loop {
             let gen = self.lib.generation();
@@ -407,7 +406,7 @@ impl AppState {
                 }
             }
             let snap = self.lib.snapshot()?;
-            let json = Arc::new(serde_json::to_string(&*snap)?);
+            let json = Arc::new(serde_json::to_string(&snap.compact())?);
             // a change landed while serializing → these bytes may be stale; go again
             if self.lib.generation() == gen {
                 *self.snap_json.lock() = Some((gen, json.clone()));
