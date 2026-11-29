@@ -70,27 +70,32 @@ export function LayoutDrawer() {
           <div className="drawer-checks" role="group" aria-label={t('overlays.layout.playlistColumns')}>
             <span className="drawer-checks-l">{t('overlays.layout.columns')}</span>
             {COLUMNS.map(([k, l]) => (
-              <button key={k} type="button" aria-pressed={s.columns[k]} className={s.columns[k] ? 'on' : ''} onClick={() => set({ columns: { ...s.columns, [k]: !s.columns[k] } })}>{t(l)}</button>
+              <button key={k} type="button" aria-pressed={s.columns[k]} className={s.columns[k] ? 'on' : ''}
+                aria-describedby={k !== 'no' && s.columns[k] && !fit[k] ? `drawer-hidden-${k}` : undefined}
+                onClick={() => set({ columns: { ...s.columns, [k]: !s.columns[k] } })}>{t(l)}</button>
             ))}
           </div>
           {/* switched on, but the list is too narrow for it: say so instead of a ✓ for a column nobody can see */}
           {(['album', 'year'] as const).filter((k) => s.columns[k] && !fit[k]).map((k) => (
-            <div key={k} className="set-hint" title={t('playlist.table.autoHiddenTitle')} data-col-hidden={k}>{t(k === 'album' ? 'overlays.layout.colAlbum' : 'overlays.layout.colYear')} — {t('playlist.table.autoHidden')}</div>
+            <div key={k} id={`drawer-hidden-${k}`} className="set-hint" title={t('playlist.table.autoHiddenTitle')} data-col-hidden={k}>{t(k === 'album' ? 'overlays.layout.colAlbum' : 'overlays.layout.colYear')} — {t('playlist.table.autoHidden')}</div>
           ))}
           <ToggleRow label={t('playlist.follow.label')} hint={t('playlist.follow.hint')} on={s.followPlayback} onChange={(followPlayback) => set({ followPlayback })} />
           {Object.keys(s.colWidths).length > 0 && <button className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => set({ colWidths: {} })}>{t('overlays.layout.resetColWidths')}</button>}
-          {/* library album grid: card size */}
+        </section>
+
+        <section className="drawer-sec">
+          <div className="label drawer-label">{t('library.title')}</div>
           <div className="set-choice" data-row="albumCards">
-            <div className="set-choice-l">{t('library.cards.label')}</div>
-            <Segment label={t('library.cards.label')} value={s.albumCardSize} options={CARD_SIZES.map(([k, l]) => [k, t(l)] as [CardSize, string])} onChange={(albumCardSize) => set({ albumCardSize })} />
+            <div className="set-choice-l">{t('settings.elsewhere.albumCards.label')}</div>
+            <Segment label={t('settings.elsewhere.albumCards.label')} value={s.albumCardSize} options={CARD_SIZES.map(([k, l]) => [k, t(l)] as [CardSize, string])} onChange={(albumCardSize) => set({ albumCardSize })} />
           </div>
         </section>
 
         <section className="drawer-sec">
           <div className="label drawer-label">{t('overlays.layout.panels')}</div>
           {PANELS.map(([k, l]) => <ToggleRow key={k} label={t(l)} on={s.panels[k]} onChange={(v) => set({ panels: { ...s.panels, [k]: v } })} />)}
-          <Choice label={t('overlays.layout.panelCover')}>
-            <Segment label={t('overlays.layout.panelCover')} value={s.panels.cover} options={PANEL_COVERS.map((v) => [v, t(`overlays.layout.coverSize.${v}`)])} onChange={(cover) => set({ panels: { ...s.panels, cover } })} />
+          <Choice label={t('settings.elsewhere.panelCover.label')}>
+            <Segment label={t('settings.elsewhere.panelCover.label')} value={s.panels.cover} options={PANEL_COVERS.map((v) => [v, t(`overlays.layout.coverSize.${v}`)])} onChange={(cover) => set({ panels: { ...s.panels, cover } })} />
           </Choice>
         </section>
 

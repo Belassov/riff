@@ -100,16 +100,17 @@ export function LibraryTab() {
           <div className="set-btns">
             <button className="btn btn-sm" onClick={() => void addLibraryFolder()}><Icon name="plus" size={14} />{t('settings.library.roots.add')}</button>
             <span style={{ flex: 1 }} />
+            {scan.phase === 'done' && <span className="set-scan-done set-hint" role="status"><Icon name="check" size={14} />{t(PHASE.done)}</span>}
             <button className="btn btn-sm" disabled={busy} onClick={() => void rescanLibrary(false)} title={t('settings.library.roots.refreshTitle')}>{t('settings.library.roots.refresh')}</button>
           </div>
-          {scan.phase !== 'idle' && (
+          {busy && (
             <div className="set-scan">
               <div className="set-scan-line mono">
                 <span>{scan.phase in PHASE ? t(PHASE[scan.phase as keyof typeof PHASE]) : ''}</span>
                 {scan.total > 0 && <span>{n(scan.done)} / {n(scan.total)}</span>}
               </div>
-              <div className="set-bar"><i style={{ width: `${scan.phase === 'done' ? 100 : pct}%` }} /></div>
-              {busy && scan.currentPath && <div className="set-hint mono ellipsis" title={scan.currentPath}>{scan.currentPath}</div>}
+              <div className="set-bar"><i style={{ width: `${pct}%` }} /></div>
+              {scan.currentPath && <div className="set-hint mono ellipsis" title={scan.currentPath}>{scan.currentPath}</div>}
             </div>
           )}
         </Row>

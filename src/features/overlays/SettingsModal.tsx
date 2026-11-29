@@ -7,7 +7,7 @@
  * once (and lists the settings that live in the «Оформление» drawer / EQ modal — features/settings/elsewhere.ts).
  * Where each setting lives: AGENTS.md «Where settings live».
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '@/components/Icon';
 import { HeadphonesTab } from '@/features/headphones/HeadphonesTab';
 import { AboutTab } from '@/features/settings/AboutTab';
@@ -41,13 +41,17 @@ export function SettingsModal() {
   const [query, setQuery] = useState('');
   const tokens = useMemo(() => searchTokens(query), [query]);
   const searchRef = useRef<HTMLInputElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const go = useCallback((k: SettingsTab) => {
+    setQuery('');
+    setTab(k);
+    tabsRef.current?.querySelector<HTMLButtonElement>(`[data-tab="${k}"]`)?.focus();
+  }, []);
   useEffect(() => resetSettingsTab, []);
   // `openSettings(tab)` while the modal is open (palette «Настройки: …», «Настроить» in a toast) → show that tab.
-  useEffect(() => onSettingsTab((k) => { setQuery(''); setTab(k); }), []);
+  useEffect(() => onSettingsTab(go), [go]);
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [tab, tokens]);
-  /** Leave the search and show a tab (a click on a result group's title). */
-  const go = (k: SettingsTab) => { setQuery(''); setTab(k); };
   return (
     <OverlayFrame align="center" width={720} className={`set ${tokens ? 'searching' : ''}`} label={t('settings.modal.title')}>
       {/* Ctrl+F inside the modal = the settings search (never the playlist filter underneath). */}
@@ -66,7 +70,7 @@ export function SettingsModal() {
           </label>
           <div className="ov-head-actions"><CloseButton /></div>
         </div>
-        <div className="set-tabs" role="tablist" aria-label={t('settings.modal.tabsAria')}>
+        <div ref={tabsRef} className="set-tabs" role="tablist" aria-label={t('settings.modal.tabsAria')}>
           {TABS.map((k) => {
             const on = !tokens && tab === k;
             return (
@@ -74,7 +78,7 @@ export function SettingsModal() {
                 onKeyDown={(e) => {
                   if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
                   const i = TABS.indexOf(tab); const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
-                  go(next); (e.currentTarget.parentElement?.querySelector(`[data-tab="${next}"]`) as HTMLElement | null)?.focus();
+                  e.preventDefault(); go(next);
                 }} data-tab={k}>{label(k)}</button>
             );
           })}

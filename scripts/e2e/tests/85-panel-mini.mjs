@@ -13,7 +13,7 @@ const queueLayout = (riff) => riff.eval(() => {
 
 async function selectCover(riff, label) {
   await riff.command('view.layout');
-  await riff.page.getByRole('radiogroup', { name: 'Обложка', exact: true }).getByRole('radio', { name: label, exact: true }).click();
+  await riff.page.getByRole('radiogroup', { name: 'Обложка в правой панели', exact: true }).getByRole('radio', { name: label, exact: true }).click();
   await riff.press('Escape');
   await riff.page.locator('.drawer').waitFor({ state: 'hidden' });
 }
@@ -68,7 +68,7 @@ test('queue header totals all entries and shuffle preserves them, including repe
 const waitSize = (riff, width, height) => riff.poll(() => riff.windowSize(),
   (size) => size.width === width && size.height === height, { what: `window ${width}×${height}` });
 
-test('mini opens as a 420×88 strip and resizes when the variant changes', async ({ riff, page }) => {
+test('mini opens as a 420×88 strip and resizes when the variant changes', async ({ riff, page, assert }) => {
   const full = await riff.windowSize();
   await riff.command('view.layout');
   const advanced = page.locator('.drawer .set-adv-head');
@@ -83,8 +83,10 @@ test('mini opens as a 420×88 strip and resizes when the variant changes', async
   await page.locator('.pal-input').fill('Мини-плеер: карточка');
   await page.getByRole('option', { name: /Мини-плеер: карточка/ }).click();
   await waitSize(riff, 400, 330);
+  assert.equal(await page.locator('.toasts').count(), 0, 'the mini card keeps its controls clear');
   await riff.command('view.miniVariant.strip');
   await waitSize(riff, 420, 88);
+  assert.equal(await page.locator('.toasts').count(), 0, 'the strip keeps its controls clear');
   await page.locator('.mini-expand').click();
   await waitSize(riff, full.width, full.height);
 });

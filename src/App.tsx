@@ -9,6 +9,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useRef } from 'react';
 import { Header } from '@/features/header/Header';
 import { Sidebar } from '@/features/sidebar/Sidebar';
 import { PlaylistView } from '@/features/playlist/PlaylistView';
+import { observeColumnFit } from '@/features/playlist/columnFit';
 import { LibraryView } from '@/features/library/LibraryView';
 import { RightPanel } from '@/features/nowplaying/RightPanel';
 import { Transport } from '@/features/transport/Transport';
@@ -82,7 +83,7 @@ export function App() {
             <Splitter side="left" />
           </>
         )}
-        <main className="app-main"><MainView /></main>
+        <main className="app-main" ref={observeColumnFit}><MainView /></main>
         {L.showRight && !noTracks && (
           <>
             <Splitter side="right" />

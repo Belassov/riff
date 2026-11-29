@@ -447,7 +447,7 @@ export function MenuPanel({ x, y, title, entries: given, filter, root, onClose =
   const panel = (
     <div ref={ref} className={`cm surface ${anchor ? 'cm-sub' : ''} ${pos?.origin.endsWith('right') ? 'from-right' : ''}`} role="menu" aria-label={title ?? t('overlays.menu.aria')} tabIndex={-1} style={style} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}
       onMouseLeave={() => { if (!sub) setActive(-1); }}>
-      {title && <div className="cm-title ellipsis">{title}</div>}
+      {title && <div className="cm-title ellipsis" title={title}>{title}</div>}
       {filter && (
         <label className="field cm-filter">
           <Icon name="filter" size={13} />

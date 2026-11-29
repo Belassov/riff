@@ -31,7 +31,7 @@
 .npf-tools{display:flex;gap:2px}
 .npf-tools .icon-btn{color:var(--npf-mu)}
 .npf-tools .icon-btn:hover{color:var(--tx)}
-.npf-tools .icon-btn.on{color:var(--acc-fg)}
+.npf-tools .icon-btn.on{background:var(--sel);color:var(--acc-fg);box-shadow:inset 0 0 0 1px var(--line2)}
 
 /* ---- stage: cover + info ---- */
 .npf-stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;gap:clamp(24px,4.5vw,72px);padding:0 var(--npf-pad)}
@@ -70,8 +70,8 @@
 .npf-wave{flex:1;height:44px}
 .npf-time{flex:none;min-width:44px;font-size:13px;color:var(--npf-mu)}
 .npf-pos{color:var(--tx);text-align:right}
-.npf-row{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;min-height:62px}
-.npf-ctl{display:flex;align-items:center;gap:clamp(14px,2vw,28px)}
+.npf-row{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:62px}
+.npf-ctl{display:flex;align-items:center;gap:clamp(12px,1.5vw,20px)}
 .npf-ctl .tr-vol-slider{width:120px}
 /* volume readout (wheel / ↑↓ anywhere in the view) */
 .npf-osd{position:absolute;z-index:5;left:50%;top:22px;transform:translate(-50%,-6px);padding:6px 14px;border-radius:var(--rp);background:color-mix(in srgb,var(--bg) 70%,transparent);color:var(--tx);font-size:13px;letter-spacing:.04em;opacity:0;pointer-events:none;transition:opacity var(--dur-3) var(--ease-out),transform var(--dur-3) var(--ease-out)}
@@ -84,7 +84,8 @@
 .npf-ctl .tr-mute{color:var(--npf-mu)}
 .npf-ctl .tr-mute:hover{color:var(--tx)}
 .npf-row .tr-controls{gap:6px}
-.npf-row .tr-play{width:52px;height:52px}
+.npf-row .tr-play{width:56px;height:56px}
+.npf-row .tr-skip{width:44px;height:44px}
 .npf-row .tr-btn{color:var(--npf-mu)}
 .npf-row .tr-btn:hover,.npf-row .tr-skip{color:var(--tx)}
 .npf-row .tr-btn.on,.npf-row .tr-btn.on:hover{color:var(--acc-fg)}
@@ -95,6 +96,12 @@
 .npf-next-row b{color:var(--tx);font-weight:600}
 .npf-next-row .mono{flex:none;font-size:11.5px}
 .npf-next-note{font-style:normal}
+
+@media (min-width:1000px) and (min-aspect-ratio:1/1){
+  /* Mirror the stage columns; the transport can claim more room on short screens. */
+  .npf-row{display:grid;grid-template-columns:minmax(max-content,min(40vw,58vh,560px)) minmax(0,780px);justify-content:center;gap:clamp(24px,4.5vw,72px)}
+  .npf-next{width:100%}
+}
 
 /* ---- narrow / portrait windows: cover on top, text centred ---- */
 @media (max-width:820px),(max-aspect-ratio:1/1){

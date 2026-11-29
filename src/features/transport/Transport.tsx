@@ -42,8 +42,8 @@ export function Transport() {
   return (
     <footer className="tr" inert={idle || undefined} data-idle={idle || undefined}>
       <PlayerErrorBar />
-      <PlayControls shuffleRepeat={L.showShuffleRepeat} />
-      {L.transportCover && track && (
+      <PlayControls shuffleRepeat={L.showShuffleRepeat} disabled={idle} />
+      {L.transportCover && L.width > 600 && track && (
         <button key={track.coverKey ?? `ph:${track.albumId}`} className="tr-cover" title={t('player.transport.coverTip')} onClick={goToPlaying} onDoubleClick={openNpFull}>
           <Cover coverKey={track.coverKey} size={46} artist={track.artist} album={track.album} year={track.year} />
         </button>
@@ -66,9 +66,9 @@ export function Transport() {
           <StopAfterIndicator />
           <SleepIndicator />
           <HpChip />
-          <div className="tr-time mono" title={t('player.transport.timeTip')} onContextMenu={(e) => { e.preventDefault(); openTimeMenu(e); }}>
-            <TimeText className="tr-pos" /><span className="tr-dur"> / <TimeText kind="duration" /></span>
-          </div>
+        </div>
+        <div className="tr-time mono" title={t('player.transport.timeTip')} onContextMenu={(e) => { e.preventDefault(); openTimeMenu(e); }}>
+          <TimeText className="tr-pos" /><span className="tr-dur"> / <TimeText kind="duration" /></span>
         </div>
         <Waveform className="tr-wave" />
       </div>

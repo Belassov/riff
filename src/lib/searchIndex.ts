@@ -22,6 +22,11 @@ const SPECIAL_RE = /[øłæœßđıþ]/g;
 
 /** Normalize text for matching: "Ёлка, Beyoncé — Déjà Vu!" → "елка beyonce deja vu". */
 export function normalize(s: string): string {
+  return foldText(s).trim();
+}
+
+/** Keep boundary spaces so display ranges can be mapped back to the original text. */
+export function foldText(s: string): string {
   let out = s.toLowerCase();
   if (NON_ASCII.test(out)) {
     out = out.replace(/ё/g, 'е').replace(/й/g, '').normalize('NFD').replace(MARKS, '').replace(//g, 'й').replace(SPECIAL_RE, (c) => SPECIAL[c]); // i18n-ok: ё→е / й normalization
@@ -29,7 +34,7 @@ export function normalize(s: string): string {
   } else {
     out = out.replace(NON_WORD_ASCII, ' ');
   }
-  return out.trim();
+  return out;
 }
 
 const EN = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
@@ -49,9 +54,9 @@ const SPACE = 32;
 /** Shorter tokens only match as substrings (2-letter subsequences are noise and the slowest case). */
 const MIN_SUBSEQ = 3;
 /** Subsequence matching: letters that may be skipped between two matched letters inside a word. */
-const MAX_GAP = 2;
+export const MAX_GAP = 2;
 /** Scratch buffers of the subsequence matcher (fields are scanned up to this length). */
-const REACH_LEN = 256;
+export const REACH_LEN = 256;
 const REACH_A = new Uint8Array(REACH_LEN), REACH_B = new Uint8Array(REACH_LEN);
 
 /** Score one token against one normalized field. 0 = no match. */

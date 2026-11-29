@@ -199,7 +199,7 @@ function Tile({ n: num, l, sub, title }: { n: string; l: string; sub?: string; t
     <div className="st-tile" title={title}>
       <div className="st-tile-n mono">{num}</div>
       <div className="st-tile-l">{l}</div>
-      {sub && <div className="st-tile-l st-tile-sub mono">{sub}</div>}
+      {sub && <div className="st-tile-l st-tile-sub">{sub}</div>}
     </div>
   );
 }

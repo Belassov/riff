@@ -15,7 +15,8 @@
 .lib-main{animation:riffFadeIn var(--dur-3) var(--ease-out);flex:1;min-width:0;min-height:0;overflow-y:auto;overflow-x:hidden;padding:20px 24px 32px;position:relative;overscroll-behavior:contain}
 .lib-head{padding-bottom:20px;display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap}
 .lib-head-l{flex:1;min-width:200px}
-.lib-filter{width:200px}
+.lib-filter{width:200px;border-color:var(--line2);background:var(--s1)}
+.lib-filter input::placeholder{color:var(--mu);opacity:1}
 /* sort + filter wrap as one group */
 .lib-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 /* «Сортировка: Год ▾» next to the filter */
@@ -53,6 +54,11 @@
 .lib-card-art .cover{width:100%;display:block;transition:transform var(--dur-3) var(--ease-out)}
 .lib-card:hover .lib-card-art .cover{transform:scale(1.03)}
 .lib-card-t{display:block;width:100%;font-weight:600;font-size:13.5px;line-height:18px}
+.lib-grid:not([data-size="l"]) .lib-card-t,.lib-grid[data-single-row] .lib-card-t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
+.lib-grid[data-single-row] .lib-card{display:grid;grid-template-columns:var(--single-cover-w) minmax(0,1fr);grid-template-rows:1fr 1fr;column-gap:18px}
+.lib-grid[data-single-row] .lib-card-art{grid-row:span 2;margin-bottom:0}
+.lib-grid[data-single-row] .lib-card-t{align-self:end}
+.lib-grid[data-single-row] .lib-card-s{align-self:start}
 .lib-card-s{display:block;width:100%;font-size:12px;line-height:16px;color:var(--mu);margin-top:2px}
 
 /* album page */
@@ -61,10 +67,12 @@
 .lib-artist-none{font-style:italic;font-weight:400}
 /* tag-sized titles: at most three lines, words without spaces break instead of running out of the page */
 .alb-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
-.alb-meta{overflow-wrap:anywhere}
+.alb-title[data-long]{font-size:27px}
+.alb-meta{overflow-wrap:anywhere;margin-top:4px}
 .alb-meta .alb-artist{text-align:left;overflow-wrap:anywhere}
 .alb-head{display:flex;gap:22px;align-items:flex-end;flex-wrap:wrap;margin-bottom:20px}
-.alb-cover{width:168px;height:168px;flex:none}
+.alb-cover{width:168px;aspect-ratio:1;flex:none}
+@media (min-width:1201px){.alb-cover{width:200px}}
 .alb-info{flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px;animation:riffViewIn var(--dur-4) var(--ease-out) backwards}
 .alb-artist{color:inherit;font-size:inherit}
 .alb-artist:hover{color:var(--tx);text-decoration:underline}
@@ -74,7 +82,8 @@
 .alb-disc{padding:16px 12px 8px;border-bottom:1px solid var(--line);color:var(--mu)}
 
 /* empty library: first run / scanning / nothing found (LibraryEmpty.tsx) */
-.lib-empty{flex:1;padding:72px 24px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;color:var(--mu);min-width:0}
+.lib-empty{flex:1;min-height:0;min-width:0;overflow-y:auto;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:12px;text-align:center;color:var(--mu)}
+.lib-empty>*{flex-shrink:0}
 .lib-empty-ico{width:56px;height:56px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line2);border-radius:var(--r2);color:var(--tx);margin-bottom:4px}
 .lib-empty-bar{width:min(320px,80%);height:4px;background:var(--s3);border-radius:2px;overflow:hidden}
 .lib-empty-bar i{display:block;height:100%;background:var(--acc-gfx);transition:width .2s}
@@ -97,9 +106,8 @@
   .lib-head .lib-meta{display:none}
   .lib-back{margin-bottom:10px}
   .alb-cover{width:96px;height:96px}
-  .alb-cover .cover{zoom:.5715}
   .alb-head{margin-bottom:12px;gap:14px}
   .alb-head .h1{font-size:22px}
   .lib-artists-l{top:8px}
 }
-.lib-empty-lang{margin-top:18px;display:flex;justify-content:center;max-width:100%}
+.lib-empty-lang{margin-top:12px;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;max-width:100%;font-size:13px}

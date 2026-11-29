@@ -100,6 +100,7 @@ export const overlays = {
     label: 'Search and commands',
     placeholder: 'Track, album, artist or command',
     empty: 'Nothing found for “{q}”',
+    emptyHint: 'Try fewer letters or search by artist. Both Russian and English keyboard layouts work.',
     group: {
       recent: 'Recent',
       commands: 'Commands',

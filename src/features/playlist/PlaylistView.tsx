@@ -31,7 +31,7 @@ import { toast, useUi } from '@/store/ui';
 import { listMeta, metaLine, usePlaylistIds } from './data';
 import { finder, getActiveList, sorter } from './trackList';
 import { TrackTable, type TableCols } from './TrackTable';
-import { fitsFor, useColumnFit } from './columnFit';
+import { useColumnFit } from './columnFit';
 import { HIDE_ALBUM, HIDE_YEAR } from './filterWhy';
 import { SelSummary, useSelSummary } from './selSummary';
 import { LibraryEmpty, useLibraryIsEmpty } from '@/features/library/LibraryEmpty';
@@ -57,28 +57,6 @@ function useDebounced<T>(value: T, ms: number): [T, (v: T) => void] {
 }
 
 /**
- * Main-area width flags via ResizeObserver (re-renders only when a breakpoint is crossed). Mirrored into
- * `useColumnFit`, so the columns menu and the «Оформление» drawer can say a column is hidden for lack of room.
- */
-function useWidthFlags(ref: React.RefObject<HTMLElement | null>) {
-  const [f, setF] = useState({ album: true, year: true });
-  useLayoutEffect(() => {
-    const el = ref.current; if (!el) return;
-    const apply = (w: number) => {
-      const n = fitsFor(w);
-      setF((o) => (o.album === n.album && o.year === n.year ? o : n));
-      const c = useColumnFit.getState();
-      if (c.album !== n.album || c.year !== n.year) useColumnFit.setState(n);
-    };
-    apply(el.clientWidth);
-    const ro = new ResizeObserver(([e]) => apply(e.contentRect.width));
-    ro.observe(el);
-    return () => { ro.disconnect(); useColumnFit.setState({ album: true, year: true }); };
-  }, [ref]);
-  return f;
-}
-
-/**
  * The header folds into its one-line form while the list is scrolled (TrackTable `onCompact`). Header and list are
  * moved with FLIP / `translate` (compositor only, motion off → instant); the layout is read once per fold, never in
  * a scroll handler.
@@ -101,7 +79,7 @@ function useFoldingHeader(rootRef: React.RefObject<HTMLElement | null>, headRef:
     flipFrom(acts, r2, { scale: false });
     title?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' });
     // the list (and the chips strip) slide into the room the header gave up / took back
-    if (dy) for (const el of root.querySelectorAll<HTMLElement>(':scope > .pl-chips, :scope > .tt-scroll')) glide(el, 0, dy);
+    if (dy) for (const el of root.querySelectorAll<HTMLElement>(':scope > .pl-chips, :scope > .tt-frame')) glide(el, 0, dy);
   }, [rootRef, headRef]);
 }
 
@@ -159,7 +137,7 @@ function PlaylistPane({ p }: { p: Playlist }) {
     const c = L.cursorIndex();
     if (c >= 0 && hits.has(order[c])) L.reveal(c); else find(1);
   }, [hits, query, order, find]);
-  const wf = useWidthFlags(rootRef);
+  const wf = useColumnFit();
   const colSettings = useSettings((s) => s.columns);
   const rowH = useRowHeight();
   const cols: TableCols = useMemo(() => ({ no: colSettings.no, album: colSettings.album && wf.album, year: colSettings.year && wf.year }), [colSettings, wf]);
@@ -283,8 +261,21 @@ function ChipsGate({ activeId }: { activeId: string }) {
 
 const Chips = memo(function Chips({ activeId }: { activeId: string }) {
   const list = usePlaylists((s) => s.list);
+  const strip = useRef<HTMLDivElement>(null);
+  const reveal = useCallback(() => strip.current?.querySelector('.pl-chip.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }), []);
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeId, reveal]);
   return (
-    <div className="pl-chips">
+    <div ref={strip} className="pl-chips" onBlur={(e) => {
+      // Tabbing through other chips scrolls them into view. Restore the open playlist when focus leaves.
+      if (!e.currentTarget.contains(e.relatedTarget)) reveal();
+    }}>
       {list.map((x) => <Chip key={x.id} id={x.id} name={x.name} normal={x.kind === 'normal'} active={x.id === activeId} />)}
     </div>
   );
@@ -297,5 +288,5 @@ function Chip({ id, name, normal, active }: { id: string; name: string; normal: 
     accepts: (d) => normal && d.kind === 'tracks',
     onDrop: (d) => { if (d.kind === 'tracks') void addToPlaylist(id, d.trackIds); },
   });
-  return <button ref={ref} className={active ? 'pl-chip on' : 'pl-chip'} onClick={() => openPlaylist(id)} onDoubleClick={() => void playPlaylist(id)} title={t('playlist.header.chipTitle')}>{name}</button>;
+  return <button ref={ref} className={active ? 'pl-chip on' : 'pl-chip'} aria-current={active ? 'page' : undefined} onClick={() => openPlaylist(id)} onDoubleClick={() => void playPlaylist(id)} title={t('playlist.header.chipTitle')}>{name}</button>;
 }

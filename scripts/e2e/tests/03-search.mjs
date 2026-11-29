@@ -19,6 +19,8 @@ test('Ctrl+K finds a track and jumps to it', async ({ riff, page, assert, note }
   assert.equal(await riff.eval(() => document.activeElement?.className), 'pal-input', 'the palette input has focus');
   await riff.type(target.title.toLowerCase());
   await riff.waitFor((title) => document.querySelector('.pal-row .pal-primary')?.textContent === title, { arg: target.title });
+  assert.equal((await page.locator('.pal-row .pal-primary').first().locator('mark').allTextContents()).join(''),
+    target.title.replace(/ /g, ''), 'every query letter is highlighted with its original case');
   assert.equal(await riff.eval(() => document.querySelector('.pal-group')?.textContent), 'Треки', 'the Tracks group comes first');
   await riff.screenshot('shots/palette');
 

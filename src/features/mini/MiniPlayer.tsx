@@ -80,7 +80,7 @@ export function MiniPlayer() {
     <div className={`mini-stage ${isTauri ? 'tauri' : ''}`}>
       <div className="mini-wrap" style={isTauri ? undefined : { width: size.width }}>
         <div ref={cardRef} className={`mini-card surface${strip ? ' mini-strip' : ''}`} style={isTauri ? undefined : { height: size.height }}
-          onMouseDown={onMouseDown} title={isTauri ? undefined : t('player.mini.cardTip')}>
+          onMouseDown={onMouseDown} title={t('player.mini.cardTip')}>
           <button className="icon-btn mini-expand" title={t('player.mini.expandTip')} aria-label={t('player.mini.expand')} onClick={expand}>
             <Icon name="expand" size={15} />
           </button>
@@ -90,20 +90,17 @@ export function MiniPlayer() {
             </div>
             <div className="mini-meta">
               {!strip && <div className={`label mini-kicker ${status === 'playing' || volumeLabel ? 'on' : ''}`} aria-live="polite">{volumeLabel ?? (trk ? t(STATUS[status]) : 'Riff //')}</div>}
-              <div className="mini-title" title={trk?.title}>{trk?.title ?? t('player.mini.nothing')}</div>
+              <div className="mini-title-row">
+                <div className="mini-title" title={trk?.title}>{trk?.title ?? t('player.mini.nothing')}</div>
+                <LoveButton className="mini-love" size={16} />
+              </div>
               <div className="mini-artist ellipsis" title={artistLine} aria-live={strip ? 'polite' : undefined}>{artistLine}</div>
               {!strip && trk && <div className="mini-album ellipsis">{trk.album}{trk.year ? ` · ${trk.year}` : ''}</div>}
-              {!strip && trk && (
-                <div className="mini-fmt-row">
-                  <span className="mini-fmt mono ellipsis">{formatBadge(trk)}</span>
-                  <LoveButton className="mini-love" size={14} />
-                </div>
-              )}
+              {!strip && trk && <span className="mini-fmt mono ellipsis">{formatBadge(trk)}</span>}
             </div>
           </div>
           {strip ? <>
             <PlayControls variant="mini" shuffleRepeat={false} />
-            <LoveButton className="mini-love" size={16} />
             <StripProgress />
           </> : <>
             <div className="mini-viz">

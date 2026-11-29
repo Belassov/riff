@@ -61,13 +61,19 @@ export function SoundTab() {
           {deviceList === 'ready' && devices?.length === 0 && <div className="set-hint">{t('settings.sound.output.noDevices')}</div>}
         </Row>
         <Row id="audio.mode" label={t('settings.sound.output.mode.label')} kw={t('settings.sound.output.mode.kw')}>
-          <Choice hint={audio.mode === 'shared'
-            ? t('settings.sound.output.hintShared')
-            : rates.length ? t('settings.sound.output.hintExclusiveRates', { rates: rates.map(khzNum).join(' · ') }) : t('settings.sound.output.hintExclusive')}>
+          <Choice hint={t(audio.mode === 'shared' ? 'settings.sound.output.hintShared' : 'settings.sound.output.hintExclusive')}>
             <Segment label={t('settings.sound.output.mode.label')} value={audio.mode} options={[['shared', t('settings.sound.output.shared')], ['exclusive', t('settings.sound.output.exclusive')]]} onChange={(mode) => update({ mode })} />
           </Choice>
           <OutputStatus audio={audio} onFix={update} />
         </Row>
+        {audio.mode === 'exclusive' && rates.length > 0 && (
+          <Adv id="sound.output">
+            <Row id="audio.exclusiveRates" label={t('settings.sound.output.ratesLabel')} kw={t('settings.sound.output.ratesKw')}>
+              <div className="set-choice-l">{t('settings.sound.output.ratesLabel')}</div>
+              <div className="set-hint mono">{t('common.unit.khz', { v: rates.map(khzNum).join(' · ') })}</div>
+            </Row>
+          </Adv>
+        )}
       </Sec>
 
       <Sec title={t('settings.sound.rg.sec')} kw={t('settings.sound.rg.secKw')}>
@@ -202,10 +208,17 @@ function OutputStatus({ audio, onFix }: { audio: AudioSettings; onFix: (p: Parti
       <div className="mono">
         {t('settings.sound.status.line', { device: out.deviceName, mode: out.mode === 'exclusive' ? t('settings.sound.status.modeExclusive') : t('settings.sound.status.modeShared'), bits: String(out.bitDepth), rate: khzNum(out.sampleRate) })}
         {/* bit-perfect is a property of the exclusive path; in shared mode the mixer already rules it out */}
-        {perfect ? <> · <b>{t('settings.sound.status.bitPerfect')}</b></> : out.mode === 'exclusive' ? <span> · {reasons.length ? t('settings.sound.status.notBitPerfectWhy', { reasons: reasons.map((r) => r.text).join(', ') }) : t('settings.sound.status.notBitPerfect')}</span> : null}
+        {perfect && <> · <b>{t('settings.sound.status.bitPerfect')}</b></>}
       </div>
+      {!perfect && out.mode === 'exclusive' && <div className="set-output-warning">
+        <Icon name="warning" size={14} />
+        <span>{reasons.length ? t('settings.sound.status.notBitPerfectWhy', { reasons: reasons.map((r) => r.text).join(', ') }) : t('settings.sound.status.notBitPerfect')}</span>
+      </div>}
       {!perfect && reasons.some((r) => r.fix) && audio.mode === 'exclusive' && (
-        <div className="set-fixes">{reasons.filter((r) => r.fix).map((r) => <button key={r.text} className="btn btn-sm" onClick={r.fix!.run}>{r.fix!.label}</button>)}</div>
+        <details className="set-output-fixes">
+          <summary>{t('settings.sound.status.fixes')}</summary>
+          <div className="set-fixes">{reasons.filter((r) => r.fix).map((r) => <button key={r.text} className="btn btn-sm" onClick={r.fix!.run}>{r.fix!.label}</button>)}</div>
+        </details>
       )}
     </div>
   );

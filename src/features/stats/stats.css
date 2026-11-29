@@ -4,8 +4,7 @@
 .st-results{display:flex;flex-direction:column;gap:inherit;flex:1}
 .st-results[data-stale]{opacity:.55}
 
-.st-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;flex:none}
-.st-head-l{flex:1;min-width:200px}
+.st-head{display:flex;flex-direction:column;align-items:flex-start;gap:12px;flex:none}
 .st-h1{margin:6px 0 4px}
 .st-meta{font-size:13px;color:var(--mu)}
 .st-range{flex:none;min-width:min(360px,100%);max-width:100%}
@@ -28,7 +27,7 @@
 .st-tile{padding:12px 12px 10px;border:1px solid var(--line);border-radius:var(--r);background:var(--s1);min-width:0}
 .st-tile-n{font-size:22px;font-weight:600;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .st-tile-l{margin-top:4px;font-size:12px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.st-tile-sub{display:block;margin-top:2px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-tile-sub{margin-top:2px}
 
 /* ---- sections / columns ---- */
 .st-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 24px;flex:none;align-items:start}
@@ -49,7 +48,7 @@
 .st-subtitle{font-size:12px;line-height:16px;color:var(--mu)}
 .st-num{flex:none;display:flex;align-items:baseline;gap:6px;font-size:13px;line-height:18px;white-space:nowrap}
 .st-num-t{font-size:11px;color:var(--mu)}
-.st-track{display:block;height:3px;margin-top:3px;border-radius:2px;background:var(--line);overflow:hidden}
+.st-track{display:block;height:3px;margin-top:4px;border-radius:2px;background:var(--line);overflow:hidden}
 .st-bar{display:block;height:100%;border-radius:2px;background:var(--tx);opacity:.5;transform-origin:left;transition:transform var(--dur-4) var(--ease-out)}
 .st-row:first-child .st-bar{opacity:.85}
 

@@ -12,6 +12,7 @@ import type { PlayerState, Track, TrackId } from '@/api/types';
 import { Bars } from '@/components/Bars';
 import { Icon } from '@/components/Icon';
 import { useT } from '@/i18n';
+import { headHeight } from '@/lib/theme';
 import { formatTime } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
@@ -122,6 +123,17 @@ function Why({ t, q, hidden }: { t: Track | undefined; q: string; hidden: number
   );
 }
 
+/** A virtualized cursor row can still be mounted above the viewport or behind the sticky header. */
+function observeCursorRow(row: HTMLDivElement | null) {
+  const scroll = row?.closest('.tt-scroll'), frame = scroll?.parentElement;
+  if (!row || !scroll || !frame) return;
+  const observer = new IntersectionObserver(([entry]) => {
+    frame.toggleAttribute('data-cursor-visible', entry.intersectionRatio >= 0.99);
+  }, { root: scroll, rootMargin: `-${headHeight()}px 0px 0px`, threshold: 0.99 });
+  observer.observe(row);
+  return () => { observer.disconnect(); frame.removeAttribute('data-cursor-visible'); };
+}
+
 export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showNo, showAlbum, showYear, src, dup, dupN, hit, mq, hidden }: PlaylistRowProps) {
   const tr = useT();
   const t = useLibrary((s) => s.tracks.get(id));
@@ -130,7 +142,7 @@ export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showN
   const [playing, q, newest] = useRowPlayer(id, src, dup, dupN);
   const bad = useUnplayable(id, t?.missing);
   return (
-    <div className={rowClass('tt-row', playing, selected, cursor, !!bad) + (hit ? ' hit' : '')} data-i={i} role="row" aria-rowindex={i + 2} aria-selected={selected} aria-current={playing ? 'true' : undefined} style={{ transform: `translateY(${top}px)` }}>
+    <div ref={cursor ? observeCursorRow : undefined} className={rowClass('tt-row', playing, selected, cursor, !!bad) + (hit ? ' hit' : '')} data-i={i} role="row" aria-rowindex={i + 2} aria-selected={selected} aria-current={playing ? 'true' : undefined} style={{ transform: `translateY(${top}px)` }}>
       {showNo && <div className="c-no" role="gridcell">{playing ? <Bars paused={playing === 1} /> : k + 1}</div>}
       <div className="c-artist ellipsis" role="gridcell">{t?.artist ?? '—'}</div>
       <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title ?? tr('playlist.row.notInLibrary')}{mq && hidden ? <Why t={t} q={mq} hidden={hidden} /> : null}</div>

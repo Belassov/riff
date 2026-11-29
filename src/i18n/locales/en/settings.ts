@@ -158,6 +158,8 @@ export const settings = {
       exclusive: 'Exclusive (bit-perfect)',
       hintShared: 'Through the Windows mixer: other apps stay audible, the sample rate is converted to the system one.',
       hintExclusive: 'No mixer and no resampling; other apps are muted.',
+      ratesLabel: 'Supported sample rates',
+      ratesKw: 'frequency kHz DAC exclusive mode',
       hintExclusiveRates: 'No mixer and no resampling; other apps are muted. Rates: {rates} kHz.',
     },
     status: {
@@ -178,6 +180,7 @@ export const settings = {
       fixHp: 'Turn off correction',
       fixRg: 'Turn off ReplayGain',
       fixVolume: 'Fix volume',
+      fixes: 'Adjust for bit-perfect output',
       volumeConfirmTitle: 'Set volume to 100%?',
       volumeConfirmBody: 'The volume will go to 100%. Turn down your amp or DAC first.',
       volumeConfirmOk: 'Set to 100%',

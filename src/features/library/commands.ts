@@ -16,13 +16,14 @@ const openArtistName = () => { const l = useUi.getState().library; return inLibr
 registerCommands([
   {
     id: 'library.focusFilter', title: () => t('library.cmd.focusFilter'), group: 'library', keys: ['Ctrl+F'], keywords: () => t('library.cmd.focusFilterKw'),
-    // On an album page: back to the grid (same artist) and into its filter — Ctrl+F is never a dead key here.
+    // Reuse the artist's grid when it offers a filter. A one-album artist searches the full library.
     enabled: inLibrary,
     run: () => {
       const focus = () => { const el = document.querySelector<HTMLInputElement>('input[data-lib-filter]'); el?.focus(); el?.select(); return !!el; };
       const l = useUi.getState().library;
-      if (l.albumId == null) { focus(); return; }
-      useUi.setState({ library: { artist: l.artist, albumId: null } });
+      if (l.albumId == null && focus()) return;
+      const artist = useLibrary.getState().artists.find((a) => a.name === l.artist);
+      useUi.setState({ library: { artist: artist && artist.albumIds.length > 1 ? artist.name : null, albumId: null } });
       let n = 0; const retry = () => { if (!focus() && ++n < 10) requestAnimationFrame(retry); };
       requestAnimationFrame(retry);
     },

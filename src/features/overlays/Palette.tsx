@@ -13,6 +13,7 @@ import { formatBadge, formatTime, tracksWord } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
 import { normalize } from '@/lib/searchIndex';
+import { matchRanges } from '@/lib/searchHighlight';
 import { useSettings } from '@/store/settings';
 import { closeOverlay, useUi } from '@/store/ui';
 import { commandIndex, genreIndex, libraryIndexes, playlistIndex } from './searchData';
@@ -100,14 +101,25 @@ function orderForArtist(hits: Array<{ item: Track }>, nq: string): Track[] {
 }
 
 /** Several editions of one recording show identical lines → add what tells them apart (format, year, folder). */
-function editionHints(ts: Track[]): Map<TrackId, string> {
+function editionHints(ts: Track[], groupKey: (track: Track) => string): Map<TrackId, string> {
   const out = new Map<TrackId, string>(), groups = new Map<string, Track[]>();
-  for (const t of ts) { const k = `${normalize(t.title)}|${normalize(t.artist)}|${normalize(t.album)}`; const g = groups.get(k); if (g) g.push(t); else groups.set(k, [t]); }
+  for (const t of ts) { const k = groupKey(t); const g = groups.get(k); if (g) g.push(t); else groups.set(k, [t]); }
   const pieces: Array<(t: Track) => string> = [(t) => formatBadge(t), (t) => (t.year ? String(t.year) : ''), (t) => folderOf(t.path)];
   for (const g of groups.values()) {
     if (g.length < 2) continue;
-    const pick = pieces.find((p) => new Set(g.map(p)).size === g.length);
-    for (const t of g) out.set(t.id, pick ? pick(t) : pieces.map((p) => p(t)).filter(Boolean).join(' · '));
+    const pick = pieces.find((p) => g.every((t) => p(t)) && new Set(g.map(p)).size === g.length);
+    if (pick) {
+      for (const t of g) out.set(t.id, pick(t));
+      continue;
+    }
+    // Two editions can share both format and the leaf directory (e.g. "Disc 1").
+    const folders = g.map((t) => t.path.split(/[\\/]/).slice(0, -1));
+    for (const [i, track] of g.entries()) {
+      const parts = folders[i];
+      let depth = 1;
+      while (depth <= parts.length && folders.some((other, j) => i !== j && other.slice(-depth).join('\\') === parts.slice(-depth).join('\\'))) depth++;
+      out.set(track.id, depth > parts.length ? track.path : parts.slice(-depth).join('\\'));
+    }
   }
   return out;
 }
@@ -146,7 +158,8 @@ function buildGroups(query: string, spotifyItems: Item[]): Group[] {
   const artistHits = ix.artists.search(q, 3);
   // An exact artist query reads best by popularity / album order; the reorder looks at the whole pool, six rows are drawn.
   const ordered = artistHits[0] && normalize(artistHits[0].item.name) === nq ? orderForArtist(trackHits, nq) : trackHits.map((h) => h.item);
-  const shown = ordered.slice(0, TRACKS_SHOWN), hints = editionHints(shown);
+  const shown = ordered.slice(0, TRACKS_SHOWN);
+  const hints = editionHints(shown, (t) => JSON.stringify([normalize(t.title), normalize(t.artist), normalize(t.album)]));
   const tracks = shown.map((tk) => trackItem(tk.id, hints.get(tk.id))).filter((x): x is Item => !!x);
   const all = usePlaylists.getState().byId('all') ?? usePlaylists.getState().list.find((p) => p.kind === 'auto' && p.rule === 'all');
   if (ordered.length > TRACKS_SHOWN && all) {
@@ -157,8 +170,16 @@ function buildGroups(query: string, spotifyItems: Item[]): Group[] {
     });
   }
   const albumHits = ix.albums.search(q, 4), genreHits = genreIndex().search(q, 2), playlistHits = playlistIndex().search(q, 4);
+  const leads = albumHits.map(({ item }) => lib.tracks.get(item.trackIds[0])).filter((track): track is Track => !!track);
+  const albumHints = editionHints(leads, (track) => {
+    const album = lib.albums.get(track.albumId)!;
+    return JSON.stringify([normalize(album.title), normalize(album.artist), album.year]);
+  });
   const albums: Item[] = albumHits.map(({ item: a }) => ({
-    key: `a${a.id}`, primary: a.title, secondary: a.year ? tr('overlays.palette.albumYear', { artist: a.artist, year: String(a.year) }) : tr('overlays.palette.album', { artist: a.artist }), right: tracksWord(a.trackIds.length),
+    key: `a${a.id}`, primary: a.title, secondary: [
+      a.year ? tr('overlays.palette.albumYear', { artist: a.artist, year: String(a.year) }) : tr('overlays.palette.album', { artist: a.artist }),
+      albumHints.get(a.trackIds[0]),
+    ].filter(Boolean).join(' · '), right: tracksWord(a.trackIds.length),
     thumb: { kind: 'cover', coverKey: a.coverKey, artist: a.artist, album: a.title },
     run: ({ shift, ctrl }) => {
       close();
@@ -283,11 +304,14 @@ export function Palette() {
             <div className="pal-group label">{t(GROUP_LABEL[g.id])}</div>
             {g.items.map((it) => {
               const idx = i++;
-              return <Row key={it.key} item={it} idx={idx} active={idx === sel} onHover={setActive} />;
+              return <Row key={it.key} item={it} query={q} idx={idx} active={idx === sel} onHover={setActive} />;
             })}
           </div>
         ))}
-        {q.trim() && !flat.length && <div className="pal-empty">{t('overlays.palette.empty', { q: q.trim() })}</div>}
+        {q.trim() && !flat.length && <div className="pal-empty">
+          {t('overlays.palette.empty', { q: q.trim() })}
+          <div className="pal-empty-hint">{t('overlays.palette.emptyHint')}</div>
+        </div>}
       </div>
       <div className="pal-foot mono">
         <span>{t('overlays.palette.footNav')}</span><span>{t('overlays.palette.footOpen')}</span><span>{t('overlays.palette.footPlay')}</span><span>{t('overlays.palette.footQueue')}</span><span>{t('overlays.palette.footClose')}</span>
@@ -296,7 +320,19 @@ export function Palette() {
   );
 }
 
-const Row = memo(function Row({ item, idx, active, onHover }: { item: Item; idx: number; active: boolean; onHover: (i: number) => void }) {
+const Match = memo(function Match({ text, query }: { text: string; query: string }) {
+  const ranges = matchRanges(text, query);
+  if (!ranges.length) return text;
+  let end = 0;
+  const parts = [];
+  for (const [from, to] of ranges) {
+    parts.push(text.slice(end, from), <mark key={from}>{text.slice(from, to)}</mark>);
+    end = to;
+  }
+  return <>{parts}{text.slice(end)}</>;
+});
+
+const Row = memo(function Row({ item, query, idx, active, onHover }: { item: Item; query: string; idx: number; active: boolean; onHover: (i: number) => void }) {
   const th = item.thumb;
   return (
     <div
@@ -309,8 +345,8 @@ const Row = memo(function Row({ item, idx, active, onHover }: { item: Item; idx:
         : th.kind === 'icon' ? <span className="pal-thumb pal-glyph"><Icon name={th.icon} size={15} /></span>
           : <span className="pal-thumb pal-glyph display">{th.text}</span>}
       <div className="pal-text">
-        <div className="pal-primary ellipsis">{item.primary}</div>
-        <div className="pal-secondary ellipsis">{item.secondary}</div>
+        <div className="pal-primary ellipsis" title={item.primary}><Match text={item.primary} query={query} /></div>
+        <div className="pal-secondary ellipsis" title={item.secondary}><Match text={item.secondary} query={query} /></div>
       </div>
       {item.right && <span className="pal-right mono">{item.right}</span>}
     </div>

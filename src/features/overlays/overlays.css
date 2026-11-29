@@ -66,10 +66,12 @@
 /* note: .cover-ph padding is 8% of the PARENT width, which blows up small covers in wide rows */
 .pal-glyph{display:flex;align-items:center;justify-content:center;background:var(--s2);color:var(--tx);border:1px solid var(--line);font-size:11px;line-height:1}
 .pal-text{flex:1;min-width:0}
+.pal-text mark{background:transparent;color:var(--acc-fg);font-weight:700}
 .pal-primary{font-size:13.5px;font-weight:600}
 .pal-secondary{font-size:12px;color:var(--mu)}
 .pal-right{flex:none;font-size:11px;color:var(--mu);white-space:nowrap}
 .pal-empty{padding:28px 16px;text-align:center;font-size:13px;color:var(--mu)}
+.pal-empty-hint{margin-top:6px}
 .pal-foot{flex:none;display:flex;flex-wrap:wrap;column-gap:16px;row-gap:4px;padding:9px 16px;border-top:1px solid var(--line);font-size:10.5px;color:var(--mu);background:var(--s2);overflow:hidden;white-space:nowrap}
 
 /* The 88 px mini strip has room for the search field and a full, clickable result. */
@@ -191,6 +193,7 @@
 .set{height:min(680px,94vh)}
 .set-tabs{flex:none;display:flex;height:42px;padding:0 12px;border-bottom:1px solid var(--line);overflow-x:auto;overflow-y:hidden}
 .set-tabs .tab{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} /* long labels (de, fr) shrink with an ellipsis instead of hiding the last tabs */
+.set-tabs .tab:focus-visible{outline-offset:-3px}
 .set-body{flex:1;min-height:0;overflow-y:auto;padding:18px 20px 24px;display:flex;flex-direction:column;gap:24px}
 .set-sec{display:flex;flex-direction:column;gap:10px}
 .set-hint{font-size:12px;color:var(--mu);text-wrap:pretty;line-height:1.45}
@@ -201,7 +204,10 @@
 .set-status{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--s2);font-size:11.5px;color:var(--mu)}
 .set-status b{color:var(--acc-fg);font-weight:600}
 .set-status.ok{border-color:var(--line2);color:var(--tx)}
-.set-fixes{display:flex;gap:6px;flex-wrap:wrap}
+.set-output-warning,.set-scan-done{display:flex;align-items:center;gap:6px}
+.set-output-warning svg{flex:none}
+.set-output-fixes summary{width:fit-content;font-size:12px;font-weight:600;color:var(--tx);cursor:pointer}
+.set-fixes{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .set-line{display:flex;align-items:center;gap:14px;min-height:40px;border-bottom:1px solid var(--line);font-size:13.5px}
 .set-line>span:first-child{flex:1;min-width:0}
 .set-line.dim{opacity:.45}
@@ -313,12 +319,12 @@ button.set-group-t:hover{color:var(--acc-fg)}
 
 /* ---------- context menu (§3.4) ---------- */
 .cm-layer{position:fixed;inset:0;z-index:70;pointer-events:none}
-.cm{position:fixed;padding:6px;display:flex;flex-direction:column;pointer-events:auto;outline:none;animation:cmIn var(--dur-2) var(--ease-out);max-height:calc(100vh - 16px)}
+.cm{position:fixed;padding:6px;display:flex;flex-direction:column;pointer-events:auto;outline:none;background:var(--s2);box-shadow:0 8px 24px var(--ov);animation:cmIn var(--dur-2) var(--ease-out);max-height:calc(100vh - 16px)}
 /* no fill-mode on purpose: a finished `both` animation leaves an identity transform on the panel, which makes it the
    containing block of its `position:fixed` submenu — the submenu then lands offset by the parent's position */
 .cm.cm-sub{animation-name:cmSubIn}
 .cm.cm-sub.from-right{animation-name:cmSubInR}
-.cm-title{padding:6px 10px 8px;margin-bottom:4px;border-bottom:1px solid var(--line);font-size:12px;color:var(--mu);flex:none}
+.cm-title{padding:6px 10px 8px;margin-bottom:4px;border-bottom:1px solid var(--line2);font-size:12px;font-weight:600;color:var(--tx);flex:none}
 .cm-label{padding:10px 10px 4px;font-size:10.5px;flex:none}
 .cm-scroll{max-height:240px;overflow-y:auto;display:flex;flex-direction:column;flex:0 1 auto;min-height:0}
 .cm-item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;height:34px;flex:none;padding:0 10px;border-radius:var(--r);text-align:left;font-size:13px;white-space:nowrap;color:var(--tx)}
@@ -346,13 +352,12 @@ button.set-group-t:hover{color:var(--acc-fg)}
 .dlg .btn-primary:disabled{filter:none;opacity:.45}
 
 /* ---------- toasts ---------- */
-.toasts{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:80;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;max-width:92vw}
-.toasts.mini{bottom:16px}
-.toast{display:flex;align-items:center;gap:14px;padding:10px 14px;min-height:42px;background:var(--tx);color:var(--bg);border-radius:var(--r);box-shadow:0 12px 36px rgba(0,0,0,.3);font-size:13px;font-weight:600;white-space:nowrap;max-width:92vw;pointer-events:auto;animation:toastIn var(--dur-3) var(--ease-out) both}
+.toasts{position:fixed;right:12px;bottom:90px;z-index:80;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none;max-width:calc(100vw - 24px)}
+.toast{display:flex;align-items:center;gap:14px;padding:10px 14px;min-height:42px;background:var(--s2);color:var(--tx);border:1px solid var(--line2);border-inline-start:3px solid var(--acc);border-radius:var(--r);box-shadow:0 8px 24px var(--ov);font-size:13px;font-weight:600;white-space:nowrap;max-width:100%;pointer-events:auto;animation:toastIn var(--dur-3) var(--ease-out) both}
 .toast.out{animation:toastOut var(--dur-2) var(--ease-in-out) forwards}
 .toast:has(.toast-btn){padding-right:10px}
-.toast-btn{height:26px;padding:0 10px;border:1px solid var(--bg);color:var(--bg);border-radius:var(--r);font-size:12px;font-weight:700;flex:none}
-.toast-btn:hover{background:var(--bg);color:var(--tx)}
+.toast-btn{height:26px;padding:0 10px;border:1px solid var(--line2);color:var(--tx);border-radius:var(--r);font-size:12px;font-weight:700;flex:none}
+.toast-btn:hover{background:var(--s3)}
 
 /* ---------- narrow windows ---------- */
 @media (max-width:640px){

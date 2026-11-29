@@ -71,11 +71,14 @@ test('library, album page and stats at 480×420 keep their content on screen', a
     await riff.waitFor(() => document.querySelectorAll('.lib-card').length > 0);
     const grid = await riff.eval(() => {
       const card = document.querySelector('.lib-card .lib-card-art').getBoundingClientRect(), tr = document.querySelector('.tr').getBoundingClientRect();
-      return { cardVisible: Math.min(card.bottom, tr.top) - card.top, pick: !!document.querySelector('.lib-artist-pick') };
+      const title = document.querySelector('.tr-title').getBoundingClientRect(), duration = document.querySelector('.tr-dur').getBoundingClientRect();
+      return { cardVisible: Math.min(card.bottom, tr.top) - card.top, pick: !!document.querySelector('.lib-artist-pick'),
+        durationBelowTitle: duration.width > 0 && duration.top >= title.bottom && duration.right <= tr.right };
     });
     note('grid', `first cover: ${Math.round(grid.cardVisible)} px visible`);
     assert.ok(grid.cardVisible >= 120, 'the first album cover is (mostly) visible');
     assert.ok(grid.pick, 'the artist picker replaces the hidden artists column');
+    assert.ok(grid.durationBelowTitle, 'total duration remains visible and the title has its own line');
     // the picker lists the artists (a menu). Click by coordinates once the view's entrance animation is over:
     // a locator click that starts while the view still slides in is retried by Playwright with a forced
     // scroll-into-view, and that scroll (delivered a frame after the click) closes the freshly opened menu —

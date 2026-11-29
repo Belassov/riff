@@ -220,6 +220,8 @@ test('keyboard: the settings tab strip is one Tab stop (arrows switch tabs); a l
   await riff.press('ArrowRight');
   await riff.waitFor((t) => document.activeElement?.getAttribute('role') === 'tab' && document.activeElement.textContent !== t && document.activeElement.getAttribute('aria-selected') === 'true', { arg: was });
   await riff.press('ArrowLeft');
+  await riff.command('view.settingsHotkeys');
+  await riff.waitFor(() => document.activeElement?.matches('[role=tab][aria-selected=true][data-tab=hotkeys]'));
   await riff.press('Escape');
   await riff.waitFor(() => window.__riffTest.useUi.getState().overlay === null);
 
@@ -229,11 +231,14 @@ test('keyboard: the settings tab strip is one Tab stop (arrows switch tabs); a l
   await riff.eval(() => document.querySelector('input[data-pl-filter]').focus());
   await riff.press('Tab');
   await riff.waitFor(() => document.activeElement?.classList.contains('tt-scroll'));
-  const ring = await riff.eval(() => { const cs = getComputedStyle(document.activeElement); return { style: cs.outlineStyle, width: parseFloat(cs.outlineWidth) }; });
-  assert.ok(ring.style !== 'none' && ring.width >= 2, `focus ring on the list: ${JSON.stringify(ring)}`);
+  const ring = await riff.eval(() => {
+    const frame = document.querySelector('.tt-frame'), style = getComputedStyle(frame, '::after');
+    return { shadow: style.boxShadow, top: parseFloat(style.top), head: frame.querySelector('.tt-head').offsetHeight };
+  });
+  assert.ok(ring.shadow.includes('inset') && Math.abs(ring.top - ring.head) <= 1, 'the focus ring starts below the sticky header');
   await riff.press('ArrowDown');
-  await riff.waitFor(() => !!document.querySelector('.tt-row.cur'));
-  assert.equal(await riff.eval(() => getComputedStyle(document.querySelector('.tt-scroll')).outlineStyle), 'none', 'with a cursor row the ring moves to the row');
+  await riff.waitFor(() => !!document.querySelector('.tt-frame[data-cursor-visible] .tt-row.cur'));
+  assert.equal(await riff.eval(() => getComputedStyle(document.querySelector('.tt-frame'), '::after').boxShadow), 'none', 'with a visible cursor row the ring moves to the row');
   await riff.eval((pid) => window.__riffTest.api.deletePlaylist(pid), id);
   await riff.eval(() => { window.__riffTest.actions.openPlaylist('all'); document.activeElement?.blur?.(); });
 });

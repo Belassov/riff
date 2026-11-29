@@ -84,8 +84,10 @@ test('album grid: one card size for «Все альбомы» and an artist page
   const one = await firstCardWidth(riff);
   note(`card width: all albums ${all} px, one-album artist ${one} px`);
   assert.ok(Math.abs(all - one) <= 1, `same card size: ${all} vs ${one}`);
+  assert.equal(await page.locator('.lib-tools').count(), 0, 'one album needs no sort or filter');
+  await page.locator('.lib-head .lib-back').click();
+  await riff.waitFor(() => window.__riffTest.useUi.getState().library.artist === null && !!document.querySelector('.lib-sort'));
 
-  await showLibrary(riff, null);
   const widths = {};
   for (const size of ['s', 'm', 'l']) {
     await riff.eval((s) => window.__riffTest.useSettings.getState().set({ albumCardSize: s }), size);
@@ -96,7 +98,7 @@ test('album grid: one card size for «Все альбомы» and an artist page
   // (at some widths two neighbouring sizes land on the same column count — S and L never do)
   assert.ok(widths.s <= widths.m && widths.m <= widths.l && widths.s < widths.l, `S ≤ M ≤ L, S < L: ${JSON.stringify(widths)}`);
 
-  // the setting's home: «Оформление» → «Обложки альбомов»
+  // The library section of the appearance drawer owns the album card size.
   await riff.command('view.layout');
   const row = page.locator('[data-row="albumCards"]');
   await row.waitFor();

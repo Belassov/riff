@@ -13,7 +13,7 @@
  * flexible, so the table fills its width whatever was dragged. While dragging only the `--cols` CSS variable
  * changes (no React renders); the width is saved on release.
  */
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { TrackId } from '@/api/types';
 import { undoPlaylistEdit } from '@/store/playlists';
@@ -105,6 +105,12 @@ const COMPACT_AT = 48, EXPAND_AT = 4;
 /** «Курсор следует за воспроизведением» leaves the list alone this long after the user scrolled / clicked / typed in it. */
 const FOLLOW_QUIET_MS = 10_000;
 
+/** Preserve the exact bottom offset so even the last row stays fully visible. */
+function alignToRow(offset: number, rowH: number, el: HTMLElement) {
+  const bottom = el.scrollHeight - el.clientHeight;
+  return offset >= bottom - 1 ? bottom : Math.round(offset / rowH) * rowH;
+}
+
 export const TrackTable = memo(function TrackTable(p: Props) {
   const t = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -130,6 +136,11 @@ export const TrackTable = memo(function TrackTable(p: Props) {
     initialOffset: () => useSettings.getState().scroll[p.playlistId] ?? 0,
   });
   useEffect(() => { v.measure(); }, [rowH, headH, v]);
+  // A centred jump should leave a whole first row under the sticky header.
+  const centerRow = useCallback((i: number, behavior: 'auto' | 'smooth' = 'auto') => {
+    const target = v.getOffsetForIndex(i, 'center'), el = scrollRef.current;
+    if (target && el) v.scrollToOffset(alignToRow(target[0], rowH, el), { behavior });
+  }, [v, rowH]);
 
   const glideFrom = useRef<number[] | null>(null);
   const { sel, controller, handlers } = useTrackList({
@@ -157,7 +168,7 @@ export const TrackTable = memo(function TrackTable(p: Props) {
   useLayoutEffect(() => {
     const el = scrollRef.current; const s = useSettings.getState();
     const saved = s.scroll[p.playlistId];
-    if (el && saved) el.scrollTop = saved;
+    if (el && saved) el.scrollTop = alignToRow(saved, rowH, el);
     const c = s.cursor[p.playlistId];
     if (c) {
       const k = ids[c.i] === c.id ? c.i : ids.indexOf(c.id);
@@ -176,7 +187,8 @@ export const TrackTable = memo(function TrackTable(p: Props) {
         if (i < 0) i = order.findIndex((k) => ids[k] === ps.trackId);
         const top = headH + i * rowH, view = el.clientHeight;
         if (i >= 0 && view > headH + rowH && (top < el.scrollTop + headH || top + rowH > el.scrollTop + view)) {
-          el.scrollTop = Math.max(0, Math.round(top - headH - (view - headH - rowH) / 2));
+          const offset = top - headH - (view - headH - rowH) / 2;
+          el.scrollTop = Math.max(0, alignToRow(offset, rowH, el));
         }
       }
     }
@@ -274,9 +286,9 @@ export const TrackTable = memo(function TrackTable(p: Props) {
       const el = scrollRef.current; if (!el) return;
       const top = headH + i * rowH;
       if (top >= el.scrollTop + headH && top + rowH <= el.scrollTop + el.clientHeight) return; // already in view
-      v.scrollToIndex(i, { align: 'center', behavior: motionOn() ? 'smooth' : 'auto' });
+      centerRow(i, motionOn() ? 'smooth' : 'auto');
     });
-  }, [follow, p.playlistId, dups, sel, controller, v, headH, rowH]);
+  }, [follow, p.playlistId, dups, sel, controller, centerRow, headH, rowH]);
 
   // ---- the playlist header folds to one line once the list is scrolled (two sentinels, no scroll handler) ----
   const foldRef = useRef<HTMLDivElement>(null), unfoldRef = useRef<HTMLDivElement>(null);
@@ -308,9 +320,9 @@ export const TrackTable = memo(function TrackTable(p: Props) {
     const was = prevQuery.current; prevQuery.current = p.query;
     if (was === p.query) return;
     const i = !p.query ? controller.cursorIndex() : -1;
-    if (i >= 0) v.scrollToIndex(i, { align: 'center' });
+    if (i >= 0) centerRow(i);
     else if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [p.query, controller, v]);
+  }, [p.query, controller, centerRow]);
 
   // ---- reveal: scroll the track into the centre, select + flash it ----
   const reveal = useUi((s) => s.reveal);
@@ -332,10 +344,10 @@ export const TrackTable = memo(function TrackTable(p: Props) {
     }
     markRevealHandled(reveal);
     controller.selectIndex(idx);
-    v.scrollToIndex(idx, { align: 'center' });
+    centerRow(idx);
     flashRow(bodyRef.current, idx);
     scrollRef.current?.focus({ preventScroll: true });
-  }, [reveal, order, ids, query, onClearFilter, controller, v, dups, p.playlistId]);
+  }, [reveal, order, ids, query, onClearFilter, controller, centerRow, dups, p.playlistId]);
 
   // ---- after a reorder drop: visible rows glide from their old slots (FLIP on the `translate` property) ----
   useLayoutEffect(() => {
@@ -394,7 +406,7 @@ export const TrackTable = memo(function TrackTable(p: Props) {
   // Rows explain hits through hidden columns only while a filter is typed and something is hidden.
   const whyQ = p.hiddenCols && p.matchQuery?.trim() ? p.matchQuery : '';
 
-  return (
+  const grid = (
     <div className="tt-scroll" ref={scrollRef} tabIndex={0} data-dnd-scroll data-reorder={reorderable ? '' : undefined}
       role="grid" aria-label={t('playlist.table.gridLabel', { name: p.playlistName })} aria-rowcount={order.length + 1} aria-multiselectable
       style={{ ['--cols' as string]: cols, ['--row-h' as string]: `${rowH}px` }}
@@ -461,6 +473,7 @@ export const TrackTable = memo(function TrackTable(p: Props) {
       )}
     </div>
   );
+  return <div className="tt-frame">{grid}</div>;
 });
 
 /** Right-click on the table header: show / hide the optional columns (same switches as «Оформление» → Список треков). */

@@ -27,6 +27,8 @@
 
 .np-viz{height:72px;display:flex;gap:10px}
 .np-spectrum{flex:1;min-width:0}
+.np-viz-rest{display:flex;align-items:center;gap:10px;color:var(--mu)}
+.np-viz-rest::before,.np-viz-rest::after{content:"";height:1px;flex:1;background:var(--line2)}
 .np-vu{width:40px;flex:none;display:flex;flex-direction:column;gap:4px}
 .np-vu-canvas{flex:1;min-height:0}
 .np-vu-lr{display:flex;justify-content:space-around;font-size:9.5px;color:var(--mu);line-height:1}

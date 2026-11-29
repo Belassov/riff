@@ -47,7 +47,9 @@ export function Sidebar() {
     const ind = indRef.current, list = listRef.current; if (!ind || !list) return;
     const el = inPlaylists ? list.querySelector<HTMLElement>(`[data-pid="${CSS.escape(activeId)}"]`) : null;
     if (!el) { ind.style.opacity = '0'; return; }
-    const appear = ind.style.opacity !== '1';
+    const top = list.scrollTop;
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const appear = ind.style.opacity !== '1' || top !== list.scrollTop;
     if (appear) ind.style.transition = 'none'; // first placement / coming back from the library: no glide
     ind.style.transform = `translateY(${el.offsetTop}px)`; ind.style.height = `${el.offsetHeight}px`; ind.style.opacity = '1';
     if (appear) { void ind.offsetWidth; ind.style.transition = ''; }

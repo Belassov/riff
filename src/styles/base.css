@@ -69,7 +69,6 @@ img{-webkit-user-drag:none}
 /* Arrow-key lists hide the container outline and show keyboard focus on their cursor row instead. Until a row is
  * the cursor (a list just reached with Tab) or while it is scrolled out of the DOM, that left NO focus indicator:
  * then the list itself wears the ring (inset, so it is not clipped by the panels around it). */
-.tt-scroll:focus-visible:not(:has(.tt-row.cur)),
 .alb-list:focus-visible:not(:has(.al-row.cur)),
 .lib-gridwrap:focus-visible:not(:has(.lib-card.cur)),
 .np-qlist:focus-visible:not(:has(.np-qrow.cur)){outline:2px solid var(--acc-fg);outline-offset:-2px}

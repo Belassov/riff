@@ -3,7 +3,7 @@ import { registerCommands, type Command } from '@/commands/registry';
 import { getTrack } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { MINI_VARIANTS, PANEL_COVERS, useSettings } from '@/store/settings';
-import { openAlbumEq, openOverlay, toast } from '@/store/ui';
+import { openAlbumEq, openOverlay, toast, useUi } from '@/store/ui';
 import { addLibraryFolder } from '@/actions';
 import { openSettings } from './settingsNav';
 import { lower, t } from '@/i18n';
@@ -36,7 +36,7 @@ registerCommands([
       id: `view.miniVariant.${miniVariant}`, title, group: 'view', keywords: () => t('settings.elsewhere.miniVariant.kw'),
       run: () => {
         useSettings.getState().set({ miniVariant });
-        toast(title(), configureAppearance());
+        if (!useUi.getState().mini) toast(title(), configureAppearance());
       },
     };
   }),

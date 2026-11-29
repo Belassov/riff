@@ -1,24 +1,26 @@
 /**
- * Toasts: bottom-centre above the transport, `--tx` background / `--bg` text, optional action.
+ * Toasts sit above the main transport. Both mini layouts reserve the window for playback controls.
  * Lifetime is owned by `toast()` in store/ui.ts: 2.8 s, or 5 s when the toast has an action; hovering a toast
  * (or focusing its button) stops the clock, so «Отменить» cannot vanish under the pointer. The exit animation
  * is the `.out` class (set by the store shortly before removal).
  */
-import { memo } from 'react';
+import { memo, useEffect } from 'react';
 import { dismissToast, holdToast, releaseToast, useUi, type Toast } from '@/store/ui';
 
 export function Toasts() {
   const toasts = useUi((s) => s.toasts);
   const mini = useUi((s) => s.mini);
-  if (!toasts.length) return null;
+  if (mini || !toasts.length) return null;
   return (
-    <div className={`toasts ${mini ? 'mini' : ''}`} role="status" aria-live="polite">
+    <div className="toasts" role="status" aria-live="polite">
       {toasts.map((t) => <ToastItem key={t.id} t={t} />)}
     </div>
   );
 }
 
 const ToastItem = memo(function ToastItem({ t }: { t: Toast }) {
+  // A held toast can unmount on entry to mini mode without receiving pointerleave or blur.
+  useEffect(() => () => releaseToast(t.id), [t.id]);
   return (
     <div
       className={`toast${t.leaving ? ' out' : ''}`}

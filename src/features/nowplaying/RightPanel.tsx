@@ -34,15 +34,7 @@ export function RightPanel() {
     <div className="np">
       <div className="np-top">
         <NowPlayingInfo />
-        {showViz && (
-          <div className="np-viz">
-            <div className="np-spectrum"><Viz kind="spectrum" /></div>
-            <div className="np-vu">
-              <div className="np-vu-canvas"><Viz kind="vu" /></div>
-              <div className="np-vu-lr mono"><span>L</span><span>R</span></div>
-            </div>
-          </div>
-        )}
+        {showViz && <PanelMeters />}
       </div>
       <div className="np-header">
         <div className="np-tabs" role="tablist" aria-label={t('player.np.panel')}>
@@ -62,6 +54,22 @@ export function RightPanel() {
     </div>
   );
 }
+
+const PanelMeters = memo(function PanelMeters() {
+  const t = useT();
+  const status = usePlayer((s) => s.status);
+  return (
+    <div className="np-viz">
+      {status === 'playing' ? <>
+        <div className="np-spectrum"><Viz kind="spectrum" /></div>
+        <div className="np-vu">
+          <div className="np-vu-canvas"><Viz kind="vu" /></div>
+          <div className="np-vu-lr mono"><span>L</span><span>R</span></div>
+        </div>
+      </> : <div className="np-spectrum np-viz-rest label">{t(status === 'paused' ? 'player.status.paused' : 'player.status.stopped')}</div>}
+    </div>
+  );
+});
 
 const NowPlayingInfo = memo(function NowPlayingInfo() {
   const tt = useT();

@@ -6,7 +6,7 @@
 import { useMemo } from 'react';
 import { useT } from '@/i18n';
 import { ToggleRow } from '@/features/overlays/shared';
-import { Action, Row, Sec } from '@/features/settings/rows';
+import { Action, Line, Row, Sec } from '@/features/settings/rows';
 import { openStats, setHistoryEnabled } from '@/features/stats/actions';
 import { HistorySyncNotice } from '@/features/stats/HistorySyncNotice';
 import { useLibrary } from '@/store/library';
@@ -33,8 +33,9 @@ export function LibraryToolsSection() {
         <Action label={t('dupes.title')} hint={t('dupes.tools.dupesHint')} button={t('dupes.tools.find')} onClick={openDuplicates} />
       </Row>
       <Row id="library.missing" label={t('dupes.missing.title')} kw={t('dupes.tools.missingKw')}>
-        <Action label={t('dupes.missing.title')} button={missing ? t('dupes.tools.showN', { n: missing }) : t('dupes.tools.show')} disabled={!missing} onClick={openMissingFiles}
-          hint={missing ? t('dupes.tools.missingHint') : t('dupes.missing.allGood')} />
+        {missing
+          ? <Action label={t('dupes.missing.title')} hint={t('dupes.tools.missingHint')} button={t('dupes.tools.showN', { n: missing })} onClick={openMissingFiles} />
+          : <Line label={t('dupes.missing.title')}><span className="set-hint">{t('dupes.missing.allGood')}</span></Line>}
       </Row>
     </Sec>
   );

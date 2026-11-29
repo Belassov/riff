@@ -66,7 +66,7 @@ export function LibraryView() {
       {empty ? <LibraryEmpty /> : (
         <>
           {w >= 640 && <ArtistsColumn active={artist} />}
-          {album ? <AlbumPage key={album.id} album={album} artist={artist} /> : <AlbumGrid key={artist ?? ''} artist={artist} artistMenu={w > 0 && w < 640} />}
+          {album ? <AlbumPage key={album.id} album={album} artist={artist} /> : <AlbumGrid key={artist ?? '\u0000'} artist={artist} artistMenu={w > 0 && w < 640} />}
         </>
       )}
     </div>
@@ -171,7 +171,7 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
   const statsVersion = useLibrary((s) => (sort === 'plays' ? s.statsVersion : 0));
   const scoped = useMemo(() => {
     let list = albumList;
-    if (artist) {
+    if (artist != null) {
       const ids = artists.find((a) => a.name === artist)?.albumIds ?? [];
       const m = useLibrary.getState().albums;
       list = ids.map((id) => m.get(id)!).filter(Boolean);
@@ -179,10 +179,12 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
     const tracks = useLibrary.getState().tracks;
     return sortAlbums(list, sort, (id) => tracks.get(id));
   }, [albumList, artists, artist, sort, statsVersion]);
+  const compactArtist = artist != null && scoped.length <= 1;
+  const query = compactArtist ? '' : text;
   const albums = useMemo(() => {
-    const toks = queryTokens(text);
+    const toks = queryTokens(query);
     return toks.length ? scoped.filter((a) => matchesTokens(hayOf(a), toks)) : scoped;
-  }, [scoped, text]);
+  }, [scoped, query]);
   const trackCount = useMemo(() => albums.reduce((n, a) => n + a.trackIds.length, 0), [albums]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -201,15 +203,16 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
   const cur = curRaw < albums.length ? curRaw : -1;
   const typed = useRef({ buf: '', at: 0 });
 
-  // As many columns as bring the cards closest to the chosen size — the same width gives the same cards in
-  // «Все альбомы» and on an artist page (the scroller keeps its scrollbar gutter, so it does not flip either).
+  // The regular grid fits as many cards as come closest to the chosen size. A single large album in a
+  // narrow grid uses the spare column for its caption.
   const target = CARD_TARGET[cardSize] ?? CARD_TARGET.m;
-  const cols = Math.max(1, Math.round((cw + COL_GAP) / (target + COL_GAP)));
-  const cardW = cw ? (cw - COL_GAP * (cols - 1)) / cols : target;
-  const rowH = Math.round(cardW + TEXT_H);
+  const singleRow = compactArtist && cardSize === 'l' && cw > 0 && cw <= 560;
+  const cols = singleRow ? 1 : Math.max(1, Math.round((cw + COL_GAP) / (target + COL_GAP)));
+  const cellW = cw ? (cw - COL_GAP * (cols - 1)) / cols : target;
+  const cardW = singleRow ? Math.min(target, (cellW - COL_GAP) / 2) : cellW;
+  const textH = cardSize === 'l' ? TEXT_H : TEXT_H + 18;
+  const rowH = Math.round(cardW) + (singleRow ? 0 : textH);
   const rows = Math.ceil(albums.length / cols);
-  // (the real width, coarsely: Cover picks the thumbnail bucket from it — rounding up by 40 px crossed buckets)
-  const coverSize = Math.round(cardW / 8) * 8;
 
   const v = useVirtualizer({
     count: rows, getScrollElement: () => scrollRef.current, estimateSize: () => rowH, gap: ROW_GAP, overscan: 3, scrollMargin: headH,
@@ -334,12 +337,16 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
       onPointerDown={(e) => { const a = albumOf(e.target); if (a) beginTrackDrag(e, { trackIds: a.trackIds }, { label: `${a.title} · ${tracksWord(a.trackIds.length)}` }); }}>
       <div ref={headRef} className={artist != null ? 'lib-head has-actions' : 'lib-head'}>
         <div className="lib-head-l">
-          {artistMenu
+          {artist != null ? (
+            <button className="btn btn-sm lib-back" title={t('library.album.back')} onClick={() => setLib({ artist: null, albumId: null })}>
+              <Icon name="chevronLeft" size={15} />{t('library.allArtists')}
+            </button>
+          ) : artistMenu
             ? <button className="label lib-artist-pick" aria-haspopup="menu" title={t('library.pickArtist')} onClick={(e) => { e.stopPropagation(); openArtistMenu(e.currentTarget, artist); }}>{t('library.artists')}<Icon name="chevronDown" size={12} /></button>
-            : <div className="label">{artist != null ? t('library.artistPage.label') : t('library.title')}</div>}
-          <h1 className="h1 lib-h1">{artist ?? t('library.allAlbums')}</h1>
+            : <div className="label">{t('library.title')}</div>}
+          <h1 className="h1 lib-h1">{artist == null ? t('library.allAlbums') : artistLabel(artist)}</h1>
           <div className="lib-meta">
-            {text
+            {query
               ? t('library.metaFiltered', { n: albums.length, total: scoped.length, albums: t('common.count.albums', { n: albums.length }), tracks: tracksWord(trackCount) })
               : t('library.meta', { albums: t('common.count.albums', { n: albums.length }), tracks: tracksWord(trackCount) })}
           </div>
@@ -353,7 +360,7 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
             <button className="btn alb-more" onClick={(e) => openArtistMore(e.currentTarget, artist)} title={t('library.artistPage.moreTitle')} aria-label={t('library.album.more')} aria-haspopup="menu"><Icon name="more" size={16} /></button>
           </div>
         )}
-        <div className="lib-tools">
+        {!compactArtist && <div className="lib-tools">
           <button className="btn btn-sm lib-sort" aria-haspopup="menu" title={t('library.sort.label')} onClick={(e) => openSortMenu(e.currentTarget)}>
             <span className="ellipsis">{t('library.sort.button', { by: sortLabel(sort) })}</span><Icon name="chevronDown" size={12} />
           </button>
@@ -368,7 +375,7 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
               }} />
             {text && <button className="pl-filter-x" title={t('library.clear')} onClick={() => setText('')}><Icon name="close" size={13} /></button>}
           </label>
-        </div>
+        </div>}
       </div>
       {albums.length === 0 ? (
         <div className="tt-empty">
@@ -377,11 +384,12 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
           <button className="btn btn-sm tt-empty-b" onClick={() => setText('')}>{t('library.resetFilter')}</button>
         </div>
       ) : (
-        <div className="lib-grid" style={{ height: v.getTotalSize() }}>
+        <div className="lib-grid" data-size={cardSize} data-single-row={singleRow || undefined}
+          style={{ height: v.getTotalSize(), ...(singleRow && { '--single-cover-w': `${cardW}px` }) }}>
           {v.getVirtualItems().map((it) => (
             <div key={it.key} className="lib-grid-row"
               style={{ transform: `translateY(${it.start - headH}px)`, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, height: rowH }}>
-              {albums.slice(it.index * cols, it.index * cols + cols).map((a, j) => <AlbumCard key={a.id} album={a} size={coverSize} cur={it.index * cols + j === cur} />)}
+              {albums.slice(it.index * cols, it.index * cols + cols).map((a, j) => <AlbumCard key={a.id} album={a} size={cardW} cur={it.index * cols + j === cur} />)}
             </div>
           ))}
         </div>
@@ -430,6 +438,7 @@ function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }
   useMiddleAutoscroll(scrollRef);
 
   const coverRef = useRef<HTMLDivElement>(null);
+  const coverSize = useWidth(coverRef);
   useLayoutEffect(() => {
     const o = cardOrigin; cardOrigin = null;
     if (o && o.id === a.id && performance.now() - o.at < 600) flipFrom(coverRef.current, o.rect);
@@ -460,11 +469,11 @@ function AlbumPage({ album: a, artist }: { album: Album; artist: string | null }
       <div className="alb-head">
         <div className="alb-cover" ref={coverRef}
           onPointerDown={(e) => beginTrackDrag(e, { trackIds: a.trackIds }, { label: `${a.title} · ${tracksWord(a.trackIds.length)}` })}>
-          <Cover coverKey={a.coverKey} size={168} artist={a.artist} album={a.title} year={a.year} />
+          <Cover coverKey={a.coverKey} size={coverSize || 168} artist={a.artist} album={a.title} year={a.year} fluid />
         </div>
         <div className="alb-info">
           <div className="label">{a.year ? t('library.album.labelYear', { year: String(a.year) }) : t('library.album.label')}</div>
-          <h1 className="h1 alb-title" title={a.title}>{a.title}</h1>
+          <h1 className="h1 alb-title" data-long={a.title.length >= 42 || undefined} title={a.title}>{a.title}</h1>
           <div className="lib-meta alb-meta">
             <button className="alb-artist" onClick={() => setLib({ artist: a.artist, albumId: null })}>{artistLabel(a.artist)}</button> · {meta}
           </div>

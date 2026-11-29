@@ -161,6 +161,8 @@ export const settings: typeof En = {
       exclusive: 'Эксклюзивный (bit-perfect)',
       hintShared: 'Через микшер Windows: другие программы слышны, частота приводится к системной.',
       hintExclusive: 'Без микшера и пересэмплинга; другие программы не слышны.',
+      ratesLabel: 'Поддерживаемые частоты дискретизации',
+      ratesKw: 'частота кГц ЦАП эксклюзивный режим',
       hintExclusiveRates: 'Без микшера и пересэмплинга; другие программы не слышны. Частоты: {rates} кГц.',
     },
     status: {
@@ -180,6 +182,7 @@ export const settings: typeof En = {
       fixHp: 'Выключить коррекцию',
       fixRg: 'Выключить ReplayGain',
       fixVolume: 'Исправить громкость',
+      fixes: 'Настроить вывод без обработки',
       reasonMuted: 'звук выключен',
       volumeConfirmTitle: 'Установить громкость на 100 %?',
       volumeConfirmBody: 'Громкость станет 100 %. Сначала убавьте громкость на усилителе или ЦАПе.',
