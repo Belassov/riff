@@ -42,8 +42,16 @@ function applyList(l: SpList) {
   S.setState((s) => ({ lists: { ...s.lists, [l.key]: { ids: l.trackIds, loading: false, error: null, fetchedAt: l.fetchedAt, refreshing: l.refreshing } } }));
 }
 
+let enableCycle = 0;
+
 export async function refreshStatus() {
-  try { const status = await spotify.status(); S.setState({ status }); return status; } catch { return null; }
+  const cycle = enableCycle;
+  try {
+    const status = await spotify.status();
+    if (cycle !== enableCycle || !useSettings.getState().spotifyEnabled) return null;
+    S.setState({ status });
+    return status;
+  } catch { return null; }
 }
 
 export async function loadPlaylists(force = false) {
@@ -87,8 +95,10 @@ export async function runSearch(query: string) {
 }
 
 export async function login(ownClient = false) {
+  const cycle = enableCycle;
   try {
     const status = await spotify.login(ownClient);
+    if (cycle !== enableCycle) return;
     S.setState({ status });
     if (!ownClient) { toast(status.user ? t('spotify.toast.loggedInAs', { name: status.user.name }) : t('spotify.toast.loggedIn')); void afterLogin(); }
     else toast(t('spotify.toast.ownClient'));
@@ -112,44 +122,35 @@ async function afterLogin() {
   try { mergeExternalTracks(await spotify.knownTracks()); } catch { /* ignore */ }
 }
 
-/**
- * The backend follows `settings.spotifyEnabled`: it stays completely inert (no token read, no
- * session, no network) until told the switch is on. Reported once the settings are loaded — also
- * when it is OFF, so a backend that remembers «on» from an earlier run is corrected — and on
- * every toggle. Calls are chained, so the backend always ends up with the latest value.
- */
-let started = false;
-let reported: boolean | null = null;
-let reporting: Promise<void> = Promise.resolve();
-function syncEnabled(): Promise<void> {
-  const { loaded, spotifyEnabled: on } = useSettings.getState();
-  if (loaded && on !== reported) {
-    reported = on;
-    reporting = reporting.then(() => spotify.setEnabled(on)).catch(() => { reported = null; });
-    if (!on) S.setState({ status: null });
-    else if (started) void reporting.then(loadEnabled); // switched back on in this run
-  }
-  return reporting;
+export function resetSpotifyStatus() {
+  enableCycle++;
+  S.setState({ status: null });
 }
-useSettings.subscribe(() => { void syncEnabled(); });
 
 /** Status + known tracks (so restored queues render); lists load when the view opens. */
 async function loadEnabled() {
+  const cycle = enableCycle;
   const st = await refreshStatus();
-  try { const known = await spotify.knownTracks(); if (known.length) mergeExternalTracks(known); } catch { /* ignore */ }
-  if (st?.loggedIn) { void loadPlaylists(); void loadAlbums(); }
+  if (cycle !== enableCycle) return;
+  try {
+    const known = await spotify.knownTracks();
+    if (cycle === enableCycle && known.length) mergeExternalTracks(known);
+  } catch { /* ignore */ }
+  if (cycle === enableCycle && st?.loggedIn) { void loadPlaylists(); void loadAlbums(); }
 }
 
-/** Called when Spotify mode is on (boot or first toggle): enable the backend, subscribe, load. */
-export async function initSpotify() {
-  if (started) return; started = true;
-  spotify.on((e) => {
-    if (!useSettings.getState().spotifyEnabled) return;
-    if (e.kind === 'status') void refreshStatus();
-    else if (e.kind === 'playlists') void loadPlaylists();
-    else if (e.kind === 'albums') void loadAlbums();
-    else if (e.kind === 'list' && S.getState().lists[e.key]) void loadList(e.key);
-  });
-  await syncEnabled(); // the backend must be switched on before anything else is asked of it
-  await loadEnabled();
+let subscribed = false;
+/** Called on enable after the backend is ready. */
+export function initSpotify() {
+  if (!subscribed) {
+    subscribed = true;
+    spotify.on((e) => {
+      if (!useSettings.getState().spotifyEnabled) return;
+      if (e.kind === 'status') void refreshStatus();
+      else if (e.kind === 'playlists') void loadPlaylists();
+      else if (e.kind === 'albums') void loadAlbums();
+      else if (e.kind === 'list' && S.getState().lists[e.key]) void loadList(e.key);
+    });
+  }
+  void loadEnabled();
 }

@@ -17,7 +17,7 @@ import { computeOrder } from '@/lib/search';
 import { cancelScanFeedback, expectScanFeedback, scanFeedbackPending } from '@/features/header/scanFeedback';
 import { volumeBy as stepVolume } from '@/features/transport/volumeStep';
 import { notePlaylistUse } from '@/features/playlist/trackActions';
-import { goToPlayingSpotify } from '@/features/spotify/actions';
+import { withSpotify } from '@/features/spotify/activation';
 
 /** Play `ids` starting at `index`; `sourceId` = playlist id / 'album:<id>' / 'search'. Applies Auto-EQ. */
 export async function playTracks(ids: TrackId[], index: number, sourceId: string, sourceName: string) {
@@ -127,15 +127,22 @@ export function revealTrack(trackId: TrackId, playlistId?: PlaylistId) {
 }
 
 export function goToPlaying() {
-  const s = usePlayer.getState(); if (!s.trackId) return;
+  const s = usePlayer.getState();
+  const trackId = s.trackId; if (!trackId) return;
   const src = s.context?.sourceId;
-  if (goToPlayingSpotify(src, s.trackId)) return;
+  if (src?.startsWith('sp:')) {
+    void withSpotify(({ openSpotifyList }) => {
+      openSpotifyList(src.slice(3));
+      useUi.setState({ reveal: { trackId, at: Date.now() } });
+    });
+    return;
+  }
   const pl = src ? usePlaylists.getState().byId(src) : undefined;
-  if (pl) { revealTrack(s.trackId, pl.id); return; }
+  if (pl) { revealTrack(trackId, pl.id); return; }
   // Album / search / dropped files → the track's album page (the row is selected + flashed there).
-  const t = getTrack(s.trackId); if (!t) return;
+  const t = getTrack(trackId); if (!t) return;
   openAlbum(t.albumId);
-  useUi.setState({ reveal: { trackId: t.id, at: Date.now() } });
+  useUi.setState({ reveal: { trackId, at: Date.now() } });
 }
 
 export function openAlbum(albumId: number) {

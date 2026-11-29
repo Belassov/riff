@@ -95,11 +95,12 @@ import { migrateTimeMode } from './features/transport/timeMode';
 import { FILES_ADDED } from './features/nowplaying/contextName';
 import { initLanguageEarly, switchLanguage } from './i18n/boot';
 import * as i18n from './i18n';
+import { startSpotify } from './features/spotify/activation';
 
 async function boot() {
   // These snapshots have no UI settings dependency. Join the requests so any rejection reaches showFatal.
   const initialData = Promise.all([useLibrary.getState().load(), usePlaylists.getState().load(), loadPlayer()]);
-  await Promise.all([loadSettings(), initialData]);
+  await Promise.all([loadSettings().then(startSpotify), initialData]);
   migrateTimeMode();
   initZoom();
   const s = useSettings.getState();

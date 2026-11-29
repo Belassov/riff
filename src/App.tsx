@@ -17,7 +17,7 @@ import { MiniPlayer } from '@/features/mini/MiniPlayer';
 import { useNpFull } from '@/features/nowplaying-full/store';
 import { WhatsNew } from '@/features/whatsnew/WhatsNew';
 import { startCoverAccent } from '@/lib/coverAccent';
-import { initSpotify } from '@/store/spotify';
+import { loadSpotifyPalette } from '@/features/spotify/activation';
 import { useLayout } from '@/hooks/useLayout';
 import { useT } from '@/i18n';
 import { useLibrary } from '@/store/library';
@@ -30,8 +30,9 @@ import './app.css';
 const loadStats = () => import('@/features/stats/StatsView').then((m) => ({ default: m.StatsView }));
 const loadNpFull = () => import('@/features/nowplaying-full/NowPlayingFull').then((m) => ({ default: m.NowPlayingFull }));
 const StatsView = lazy(loadStats), NowPlayingFull = lazy(loadNpFull);
-const SpotifyView = lazy(() => import('@/features/spotify/SpotifyView').then((m) => ({ default: m.SpotifyView })));
-const SpotifySidebar = lazy(() => import('@/features/spotify/SpotifySidebar').then((m) => ({ default: m.SpotifySidebar })));
+const loadSpotifyView = () => import('@/features/spotify/SpotifyView').then((m) => ({ default: m.SpotifyView }));
+const loadSpotifySidebar = () => import('@/features/spotify/SpotifySidebar').then((m) => ({ default: m.SpotifySidebar }));
+const SpotifyView = lazy(loadSpotifyView), SpotifySidebar = lazy(loadSpotifySidebar);
 
 const HeaderM = memo(Header), SidebarM = memo(Sidebar), RightPanelM = memo(RightPanel), TransportM = memo(Transport), OverlaysM = memo(Overlays);
 
@@ -60,7 +61,9 @@ export function App() {
   const spotifyEnabled = useSettings((s) => s.spotifyEnabled);
   // First run: nothing for the now-playing panel to show → the main area gets the room (no setting is touched).
   const noTracks = useLibrary((s) => s.loaded && s.tracks.size === 0) && !spotifyEnabled;
-  useEffect(() => { if (spotifyEnabled) void initSpotify(); }, [spotifyEnabled]);
+  useEffect(() => {
+    if (spotifyEnabled) void Promise.all([loadSpotifyView(), loadSpotifySidebar(), loadSpotifyPalette()]).catch(() => {});
+  }, [spotifyEnabled]);
 
   const npFull = useNpFull((s) => s.open);
   useEffect(() => startCoverAccent(), []);

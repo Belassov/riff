@@ -5,7 +5,7 @@
  *   [ big cover (crossfades) ]   KICKER · source
  *                                TITLE (display type, up to 3 lines)
  *                                artist / album · year / tech line
- *                                [ 72-bar spectrum ……………………… ] [VU]
+ *                                [ spectrum …………………………… ] [VU]
  *   0:42 [ waveform seekbar with the beat pulse ……………………………………………………… ] 3:36
  *   [shuffle prev PLAY next repeat]  ← auto-hide                              ДАЛЕЕ: next 3
  *
@@ -50,8 +50,6 @@ import { closeNpFull } from './store';
 import './npfull.css';
 
 const IDLE_MS = 3000;
-/** Spectrum bars in this view (interpolated from the engine's 36 bands). */
-const BARS = 72;
 const STATUS = { playing: 'player.status.playing', paused: 'player.status.paused', stopped: 'player.status.stopped' } as const satisfies Record<string, Key>;
 const BG_LABEL = { live: 'player.npfull.bgLive', cover: 'player.npfull.bgCover', theme: 'player.npfull.bgTheme' } as const satisfies Record<string, Key>;
 const NOTE = { again: 'player.npfull.again', stopAfter: 'player.npfull.stopAfter' } as const satisfies Record<NextNote, Key>;
@@ -155,7 +153,7 @@ export function NowPlayingFull() {
             </div>
           )}
           <div className="npf-viz">
-            <div className="npf-spectrum"><Viz kind="spectrum" bars={BARS} /></div>
+            <div className="npf-spectrum"><Viz kind="spectrum" showEmptyBands /></div>
             <div className="npf-vu">
               <div className="npf-vu-canvas"><Viz kind="vu" /></div>
               <div className="npf-vu-lr mono"><span>L</span><span>R</span></div>

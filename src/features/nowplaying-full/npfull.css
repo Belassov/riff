@@ -58,9 +58,9 @@
 .npf-meta .np-link{align-self:flex-start}
 .npf-tech{margin-top:clamp(8px,1.4vh,14px);font-size:12px;letter-spacing:.02em;color:var(--npf-mu)}
 
-.npf-viz{display:flex;gap:14px;height:clamp(64px,15vh,150px);margin-top:clamp(14px,3.2vh,36px)}
-.npf-spectrum{flex:1;min-width:0}
-.npf-vu{width:48px;flex:none;display:flex;flex-direction:column;gap:5px}
+.npf-viz{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;height:clamp(64px,15vh,150px);margin-top:clamp(14px,3.2vh,36px)}
+.npf-spectrum{min-height:0}
+.npf-vu{width:48px;display:flex;flex-direction:column;gap:5px}
 .npf-vu-canvas{flex:1;min-height:0}
 .npf-vu-lr{display:flex;justify-content:space-around;font-size:10px;color:var(--npf-mu);line-height:1}
 

@@ -3,15 +3,15 @@ import { api } from '@/api';
 import { t } from '@/i18n';
 import type { TrackId } from '@/api/types';
 import { playTracks, startIndex } from '@/actions';
-import { useSettings } from '@/store/settings';
 import { loadAlbums, loadList, spSourceId, useSpotify } from '@/store/spotify';
-import { useUi } from '@/store/ui';
-
-/** Keys that are pages, not track lists. */
-export const isPageKey = (key: string) => key === 'albums' || key === 'search' || key === 'account';
+import { isPageKey, selectSpotifyList } from './navigation';
 
 export function openSpotifyList(key: string) {
-  useSettings.getState().set({ view: 'spotify', spotifyList: key });
+  selectSpotifyList(key);
+  loadSpotifyList(key);
+}
+
+export function loadSpotifyList(key: string) {
   if (key === 'albums') void loadAlbums();
   else if (!isPageKey(key)) void loadList(key);
 }
@@ -42,12 +42,4 @@ export async function playSpotifyList(key: string, shuffle?: boolean) {
 /** Remember the name of an album/artist/playlist list opened from search or the albums grid. */
 export function nameList(key: string, kind: 'album' | 'artist' | 'playlist', name: string, sub?: string) {
   useSpotify.setState((s) => ({ titles: { ...s.titles, [key]: { kind, name, sub } } }));
-}
-
-/** «Перейти к играющему» for a Spotify context (sourceId `sp:<key>`). Returns false if not Spotify. */
-export function goToPlayingSpotify(sourceId: string | undefined, trackId: TrackId): boolean {
-  if (!sourceId?.startsWith('sp:')) return false;
-  openSpotifyList(sourceId.slice(3));
-  useUi.setState({ reveal: { trackId, at: Date.now() } });
-  return true;
 }

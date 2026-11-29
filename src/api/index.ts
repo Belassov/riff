@@ -8,6 +8,7 @@
  *                                        dropped and the demo library never ships in the app.
  *                                        Demo build with the mock: `VITE_RIFF_MOCK=1 npx vite build`.
  */
+import { invoke } from '@tauri-apps/api/core';
 import { createTauriBackend } from './tauri';
 import { t } from '@/i18n';
 import type { Backend } from './types';
@@ -25,4 +26,10 @@ function createNoBackend(): Backend {
 export const api: Backend = isTauri ? createTauriBackend()
   : import.meta.env.DEV || import.meta.env.VITE_RIFF_MOCK === '1' ? (await import('./mock')).createMockBackend()
   : createNoBackend();
+
+/** Sync the persisted backend switch even at an off boot, without loading Spotify's adapter. */
+export function setSpotifyEnabled(on: boolean): Promise<void> {
+  return isTauri ? invoke('spotify_set_enabled', { on }) : Promise.resolve();
+}
+
 export * from './types';

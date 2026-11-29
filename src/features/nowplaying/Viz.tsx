@@ -1,5 +1,5 @@
 /**
- * Spectrum (36 bars; `bars` > 36 = interpolated between the engine's 36 bands — fullscreen view) and stereo VU meters drawn on canvas from `vizRef` (backend frames, 60 Hz).
+ * Spectrum (the engine's 36 bands) and stereo VU meters drawn on canvas from `vizRef` (backend frames, 60 Hz).
  * UI-side ballistics (vizMath.ts): near-instant attack, quick gravity release, peak caps hold .5 s then fall.
  * VU: the bar is the 50 ms RMS, the cap is the bar's held maximum (hold .5 s, then falls). Geometry is snapped to device pixels
  * (crisp at 125/150 %). Paused/stopped → bars fall to 0, then the rAF tick stops. Zero React renders after mount.
@@ -8,24 +8,23 @@ import { memo, useEffect, useRef } from 'react';
 import type { VizFrame } from '@/api/types';
 import { addTick, fitCanvas, onThemeChange, palette, type CanvasSize } from '@/lib/canvas';
 import { usePlayer, vizFrameAt, vizRef } from '@/store/player';
-import { bandAt, createLevels, stepLevels } from './vizMath';
+import { bandAt, createLevels, SPECTRUM_BANDS, stepLevels } from './vizMath';
 import { useVizStream } from './vizStream';
 
 export type VizKind = 'spectrum' | 'vu' | 'vuh';
-const SPECTRUM_BARS = 36;
 /** Frames older than this are treated as silence (stream stopped / stalled). */
 const STALE_MS = 250;
 /** VU cap source: false = the bar's own held maximum (default), true = the engine's sample peak. */
 const VU_SAMPLE_PEAK_CAP = false;
 
-export const Viz = memo(function Viz({ kind, className, bars }: { kind: VizKind; className?: string; /** Spectrum only: number of bars (default 36). */ bars?: number }) {
+export const Viz = memo(function Viz({ kind, className, showEmptyBands = false }: { kind: VizKind; className?: string; showEmptyBands?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useVizStream(true);
 
   useEffect(() => {
     const canvas = ref.current!, ctx = canvas.getContext('2d')!;
     const size: CanvasSize = { w: 0, h: 0, dpr: 1 };
-    const N = kind === 'spectrum' ? Math.max(1, Math.round(bars ?? SPECTRUM_BARS)) : 2;
+    const N = kind === 'spectrum' ? SPECTRUM_BANDS : 2;
     const L = createLevels(N);
     let last = 0, alive = false;
     let removeTick: (() => void) | null = null;
@@ -54,6 +53,15 @@ export const Viz = memo(function Viz({ kind, className, bars }: { kind: VizKind;
         const gap = Math.max(1, px(2)), base = Math.max(1, px(1)), cap = Math.max(1, px(2));
         const span = ch - base - cap - px(1);
         ctx.fillStyle = P.line; ctx.fillRect(0, ch - base, cw, base);
+        if (showEmptyBands) {
+          // Neutral marks keep the spectrum anchored to its first slot when the low bands are quiet.
+          ctx.fillStyle = P.line2;
+          for (let i = 0; i < N; i++) {
+            if (L.lv[i] > 0) continue;
+            const x0 = Math.round((i * cw) / N), x1 = Math.round(((i + 1) * cw) / N) - gap;
+            ctx.fillRect(x0, ch - 2 * base, Math.max(1, x1 - x0), base);
+          }
+        }
         ctx.fillStyle = P.accGfx;
         for (let i = 0; i < N; i++) {
           if (L.lv[i] <= 0) continue;
@@ -110,7 +118,7 @@ export const Viz = memo(function Viz({ kind, className, bars }: { kind: VizKind;
     const unPlayer = usePlayer.subscribe((n, p) => { if (n.status !== p.status) kick(); });
     kick();
     return () => { unfit(); unTheme(); unPlayer(); removeTick?.(); };
-  }, [kind, bars]);
+  }, [kind, showEmptyBands]);
 
   return <canvas ref={ref} className={className} style={{ display: 'block', width: '100%', height: '100%' }} />;
 });

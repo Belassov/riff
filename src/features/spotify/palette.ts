@@ -3,8 +3,8 @@
  * replaced by live Web API search results once they arrive (debounced, own slot so the palette
  * never changes the Spotify view's search page).
  */
-import { t as tr } from '@/i18n';
-import { useEffect } from 'react';
+import { t as tr, useT } from '@/i18n';
+import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import type { Track, TrackId } from '@/api/types';
 import { spotify, type SpSearch } from '@/api/spotify';
@@ -22,13 +22,13 @@ export interface PaletteItem {
   thumb: { kind: 'cover'; coverKey: string | null; artist: string; album: string };
   run: (m: Mods) => void;
 }
+export interface SpotifyPaletteResults { query: string; items: PaletteItem[] }
 
-export const usePaletteSpotify = create<{ query: string; result: SpSearch | null }>(() => ({ query: '', result: null }));
+const usePaletteSpotify = create<{ query: string; result: SpSearch | null }>(() => ({ query: '', result: null }));
 
 let seq = 0;
 /** Debounced live search for the palette query (no-op when logged out). */
-export function useSpotifyPaletteSearch(query: string) {
-  const loggedIn = useSpotify((s) => !!s.status?.loggedIn);
+function useSpotifyPaletteSearch(query: string, loggedIn: boolean) {
   useEffect(() => {
     const q = query.trim();
     if (!loggedIn || q.length < 2) return;
@@ -41,8 +41,20 @@ export function useSpotifyPaletteSearch(query: string) {
         usePaletteSpotify.setState({ query: q, result });
       }, () => { /* offline / rate limited: keep the local hits */ });
     }, 350);
-    return () => clearTimeout(t);
+    return () => { seq++; clearTimeout(t); };
   }, [query, loggedIn]);
+}
+
+/** Supply optional results without suspending the palette input or its local search. */
+export function SpotifyPaletteSource({ query, onResults }: { query: string; onResults: (results: SpotifyPaletteResults) => void }) {
+  const loggedIn = useSpotify((s) => !!s.status?.loggedIn);
+  const live = usePaletteSpotify((s) => s.result);
+  const version = useLibrary((s) => s.version);
+  const t = useT();
+  useSpotifyPaletteSearch(query, loggedIn);
+  const items = useMemo(() => spotifyPaletteItems(query), [query, loggedIn, live, version, t]);
+  useLayoutEffect(() => { onResults({ query, items }); }, [onResults, query, items]);
+  return null;
 }
 
 let idx: { version: number; index: SearchIndex<Track> } | null = null;
@@ -72,7 +84,7 @@ function trackItem(t: Track, all: TrackId[]): PaletteItem {
 }
 
 /** Items for the palette's «Spotify» group (empty when logged out or no query). */
-export function spotifyPaletteItems(query: string): PaletteItem[] {
+function spotifyPaletteItems(query: string): PaletteItem[] {
   const q = query.trim();
   if (!q || !useSpotify.getState().status?.loggedIn) return [];
   const live = usePaletteSpotify.getState();

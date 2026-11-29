@@ -5,9 +5,9 @@
  * Motion: overlays fade/scale in (--dur-3) and stay mounted (inert) for a --dur-2 exit after closing;
  * opening another overlay interrupts the exit immediately.
  *
- * Code splitting: only the palette, menus, dialogs and toasts are in the main bundle. Every other overlay is a
- * lazy chunk (`LAZY` below) — first paint ships less; the chunks are fetched in the background right after boot
- * (idle time), so the first open is still instant. Anything that only *opens* an overlay must import the opener
+ * Code splitting: the palette, the context menu, basic dialogs and toasts are in the main bundle (a right-click must
+ * never wait for a chunk, even right after boot under load). The other overlays are lazy chunks
+ * (`LAZY` below), warmed in idle time after boot or loaded on demand. Code that opens an overlay imports the opener
  * (store/ui `openOverlay`, ./settingsNav, features/smart/open), never the overlay component's module.
  */
 import { lazy, Suspense, useEffect } from 'react';

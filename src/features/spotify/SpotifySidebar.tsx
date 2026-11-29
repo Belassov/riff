@@ -12,7 +12,8 @@ import { usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
 import { loadPlaylists, runSearch, spSourceId, useSpotify } from '@/store/spotify';
 import { Bars } from '@/features/playlist/rows';
-import { isPageKey, openSpotifyList, playSpotifyList } from './actions';
+import { openSpotifyList, playSpotifyList } from './actions';
+import { isPageKey } from './navigation';
 import './spotify.css';
 
 export function SpotifySidebar() {

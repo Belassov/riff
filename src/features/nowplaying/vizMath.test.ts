@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandAt, createLevels, stepLevels, PEAK_HOLD } from './vizMath';
+import { bandAt, createLevels, stepLevels, PEAK_HOLD, SPECTRUM_BANDS } from './vizMath';
 
 const F = 1 / 60;
 
@@ -63,9 +63,13 @@ describe('viz ballistics', () => {
   });
 });
 
-describe('bandAt (more bars than bands)', () => {
+describe('bandAt', () => {
   const bands = [0, 1, 0.5, 0.25];
-  it('is the identity when the counts match', () => { bands.forEach((v, i) => expect(bandAt(bands, i, bands.length)).toBe(v)); });
+  it('preserves the native slots when low bands are silent', () => {
+    const nativeBands = Array.from({ length: 36 }, (_, i) => i < 4 ? 0 : i / 36);
+    const bars = Array.from({ length: SPECTRUM_BANDS }, (_, i) => bandAt(nativeBands, i, SPECTRUM_BANDS));
+    expect(bars).toEqual(nativeBands);
+  });
   it('keeps the end points and interpolates in between', () => {
     const n = 10;
     expect(bandAt(bands, 0, n)).toBeCloseTo(0, 6);

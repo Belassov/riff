@@ -13,6 +13,8 @@ export const GRAVITY = 7;
 export const PEAK_HOLD = 0.5;
 /** Peak cap gravity after the hold, full-scale units / s² (full height falls in ≈0.8 s). */
 export const PEAK_GRAVITY = 3;
+/** Native spectrum slots, matching riff-engine's `viz::BANDS`. */
+export const SPECTRUM_BANDS = 36;
 
 export interface Levels {
   /** Smoothed level 0..1. */

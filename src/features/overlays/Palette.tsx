@@ -2,7 +2,7 @@
  * Command palette (Ctrl+K) — DESIGN_BRIEF §3.8. Fuzzy search over tracks/albums/artists/playlists/commands
  * via pre-built indexes (src/lib/searchIndex.ts). Enter = open/jump, Shift+Enter = play, Ctrl+Enter = queue.
  */
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { Track, TrackId } from '@/api/types';
 import * as A from '@/actions';
 import { Cover } from '@/components/Cover';
@@ -16,9 +16,12 @@ import { normalize } from '@/lib/searchIndex';
 import { useSettings } from '@/store/settings';
 import { closeOverlay, useUi } from '@/store/ui';
 import { commandIndex, genreIndex, libraryIndexes, playlistIndex } from './searchData';
-import { spotifyPaletteItems, usePaletteSpotify, useSpotifyPaletteSearch } from '@/features/spotify/palette';
+import { loadSpotifyPalette } from '@/features/spotify/activation';
+import type { SpotifyPaletteResults } from '@/features/spotify/palette';
 import { isSmartRule } from '@/features/smart/evaluate';
 import { OverlayFrame } from './shared';
+
+const SpotifyPaletteSource = lazy(loadSpotifyPalette);
 
 type Mods = { shift: boolean; ctrl: boolean };
 
@@ -118,7 +121,7 @@ function commandItem(c: Command): Item {
   };
 }
 
-function buildGroups(query: string): Group[] {
+function buildGroups(query: string, spotifyItems: Item[]): Group[] {
   const lib = useLibrary.getState();
   const q = query.trim();
   if (!q) {
@@ -202,7 +205,7 @@ function buildGroups(query: string): Group[] {
   const commands = commandHits.map((h) => h.item).map(commandItem);
   const groups = [
     { id: 'tracks' as const, items: tracks }, { id: 'albums' as const, items: albums }, { id: 'artists' as const, items: artists }, { id: 'genres' as const, items: genres },
-    { id: 'playlists' as const, items: playlists }, { id: 'spotify' as const, items: useSettings.getState().spotifyEnabled ? spotifyPaletteItems(q) : [] }, { id: 'commands' as const, items: commands },
+    { id: 'playlists' as const, items: playlists }, { id: 'spotify' as const, items: spotifyItems }, { id: 'commands' as const, items: commands },
   ].filter((g) => g.items.length);
   // A whole artist/album/playlist name typed exactly («кино») → that group goes first; otherwise fixed order.
   const exact = groups.findIndex((g) => g.id !== 'tracks' && g.id !== 'commands' && normalize(g.items[0].primary) === nq);
@@ -226,9 +229,8 @@ export function Palette() {
   const version = useLibrary((s) => s.version);
   const plList = usePlaylists((s) => s.list);
   const spotifyOn = useSettings((s) => s.spotifyEnabled);
-  useSpotifyPaletteSearch(spotifyOn ? q : '');
-  const spLive = usePaletteSpotify((s) => s.result);
-  const groups = useMemo(() => buildGroups(q), [q, version, plList, spLive, t]);
+  const [spotifyResults, setSpotifyResults] = useState<SpotifyPaletteResults | null>(null);
+  const groups = useMemo(() => buildGroups(q, spotifyOn && spotifyResults?.query === q ? spotifyResults.items : []), [q, version, plList, spotifyOn, spotifyResults, t]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   const sel = Math.min(active, Math.max(0, flat.length - 1));
   const listRef = useRef<HTMLDivElement>(null);
@@ -263,6 +265,7 @@ export function Palette() {
   let i = 0;
   return (
     <OverlayFrame align="top" width={640} className="pal" label={t('overlays.palette.label')}>
+      {spotifyOn && <Suspense fallback={null}><SpotifyPaletteSource query={q} onResults={setSpotifyResults} /></Suspense>}
       <div className="pal-head">
         <Icon name="search" size={18} style={{ color: 'var(--mu)' }} />
         <input

@@ -36,6 +36,8 @@ test('fullscreen: quick skips — the waveform of the track that stays is drawn,
   await riff.waitFor(() => !!document.querySelector('.npf-wave .wf-canvas'));
   const SEL = '.npf-wave .wf-canvas';
 
+  // the copied live settings may have shuffle on: the skips below walk the list in order
+  await riff.eval(() => window.__riffTest.api.setShuffle(false));
   await riff.eval((ids) => window.__riffTest.api.playContext({ sourceId: 'search', sourceName: 'e2e', trackIds: ids, index: 0 }), ids);
   await riff.waitFor(() => window.__riffTest.usePlayer.getState().status === 'playing', { timeout: 15_000 });
   // three quick skips while the peaks of the first tracks are still being computed
