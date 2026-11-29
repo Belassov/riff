@@ -53,6 +53,18 @@ export function Sidebar() {
     if (appear) { void ind.offsetWidth; ind.style.transition = ''; }
   }, [activeId, inPlaylists, ids]);
 
+  // A reorder that arrives from the backend moves the focused item's element in the DOM, and the browser drops the
+  // focus on such a move (Alt+↑ ↑ ↓ lost its third key under load): put the keyboard back on the same playlist.
+  const focusedPid = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const list = listRef.current, pid = focusedPid.current;
+    if (!list || !pid) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && list.contains(a)) return;
+    if (a && a !== document.body) { focusedPid.current = null; return; } // the user went elsewhere
+    list.querySelector<HTMLElement>(`[data-pid="${CSS.escape(pid)}"]`)?.focus({ preventScroll: true });
+  }, [ids]);
+
   const items = () => [...(listRef.current?.querySelectorAll<HTMLElement>('[data-pid]') ?? [])];
   const hideLine = () => { if (lineRef.current) lineRef.current.style.display = 'none'; insert.current = -1; };
 
@@ -104,6 +116,9 @@ export function Sidebar() {
           }}><Icon name="plus" size={14} /></button>
       </div>
       <div className="sb-list" ref={listRef} data-dnd-scroll role="listbox" aria-label={t('sidebar.listAria')}
+        onFocus={(e) => { focusedPid.current = pidOf(e.target) ?? null; }}
+        // a DOM move blurs inside the same commit, before the next frame: only a blur that lasts means «gone elsewhere»
+        onBlur={() => requestAnimationFrame(() => { if (!listRef.current?.contains(document.activeElement)) focusedPid.current = null; })}
         onPointerDown={(e) => {
           const id = pidOf(e.target); if (!id || id === FIXED_FIRST) return;
           const name = usePlaylists.getState().byId(id)?.name ?? '';

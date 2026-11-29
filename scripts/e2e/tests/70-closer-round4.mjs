@@ -114,7 +114,7 @@ test('«Статистика» with an empty history: says where the history sta
 
 const focused = (riff) => riff.eval(() => { const e = document.activeElement; return !e || e === document.body ? 'body' : `${e.tagName.toLowerCase()}.${String(e.className).split(' ')[0]}`; });
 
-test('keyboard: Enter on the sidebar «+» opens its menu; a new playlist is created, reordered (Alt+↑/↓) and deleted without a mouse', async ({ riff, page, assert }) => {
+test('keyboard: Enter on the sidebar «+» opens its menu; a new playlist is created, reordered (Alt+↑/↓) and deleted without a mouse', async ({ riff, page, assert, note }) => {
   await riff.eval(() => window.__riffTest.actions.openPlaylist('all'));
   // Enter on «+» used to be taken by the sidebar's «to the track table» key
   await riff.eval(() => document.querySelector('.sb-add').focus());
@@ -133,6 +133,8 @@ test('keyboard: Enter on the sidebar «+» opens its menu; a new playlist is cre
   await riff.press('Alt+ArrowUp'); await riff.press('Alt+ArrowUp');
   await riff.poll(order, (o) => o.indexOf('kbd-order') === before.length - 3, { what: 'moved two up' });
   await riff.poll(() => focused(riff), (f) => f === 'button.sb-item', { what: 'the keyboard stays on the moved playlist' });
+  // state at the third key (a rare full-suite flake: the move did not happen — see the report notes)
+  note('before Alt+↓', await riff.eval(() => { const u = window.__riffTest.useUi.getState(); const a = document.activeElement; return { a: a?.tagName + '.' + a?.className + ' ' + (a?.dataset?.pid ?? ''), menu: !!u.menu, modal: u.modal?.kind ?? null, overlay: u.overlay, toasts: u.toasts.map((t) => t.text) }; }));
   await riff.press('Alt+ArrowDown');
   const after = await riff.poll(order, (o) => o.indexOf('kbd-order') === before.length - 2, { what: 'moved one down' });
   assert.equal(after[0], before[0], '«Все треки» is still first');

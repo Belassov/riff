@@ -92,6 +92,7 @@ export function createTauriBackend(): Backend {
     setRepeat: (mode) => call('set_repeat', { mode }),
     setStopAfterCurrent: (on) => call('set_stop_after_current', { on }),
     setQueue: (trackIds) => call('set_queue', { trackIds }),
+    editQueue: (edit) => call('edit_queue', { edit }),
     playNext: (trackIds) => call('play_next', { trackIds }),
     enqueue: (trackIds) => call('enqueue', { trackIds }),
 
@@ -142,17 +143,21 @@ export function createTauriBackend(): Backend {
       let un: (() => void) | null = null; let dead = false;
       if (event === 'library:changed') {
         // Pull the snapshot over IPC after invalidation, coalescing bursts into one fetch.
-        let busy = false, again = false;
-        const pull = async () => {
-          if (busy) { again = true; return; }
-          busy = true;
-          try {
-            do {
-              again = false;
-              const snapshot = await getLibrary();
-              if (!dead) (cb as (p: BackendEvents['library:changed']) => void)(snapshot);
-            } while (again && !dead);
-          } catch (err) { console.warn('get_library failed', err); } finally { busy = false; }
+        // A pull asked for while one is running returns the RUNNING pull (which fetches once more at its end), so
+        // `library:scan` `done` waits for the snapshot that includes its changes, not for an older one.
+        let running: Promise<void> | null = null, again = false;
+        const pull = (): Promise<void> => {
+          if (running) { again = true; return running; }
+          running = (async () => {
+            try {
+              do {
+                again = false;
+                const snapshot = await getLibrary();
+                if (!dead) (cb as (p: BackendEvents['library:changed']) => void)(snapshot);
+              } while (again && !dead);
+            } catch (err) { console.warn('get_library failed', err); } finally { running = null; }
+          })();
+          return running;
         };
         listen('library:invalidated', () => { const p = pull(); libraryPulls.add(p); void p.finally(() => libraryPulls.delete(p)); }).then((u) => { if (dead) u(); else un = u; });
         return () => { dead = true; un?.(); };
