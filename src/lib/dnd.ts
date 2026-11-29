@@ -249,7 +249,7 @@ export function useDropTarget(ref: RefObject<HTMLElement | null>, target: DropTa
 
 function startMiddleScroll(el: HTMLElement, e: PointerEvent) {
   const x0 = e.clientX, y0 = e.clientY, t0 = performance.now();
-  let y = y0, sticky = false, raf = 0, last = 0;
+  let y = y0, sticky = false, raf = 0, last = 0, acc = 0;
   const mark = document.createElement('div');
   mark.setAttribute('aria-hidden', 'true');
   mark.textContent = '↕';
@@ -263,7 +263,12 @@ function startMiddleScroll(el: HTMLElement, e: PointerEvent) {
   const loop = (now: number) => {
     const dt = Math.min(48, now - (last || now)); last = now;
     const d = y - y0, a = Math.max(0, Math.abs(d) - 10);
-    if (a) el.scrollTop += Math.sign(d) * Math.pow(a, 1.3) / 9 * (dt / 16);
+    // half the old speed (Мико, 0.4.3: «уменьшить скорость в 2 раза»); fractions are kept, scrollTop rounds them away
+    if (a) {
+      acc += Math.sign(d) * Math.pow(a, 1.3) / 18 * (dt / 16);
+      const step = Math.trunc(acc);
+      if (step) { el.scrollTop += step; acc -= step; }
+    }
     raf = requestAnimationFrame(loop);
   };
   raf = requestAnimationFrame(loop);
