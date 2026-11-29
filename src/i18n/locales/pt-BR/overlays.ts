@@ -10,6 +10,8 @@ export const overlays = {
     autoEqOff: 'O Auto-EQ está desativado',
   },
   cmd: {
+    panelCover: 'Capa no painel Tocando agora: {size}',
+    miniVariant: 'Mini player: {variant}',
     zoomIn: 'Zoom da interface: aumentar',
     zoomInKw: 'zoom aumentar tamanho maior',
     zoomOut: 'Zoom da interface: diminuir',
@@ -185,6 +187,9 @@ export const overlays = {
     panelSidebar: 'Lista de playlists',
     panelRight: 'Painel Tocando agora',
     panelCover: 'Capa',
+    coverSize: { big: 'Grande', small: 'Pequena', off: 'Oculta' },
+    miniPlayer: 'Mini player',
+    miniVariant: { card: 'Cartão', strip: 'Barra' },
     panelViz: 'Espectro e medidores VU',
     animations: 'Animações',
     animationsHint: 'Transições suaves na interface',

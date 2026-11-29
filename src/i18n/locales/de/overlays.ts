@@ -10,6 +10,8 @@ export const overlays = {
     autoEqOff: 'Auto-EQ ist aus',
   },
   cmd: {
+    panelCover: 'Cover im Wiedergabe-Panel: {size}',
+    miniVariant: 'Mini-Player: {variant}',
     zoomIn: 'Zoom der Oberfläche: größer',
     zoomInKw: 'zoom vergrößern größe größer increase size bigger',
     zoomOut: 'Zoom der Oberfläche: kleiner',
@@ -185,6 +187,9 @@ export const overlays = {
     panelSidebar: 'Playlist-Liste',
     panelRight: 'Wiedergabe-Panel',
     panelCover: 'Cover',
+    coverSize: { big: 'Groß', small: 'Klein', off: 'Ausgeblendet' },
+    miniPlayer: 'Mini-Player',
+    miniVariant: { card: 'Karte', strip: 'Leiste' },
     panelViz: 'Spektrum und VU-Meter',
     animations: 'Animationen',
     animationsHint: 'Flüssige Übergänge in der Oberfläche',

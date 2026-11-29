@@ -10,6 +10,8 @@ export const overlays = {
     autoEqOff: 'Auto-EQ：オフ',
   },
   cmd: {
+    panelCover: '再生中パネルのカバー：{size}',
+    miniVariant: 'ミニプレーヤー：{variant}',
     zoomIn: 'インターフェイスのズーム：拡大',
     zoomInKw: 'ズーム 拡大 大きく zoom increase size bigger',
     zoomOut: 'インターフェイスのズーム：縮小',
@@ -185,6 +187,9 @@ export const overlays = {
     panelSidebar: 'プレイリスト一覧',
     panelRight: '再生中パネル',
     panelCover: 'カバー',
+    coverSize: { big: '大', small: '小', off: '非表示' },
+    miniPlayer: 'ミニプレーヤー',
+    miniVariant: { card: 'カード', strip: 'バー' },
     panelViz: 'スペクトルと VU メーター',
     animations: 'アニメーション',
     animationsHint: 'インターフェイスの切り替えをなめらかにします',

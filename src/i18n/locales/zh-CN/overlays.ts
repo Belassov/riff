@@ -11,6 +11,8 @@ export const overlays: PartialMessages<typeof En> = {
     autoEqOff: '自动均衡已关闭',
   },
   cmd: {
+    panelCover: '“正在播放”面板封面：{size}',
+    miniVariant: '迷你播放器：{variant}',
     zoomIn: '界面缩放：放大',
     zoomInKw: '缩放 放大 增大 zoom increase size bigger',
     zoomOut: '界面缩放：缩小',
@@ -186,6 +188,9 @@ export const overlays: PartialMessages<typeof En> = {
     panelSidebar: '播放列表栏',
     panelRight: '“正在播放”面板',
     panelCover: '封面',
+    coverSize: { big: '大', small: '小', off: '隐藏' },
+    miniPlayer: '迷你播放器',
+    miniVariant: { card: '卡片', strip: '横条' },
     panelViz: '频谱和 VU 表',
     animations: '动画',
     animationsHint: '平滑的界面过渡效果',

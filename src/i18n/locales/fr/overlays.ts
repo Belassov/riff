@@ -10,6 +10,8 @@ export const overlays = {
     autoEqOff: 'Auto-EQ désactivé',
   },
   cmd: {
+    panelCover: 'Pochette dans le panneau de lecture\u00A0: {size}',
+    miniVariant: 'Mini lecteur\u00A0: {variant}',
     zoomIn: 'Zoom de l’interface\u00A0: agrandir',
     zoomInKw: 'zoom augmenter taille plus grand increase size bigger',
     zoomOut: 'Zoom de l’interface\u00A0: réduire',
@@ -185,6 +187,9 @@ export const overlays = {
     panelSidebar: 'Liste des playlists',
     panelRight: 'Panneau de lecture',
     panelCover: 'Pochette',
+    coverSize: { big: 'Grande', small: 'Petite', off: 'Masquée' },
+    miniPlayer: 'Mini lecteur',
+    miniVariant: { card: 'Carte', strip: 'Barre' },
     panelViz: 'Spectre et vumètres',
     animations: 'Animations',
     animationsHint: 'Transitions fluides dans l’interface',

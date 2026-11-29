@@ -11,6 +11,8 @@ export const overlays: PartialMessages<typeof En> = {
     autoEqOff: 'Auto-EQ está desactivado',
   },
   cmd: {
+    panelCover: 'Carátula en el panel «Ahora suena»: {size}',
+    miniVariant: 'Minirreproductor: {variant}',
     zoomIn: 'Zoom de la interfaz: más grande',
     zoomInKw: 'zoom aumentar tamaño más grande increase size bigger',
     zoomOut: 'Zoom de la interfaz: más pequeño',
@@ -186,6 +188,9 @@ export const overlays: PartialMessages<typeof En> = {
     panelSidebar: 'Panel de listas',
     panelRight: 'Panel «Ahora suena»',
     panelCover: 'Carátula',
+    coverSize: { big: 'Grande', small: 'Pequeña', off: 'Oculta' },
+    miniPlayer: 'Minirreproductor',
+    miniVariant: { card: 'Tarjeta', strip: 'Barra' },
     panelViz: 'Espectro y vúmetros',
     animations: 'Animaciones',
     animationsHint: 'Transiciones suaves en la interfaz',

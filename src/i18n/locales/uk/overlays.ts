@@ -10,6 +10,8 @@ export const overlays: PartialMessages<typeof En> = {
     autoEqOff: 'Авто-EQ вимкнено',
   },
   cmd: {
+    panelCover: 'Обкладинка в правій панелі: {size}',
+    miniVariant: 'Міні-плеєр: {variant}',
     zoomIn: 'Масштаб інтерфейсу: більше',
     zoomInKw: 'масштаб збільшити розмір zoom increase size bigger',
     zoomOut: 'Масштаб інтерфейсу: менше',
@@ -185,6 +187,9 @@ export const overlays: PartialMessages<typeof En> = {
     panelSidebar: 'Список плейлистів',
     panelRight: 'Панель «Зараз грає»',
     panelCover: 'Обкладинка',
+    coverSize: { big: 'Велика', small: 'Мала', off: 'Немає' },
+    miniPlayer: 'Міні-плеєр',
+    miniVariant: { card: 'Картка', strip: 'Смуга' },
     panelViz: 'Спектр і VU-метри',
     animations: 'Анімації',
     animationsHint: 'Плавні переходи в інтерфейсі',
