@@ -12,6 +12,7 @@ import { Icon } from '@/components/Icon';
 import { CloseButton, OverlayFrame, Segment } from '@/features/overlays/shared';
 import { fmtNum, useT } from '@/i18n';
 import { formatTime, formatTotal, tracksWord } from '@/lib/format';
+import { reportFailure } from '@/lib/fail';
 import { useLibrary } from '@/store/library';
 import { usePlaylists } from '@/store/playlists';
 import { closeOverlay, toast } from '@/store/ui';
@@ -78,8 +79,19 @@ export function SmartBuilder() {
     setBusy(true);
     try {
       if (existing) {
-        await api.setPlaylistRule(existing.id, ruleStr);
-        if (title !== existing.name) await api.renamePlaylist(existing.id, title);
+        if (ruleStr !== existing.rule) await api.setPlaylistRule(existing.id, ruleStr);
+        if (title !== existing.name) {
+          try { await api.renamePlaylist(existing.id, title); }
+          catch (e) {
+            console.warn('smart playlist rename', e);
+            toast(t('smart.toast.ruleSavedRenameFailed'));
+            const reload = usePlaylists.getState().load;
+            try { await reload(); }
+            catch (loadError) { reportFailure('smart.toast.reloadTopic', loadError, reload, 'load'); }
+            setBusy(false);
+            return;
+          }
+        }
         await usePlaylists.getState().load();
         closeOverlay(); toast(t('smart.toast.updated', { name: title, count: tracksWord(preview.count) }));
       } else {

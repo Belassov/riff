@@ -7,7 +7,9 @@
  * when it is not set up — the single onboarding nudge; it never blocks anything.
  * The module watches `useLibrary.scan.phase` itself; commands that start a scan call `expectScanFeedback` first.
  */
-import { t } from '@/i18n';
+import { api } from '@/api';
+import { t, type Key } from '@/i18n';
+import { reportFailure } from '@/lib/fail';
 import { useLibrary } from '@/store/library';
 import { openSettings } from '@/features/overlays/settingsNav';
 import { useHeadphones } from '@/store/headphones';
@@ -17,6 +19,7 @@ import { toast } from '@/store/ui';
 type Asked = false | 'rescan' | 'folder';
 let asked: Asked = false;
 let before: number | null = null;
+let requestId = 0;
 const ACTIVE = new Set(['walking', 'reading', 'covers']);
 
 /**
@@ -27,12 +30,28 @@ const ACTIVE = new Set(['walking', 'reading', 'covers']);
 export function expectScanFeedback(kind: Exclude<Asked, false> = 'rescan') {
   asked = kind;
   if (before == null) before = useLibrary.getState().tracks.size;
+  return ++requestId;
 }
 
 /** The request failed before a scan could start: forget the expectation. */
-export function cancelScanFeedback() { asked = false; if (!ACTIVE.has(useLibrary.getState().scan.phase)) before = null; }
+export function cancelScanFeedback(id: number) {
+  if (id !== requestId) return;
+  asked = false;
+  if (!ACTIVE.has(useLibrary.getState().scan.phase)) before = null;
+}
 /** A requested scan has not reported its end yet. */
-export const scanFeedbackPending = () => asked !== false;
+export const scanFeedbackPending = (id: number) => id === requestId && asked !== false;
+
+export async function rescanLibrary(full: boolean, acceptedToast?: Key) {
+  const id = expectScanFeedback();
+  try {
+    await api.rescan(full);
+    if (acceptedToast && scanFeedbackPending(id)) toast(t(acceptedToast));
+  } catch (e) {
+    cancelScanFeedback(id);
+    reportFailure('settings.failureTopics.scan', e, () => rescanLibrary(full, acceptedToast), 'run');
+  }
+}
 
 function scanStarted() { if (before == null) before = useLibrary.getState().tracks.size; }
 

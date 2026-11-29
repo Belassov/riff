@@ -4,9 +4,9 @@
  * State: store/audio.ts (the one mirror of the backend's audio.json — palette commands write through it too).
  */
 import { useEffect, useState } from 'react';
-import { api } from '@/api';
 import type { AudioSettings, ReplayGainMode } from '@/api/types';
 import { Icon } from '@/components/Icon';
+import { FailureNotice } from '@/components/FailureNotice';
 import { HSlider, Segment, ToggleRow } from '@/features/overlays/shared';
 import { shuffleHint, shuffleModes } from '@/features/listening/labels';
 import { fmtNum, t as tt, useT } from '@/i18n';
@@ -19,6 +19,7 @@ import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
 import { openOverlay } from '@/store/ui';
+import { fixOutputVolume } from './fixOutputVolume';
 import { fmtDb, rgApplied } from './rg';
 import { Action, Adv, Choice, Line, Row, Sec } from './rows';
 
@@ -30,8 +31,12 @@ export function SoundTab() {
   const t = useT();
   const audio = useAudio((x) => x.s);
   const devices = useAudio((x) => x.devices);
+  const loadFailed = useAudio((x) => x.loadFailed);
+  const deviceList = useAudio((x) => x.deviceList);
   useEffect(() => { const st = useAudio.getState(); void st.load(); void st.loadDevices(); }, []);
-  if (!audio) return <div className="muted set-loading">{t('common.state.loading')}</div>;
+  if (!audio) return <div className="muted set-loading">{loadFailed
+    ? <FailureNotice text={t('common.failure.load', { topic: t('settings.failureTopics.audio') })} retry={() => void useAudio.getState().load()} />
+    : t('common.state.loading')}</div>;
   const update = useAudio.getState().update;
   const def = devices?.find((d) => d.isDefault);
   const dev = devices?.find((d) => d.id === audio.deviceId) ?? def;
@@ -46,10 +51,14 @@ export function SoundTab() {
             <Icon name="volHigh" size={15} />
             <select value={audio.deviceId ?? ''} onChange={(e) => update({ deviceId: e.target.value || null })} aria-label={t('settings.sound.output.device.label')}>
               <option value="">{def ? t('settings.sound.output.defaultNamed', { name: def.name }) : t('settings.sound.output.defaultName')}</option>
+              {audio.deviceId && !devices?.some((d) => d.id === audio.deviceId) && <option value={audio.deviceId}>{audio.deviceId}</option>}
               {devices?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
             <Icon name="chevronDown" size={14} />
           </div>
+          {deviceList === 'loading' && <div className="set-hint" role="status">{t('common.state.loading')}</div>}
+          {deviceList === 'error' && <FailureNotice text={t('common.failure.load', { topic: t('settings.failureTopics.devices') })} retry={() => void useAudio.getState().loadDevices()} />}
+          {deviceList === 'ready' && devices?.length === 0 && <div className="set-hint">{t('settings.sound.output.noDevices')}</div>}
         </Row>
         <Row id="audio.mode" label={t('settings.sound.output.mode.label')} kw={t('settings.sound.output.mode.kw')}>
           <Choice hint={audio.mode === 'shared'
@@ -186,7 +195,7 @@ function OutputStatus({ audio, onFix }: { audio: AudioSettings; onFix: (p: Parti
   if (eqOn) reasons.push({ text: t('settings.sound.status.reasonEq'), fix: { label: t('settings.sound.status.fixEq'), run: () => useEq.getState().toggle() } });
   if (hpOn) reasons.push({ text: t('settings.sound.status.reasonHp'), fix: { label: t('settings.sound.status.fixHp'), run: () => useHeadphones.getState().setEnabled(false) } });
   if (audio.replayGain !== 'off') reasons.push({ text: 'ReplayGain', fix: { label: t('settings.sound.status.fixRg'), run: () => onFix({ replayGain: 'off' }) } });
-  if (volume < 0.999 || muted) reasons.push({ text: t('settings.sound.status.reasonVolume'), fix: { label: t('settings.sound.status.fixVolume'), run: () => { void api.setMuted(false); void api.setVolume(1); } } });
+  if (volume < 0.999 || muted) reasons.push({ text: t(volume < 0.999 ? 'settings.sound.status.reasonVolume' : 'settings.sound.status.reasonMuted'), fix: { label: t('settings.sound.status.fixVolume'), run: () => void fixOutputVolume() } });
   const perfect = out.bitPerfect && reasons.length === 0;
   return (
     <div className={`set-status ${perfect ? 'ok' : ''}`}>

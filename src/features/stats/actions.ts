@@ -1,6 +1,8 @@
 /** Stats / history operations with UX (toasts, confirms). The page itself is StatsView.tsx. */
+import { create } from 'zustand';
 import { api } from '@/api';
 import { t } from '@/i18n';
+import { settingsWriter } from '@/lib/settingsWriter';
 import { useSettings } from '@/store/settings';
 import { askConfirm, closeOverlay, toast } from '@/store/ui';
 
@@ -12,7 +14,6 @@ export function openStats() {
 
 export function setHistoryEnabled(on: boolean) {
   useSettings.getState().set({ historyEnabled: on }); // synced to the backend by the subscription below
-  toast(on ? t('stats.toast.on') : t('stats.toast.off'));
 }
 
 /** «Очистить историю»: removes the history rows only — play counts and «последнее прослушивание» stay. */
@@ -22,10 +23,40 @@ export async function clearHistory() {
 }
 
 // The setting lives in the UI settings (ui.json); the backend needs it to decide whether to write rows.
-// Fires once when the settings are loaded and then on every change.
+// Sync at boot and on edits. The backend exposes no getter for this setting.
 let synced: boolean | null = null;
-useSettings.subscribe((s) => {
-  if (!s.loaded || s.historyEnabled === synced) return;
-  synced = s.historyEnabled;
-  void api.setHistoryEnabled(s.historyEnabled).catch(() => {});
+let publishing = false;
+let retryValue: boolean | null = null;
+export const useHistorySync = create(() => ({ failed: false }));
+
+export function retryHistorySync() {
+  if (retryValue === null) return;
+  if (useSettings.getState().historyEnabled !== retryValue) setHistoryEnabled(retryValue);
+  else void writer.schedule(retryValue);
+}
+
+const writer = settingsWriter<boolean>({
+  topic: 'stats.historyTopic',
+  async save(on, current) {
+    try {
+      if (on !== synced) await api.setHistoryEnabled(on);
+      synced = on;
+      if (current()) { retryValue = null; useHistorySync.setState({ failed: false }); }
+    } catch (e) {
+      if (current()) { retryValue = on; useHistorySync.setState({ failed: true }); }
+      throw e;
+    }
+  },
+  publish(on) {
+    if (useSettings.getState().historyEnabled === on) return;
+    publishing = true;
+    useSettings.getState().set({ historyEnabled: on });
+    publishing = false;
+  },
+});
+useSettings.subscribe((s, prev) => {
+  if (publishing || !s.loaded || (prev.loaded && s.historyEnabled === prev.historyEnabled)) return;
+  if (retryValue !== null) { retryValue = null; useHistorySync.setState({ failed: false }); }
+  const on = s.historyEnabled;
+  void writer.schedule(on, 0, prev.loaded ? () => toast(t(on ? 'stats.toast.on' : 'stats.toast.off')) : undefined);
 });

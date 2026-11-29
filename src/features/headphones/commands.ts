@@ -15,18 +15,19 @@ async function ready() {
 /** Toggle the A/B bypass (only meaningful while the correction is on). */
 export async function toggleHeadphonesAb() {
   const st = await ready();
-  if (!st.s?.enabled || !st.s.profile) { toast(t('headphones.toast.off'), { label: t('common.action.configure'), run: () => openSettings('headphones') }); return; }
+  if (!st.s) return;
+  if (!st.s.enabled || !st.s.profile) { toast(t('headphones.toast.off'), { label: t('common.action.configure'), run: () => openSettings('headphones') }); return; }
   const next = !st.bypass;
-  st.setBypass(next);
-  toast(next ? t('headphones.toast.abOff') : t('headphones.toast.abOn', { name: hpName(st.s.profile.name) }));
+  const name = st.s.profile.name;
+  st.setBypass(next, () => toast(next ? t('headphones.toast.abOff') : t('headphones.toast.abOn', { name: hpName(name) })));
 }
 
 export async function toggleHeadphones() {
   const st = await ready();
   if (!st.s?.profile) { openSettings('headphones'); return; }
   const on = !st.s.enabled;
-  st.setEnabled(on);
-  toast(on ? t('headphones.toast.on', { name: hpName(st.s.profile.name) }) : t('headphones.toast.off'));
+  const name = st.s.profile.name;
+  st.setEnabled(on, () => toast(on ? t('headphones.toast.on', { name: hpName(name) }) : t('headphones.toast.off')));
 }
 
 registerCommands([

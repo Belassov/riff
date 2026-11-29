@@ -1,6 +1,7 @@
 import type { spotify as En } from '../en/spotify';
 
 export const spotify: typeof En = {
+  failureTopics: { playlists: 'плейлисты Spotify', albums: 'сохранённые альбомы Spotify', quality: 'качество звука Spotify', status: 'состояние аккаунта Spotify' },
   err: {
     notLoggedIn: 'Spotify: вход не выполнен',
     loginCancelled: 'вход отменён',

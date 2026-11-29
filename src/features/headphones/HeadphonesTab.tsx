@@ -3,11 +3,14 @@
  * hold = compare while held; Ctrl+B — frequency-response graph, «Дополнительно»: strength, «Сохранить бас») ·
  * Crossfeed · Другие наушники (AutoEQ search, APO file import).
  */
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/api';
 import type { HeadphoneProfile, HeadphoneSearchResult } from '@/api/types';
 import { Icon } from '@/components/Icon';
+import { FailureNotice } from '@/components/FailureNotice';
 import { filterLabel, headroomDb, interpCurve, logFreqs, responseDb, scaledFilters } from '@/lib/peq';
+import { reportFailure } from '@/lib/fail';
+import { latestRequest } from '@/lib/latestRequest';
 import { fmtNum, t as tt, useT } from '@/i18n';
 import { hpActive, isBundledDefault, useHeadphones } from '@/store/headphones';
 import { toast } from '@/store/ui';
@@ -26,8 +29,11 @@ export { HpChip, hpName, ruName };
 export function HeadphonesTab() {
   const t = useT();
   const s = useHeadphones((x) => x.s);
+  const loadFailed = useHeadphones((x) => x.loadFailed);
   useEffect(() => { void useHeadphones.getState().load(); }, []);
-  if (!s) return <div className="muted set-loading">{t('common.state.loading')}</div>;
+  if (!s) return <div className="muted set-loading">{loadFailed
+    ? <FailureNotice text={t('common.failure.load', { topic: t('headphones.failureTopics.settings') })} retry={() => void useHeadphones.getState().load()} />
+    : t('common.state.loading')}</div>;
   const p = s.profile;
   const st = useHeadphones.getState();
   return (
@@ -104,6 +110,7 @@ function AbRow() {
   const t = useT();
   const s = useHeadphones((x) => x.s)!;
   const bypass = useHeadphones((x) => x.bypass);
+  const bypassUnknown = useHeadphones((x) => x.bypassUnknown);
   const on = s.enabled && !!s.profile;
   const down = useRef<{ t: number; was: boolean } | null>(null);
   const set = (v: boolean) => useHeadphones.getState().setBypass(v);
@@ -123,7 +130,7 @@ function AbRow() {
         <span className={!bypass ? 'on' : ''}>A</span><span className="hp-ab-sep">/</span><span className={bypass ? 'on' : ''}>B</span>
       </button>
       <div className="hp-ab-text">
-        <span>{!on ? t('headphones.ab.unavailable') : bypass ? t('headphones.ab.b') : t('headphones.ab.a')}</span>
+        <span>{!on ? t('headphones.ab.unavailable') : bypassUnknown ? t('headphones.ab.unknown') : bypass ? t('headphones.ab.b') : t('headphones.ab.a')}</span>
         <span className="set-hint">{tn(t('headphones.ab.hint'), { key: <span className="mono">Ctrl B</span> })}</span>
       </div>
     </div>
@@ -184,6 +191,9 @@ const ResponseGraph = memo(function ResponseGraph({ profile, strength, bassStren
 
 // ---------------------------------------------------------------- search / import
 
+// Keep profile selection ordered even if the settings tab is closed and reopened mid-download.
+const profileRequest = latestRequest();
+
 function SearchSection() {
   const t = useT();
   const [q, setQ] = useState('');
@@ -192,37 +202,47 @@ function SearchSection() {
   const [err, setErr] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const cur = useHeadphones((x) => x.s?.profile?.id);
-  const seq = useRef(0);
-  useEffect(() => {
+  const request = useMemo(latestRequest, []);
+  useLayoutEffect(() => {
     const query = q.trim();
-    if (query.length < 2) { setRes(null); setErr(null); setBusy(false); return; }
-    const my = ++seq.current;
-    setBusy(true);
-    const t = setTimeout(() => {
+    if (query.length < 2) return;
+    const current = request.start();
+    const timer = setTimeout(() => {
+      if (!current()) return;
       api.searchHeadphoneProfiles(query).then(
-        (r) => { if (my === seq.current) { setRes(r); setErr(null); setBusy(false); } },
-        (e) => { if (my === seq.current) { setErr(String(e)); setBusy(false); } },
+        (r) => { if (current()) { setRes(r); setBusy(false); } },
+        (e) => { if (current()) { setErr(String(e)); setBusy(false); } },
       );
     }, 220);
-    return () => clearTimeout(t);
-  }, [q]);
+    return () => { request.invalidate(); clearTimeout(timer); };
+  }, [q, request]);
+
+  const changeQuery = (value: string) => {
+    if (q === value) return;
+    request.invalidate();
+    setQ(value);
+    setRes(null);
+    setErr(null);
+    setBusy(value.trim().length >= 2);
+  };
 
   const pick = async (r: HeadphoneSearchResult) => {
+    const current = profileRequest.start();
     setLoadingId(r.id);
     try {
       const p = await api.downloadHeadphoneProfile(r.id);
-      useHeadphones.getState().selectProfile(p);
-      toast(t('headphones.toast.profile', { name: hpName(p.name), source: p.source }));
-    } catch (e) { toast(t('headphones.toast.loadFailed', { err: String(e) })); }
-    finally { setLoadingId(null); }
+      if (current()) useHeadphones.getState().selectProfile(p, false, () => toast(tt('headphones.toast.profile', { name: hpName(p.name), source: p.source })));
+    } catch (e) { if (current()) reportFailure('headphones.failureTopics.profile', e, () => { if (current()) return pick(r); }, 'load'); }
+    finally { if (current()) setLoadingId(null); }
   };
   const doImport = async () => {
+    const current = profileRequest.start();
+    setLoadingId('import');
     try {
       const p = await api.importHeadphoneProfile();
-      if (!p) return;
-      useHeadphones.getState().selectProfile(p);
-      toast(t('headphones.toast.imported', { name: hpName(p.name) }));
-    } catch (e) { toast(t('headphones.toast.importFailed', { err: String(e) })); }
+      if (p && current()) useHeadphones.getState().selectProfile(p, false, () => toast(tt('headphones.toast.imported', { name: hpName(p.name) })));
+    } catch (e) { if (current()) reportFailure('headphones.failureTopics.profile', e, () => { if (current()) return doImport(); }, 'load'); }
+    finally { if (current()) setLoadingId(null); }
   };
   const idOf = (r: HeadphoneSearchResult) => (r.id.startsWith('bundled:') ? r.id : `autoeq:${r.id}`);
 
@@ -232,10 +252,10 @@ function SearchSection() {
       <div className="set-hk-top hp-search">
         <div className="field" style={{ flex: 1, height: 34 }}>
           <Icon name="search" size={14} />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('headphones.search.placeholder')} aria-label={t('headphones.search.aria')} spellCheck={false} />
+          <input value={q} onChange={(e) => changeQuery(e.target.value)} placeholder={t('headphones.search.placeholder')} aria-label={t('headphones.search.aria')} spellCheck={false} />
           {busy && <span className="hp-spin mono muted">…</span>}
         </div>
-        <button className="btn btn-sm" onClick={() => void doImport()} title={t('headphones.search.importTitle')}><Icon name="folder" size={14} />{t('headphones.search.import')}</button>
+        <button className="btn btn-sm" disabled={loadingId != null} onClick={() => void doImport()} title={t('headphones.search.importTitle')}><Icon name="folder" size={14} />{t('headphones.search.import')}</button>
       </div>
       <div className="set-hint">{t('headphones.search.hint')}</div>
       {err && <div className="set-warn"><Icon name="warning" size={14} /><span>{err}</span></div>}

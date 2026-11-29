@@ -1,7 +1,8 @@
 /* «Статистика» page (main-area view). Pure CSS charts: scaled <i> bars, a CSS-grid heat strip.
  * Tokens only; numbers in mono; the single accent is the active period chip. */
 .st{flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;padding:20px 24px 40px;display:flex;flex-direction:column;gap:26px;overscroll-behavior:contain;container-type:inline-size}
-.st[data-loading]>.st-tiles,.st[data-loading]>.st-cols,.st[data-loading]>.st-sec{opacity:.55;transition:opacity var(--dur-2) var(--ease-out)}
+.st-results{display:flex;flex-direction:column;gap:inherit;flex:1}
+.st-results[data-stale]{opacity:.55}
 
 .st-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;flex:none}
 .st-head-l{flex:1;min-width:200px}

@@ -124,6 +124,7 @@ async function boot() {
   useUi.subscribe((n, p) => { if (n.library !== p.library) useSettings.getState().set({ libraryNav: n.library }); });
   commands.installHotkeys();
   window.addEventListener('beforeunload', flushSettings);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) void flushSettings(); });
   // Files dropped from Explorer: add to the open normal playlist, otherwise offer to play.
   api.on('files:dropped', ({ trackIds, play }) => {
     if (play || !trackIds.length) return;

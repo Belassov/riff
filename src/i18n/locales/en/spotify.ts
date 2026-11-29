@@ -1,6 +1,7 @@
 /** Namespace `spotify` — the Spotify view, sidebar, account page, commands. See src/i18n/TRANSLATING.md. */
 
 export const spotify = {
+  failureTopics: { playlists: 'Spotify playlists', albums: 'saved Spotify albums', quality: 'Spotify streaming quality', status: 'Spotify account status' },
   err: {
     notLoggedIn: 'Spotify: not signed in',
     loginCancelled: 'sign-in cancelled',

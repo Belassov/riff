@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { SPOTIFY_CUSTOM_REDIRECT, spotify } from '@/api/spotify';
 import { Icon } from '@/components/Icon';
-import { login, logout, refreshStatus, useSpotify } from '@/store/spotify';
+import { login, logout, refreshStatus, setSpotifyBitrate, useSpotify } from '@/store/spotify';
 import { toast } from '@/store/ui';
 import { useT, type Key } from '@/i18n';
 import { tn } from '@/i18n/nodes';
@@ -68,7 +68,7 @@ export function SpotifyAccount() {
         <div className="sp-row">
           {[320, 160, 96].map((k) => (
             <button key={k} className={`btn btn-sm ${st.bitrate === k ? 'btn-primary' : ''}`}
-              onClick={() => void spotify.setBitrate(k).then(refreshStatus)}>{k === 320 ? t('spotify.account.qHigh') : k === 160 ? t('spotify.account.qNormal') : t('spotify.account.qLow')}</button>
+              onClick={() => void setSpotifyBitrate(k)}>{k === 320 ? t('spotify.account.qHigh') : k === 160 ? t('spotify.account.qNormal') : t('spotify.account.qLow')}</button>
           ))}
         </div>
         <p className="sp-note">{t('spotify.account.qualityNote')}</p>

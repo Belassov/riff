@@ -126,6 +126,7 @@ export const overlays: typeof En = {
     footClose: 'Esc закрыть',
   },
   details: {
+    loadTopic: 'свойства трека',
     label: 'Свойства трека',
     title: 'Свойства',
     loved: 'Любимое',

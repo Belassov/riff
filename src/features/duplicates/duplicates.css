@@ -5,6 +5,8 @@
 .dup-empty{height:100%;min-height:200px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;font-size:13px;line-height:1.5;color:var(--mu);padding:24px;text-wrap:pretty}
 .dup-empty>div:last-child{max-width:460px}
 .dup-empty-t{font-size:20px;color:var(--tx);line-height:1.05}
+.dup-stale-note{padding:8px 16px;color:var(--mu);font-size:13px}
+.dup-stale{opacity:.55}
 
 /* ---- duplicate groups (virtualized, absolutely positioned) ---- */
 .dup-group{position:absolute;top:0;left:0;right:0;border:1px solid var(--line);border-radius:var(--r);background:var(--s2);overflow:hidden}

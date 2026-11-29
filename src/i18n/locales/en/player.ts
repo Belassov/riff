@@ -164,6 +164,8 @@ export const player = {
     shuffle: 'Shuffle queue',
     shuffled: 'Queue shuffled',
     changedSinceShuffle: 'The queue has changed since it was shuffled',
+    editFailed: 'Couldn’t update the queue',
+    undoFailed: 'Couldn’t undo the queue change',
     cleared: 'Queue cleared · {tracks}',
     empty: 'The queue is empty. «+» on a track adds it to the end of the queue, Ctrl + click on «+» — plays it next. You can also drag tracks here.',
     nextFrom: 'Up next from «{name}»',

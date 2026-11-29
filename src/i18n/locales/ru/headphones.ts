@@ -2,6 +2,7 @@ import { p } from '../../types';
 import type { headphones as En } from '../en/headphones';
 
 export const headphones: typeof En = {
+  failureTopics: { settings: 'настройки наушников', bypass: 'сравнение A/B', profile: 'профиль наушников' },
   ohm: 'Ом',
   sec: { title: 'Коррекция наушников', kw: 'headphones ачх' },
   suggest: {
@@ -23,6 +24,7 @@ export const headphones: typeof En = {
     filters: 'Фильтры',
   },
   ab: {
+    unknown: 'Не удалось подтвердить состояние A/B',
     title: 'Сравнить с коррекцией и без (Ctrl B). Удерживайте — сравнение, пока нажато',
     unavailable: 'A/B доступно, когда коррекция включена',
     b: 'B — без коррекции',

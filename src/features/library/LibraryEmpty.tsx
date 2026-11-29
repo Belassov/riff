@@ -4,10 +4,10 @@
  *   - no roots   → first run: «Выберите папку с музыкой» + button (native folder picker);
  *   - roots set but nothing found → hint + «Добавить папку» / «Пересканировать».
  */
-import { api } from '@/api';
 import { addLibraryFolder } from '@/actions';
 import { Icon } from '@/components/Icon';
 import { LanguageSelect } from '@/components/LanguageSelect';
+import { rescanLibrary } from '@/features/header/scanFeedback';
 import { useT, type Key } from '@/i18n';
 import { useLibrary } from '@/store/library';
 import '@/features/playlist/playlist.css';
@@ -56,7 +56,7 @@ export function LibraryEmpty() {
       <div className="tt-empty-s">{t('library.empty.notFoundText', { n: roots.length === 1 ? 1 : 2, list: roots.map((r) => t('library.empty.quoted', { s: r })).join(', ') })}</div>
       <div className="lib-empty-actions">
         <button className="btn btn-sm tt-empty-b" onClick={() => void addLibraryFolder()}>{t('library.empty.addFolder')}</button>
-        <button className="btn btn-sm tt-empty-b" onClick={() => void api.rescan(false)}>{t('library.empty.rescan')}</button>
+        <button className="btn btn-sm tt-empty-b" onClick={() => void rescanLibrary(false)}>{t('library.empty.rescan')}</button>
       </div>
     </div>
   );

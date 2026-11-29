@@ -2,38 +2,57 @@
  * Settings → «Библиотека»: Папки с музыкой (+ «Обновить») · Анализ (громкость + тональный баланс, one button) ·
  * История и инструменты · Состав библиотеки · «Дополнительно» (full rescan, re-measure, clear history, formats).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/api';
 import type { AnalyzeProgress } from '@/api/types';
-import { addLibraryFolder } from '@/actions';
+import { addLibraryFolder, changeLibraryRoot } from '@/actions';
+import { FailureNotice } from '@/components/FailureNotice';
 import { Icon } from '@/components/Icon';
 import { LibraryToolsSection } from '@/features/duplicates/LibraryTools';
-import { expectScanFeedback } from '@/features/header/scanFeedback';
+import { rescanLibrary } from '@/features/header/scanFeedback';
 import { clearHistory } from '@/features/stats/actions';
 import { fmtNum, useT } from '@/i18n';
 import { formatTotal, isHiRes, tracksGen, tracksWord } from '@/lib/format';
+import { reportFailure } from '@/lib/fail';
+import { latestRequest } from '@/lib/latestRequest';
 import { recomputeCurves } from '@/store/autoEq';
 import { useLibrary } from '@/store/library';
 import { askConfirm } from '@/store/ui';
 import { stableAnalyzeLine } from './analyzeLine';
 import { Action, Adv, Row, Sec } from './rows';
 
-async function setRoots(next: string[]) { await api.setLibraryRoots(next); useLibrary.setState({ roots: next }); }
-const rescan = (full: boolean) => { expectScanFeedback(); void api.rescan(full); };
 const n = (v: number) => fmtNum(v);
 
 const PHASE = { walking: 'settings.library.phase.walking', reading: 'settings.library.phase.reading', covers: 'settings.library.phase.covers', done: 'settings.library.phase.done' } as const;
 
 /** Background analysis progress (`library:analyze`). */
-function useAnalyze(): AnalyzeProgress | null {
+function useAnalyze() {
   const [p, setP] = useState<AnalyzeProgress | null>(null);
+  const [failed, setFailed] = useState(false);
+  const request = useMemo(latestRequest, []);
+  const retry = useCallback(async () => {
+    const current = request.start();
+    setFailed(false);
+    try {
+      const progress = await api.getAnalyzeProgress();
+      if (current()) setP(progress);
+    } catch (e) {
+      if (!current()) return;
+      setFailed(true);
+      reportFailure('settings.failureTopics.progress', e, () => { if (current()) return retry(); }, 'load');
+    }
+  }, [request]);
   useEffect(() => {
-    let live = true;
-    void api.getAnalyzeProgress().then((x) => live && setP((cur) => cur ?? x), () => {});
-    const un = api.on('library:analyze', (x) => setP(x));
-    return () => { live = false; un(); };
-  }, []);
-  return p;
+    void retry();
+    const un = api.on('library:analyze', (x) => { request.invalidate(); setP(x); setFailed(false); });
+    return () => { request.invalidate(); un(); };
+  }, [retry, request]);
+  return { p, failed, retry };
+}
+
+async function startAnalysis(full: boolean) {
+  try { await api.analyzeLoudness(full); }
+  catch (e) { reportFailure('settings.failureTopics.analysis', e, () => startAnalysis(full), 'run'); }
 }
 
 export function LibraryTab() {
@@ -42,7 +61,7 @@ export function LibraryTab() {
   const scan = useLibrary((s) => s.scan);
   const version = useLibrary((s) => s.version);
   const gainVersion = useLibrary((s) => s.gainVersion); // «ReplayGain есть у N» follows the analysis
-  const p = useAnalyze();
+  const { p, failed: analyzeFailed, retry: retryAnalyzeProgress } = useAnalyze();
   const stats = useMemo(() => {
     const { tracks, albums, artists } = useLibrary.getState();
     let dur = 0, lossless = 0, hires = 0, tagged = 0;
@@ -56,7 +75,7 @@ export function LibraryTab() {
   }, [version, gainVersion]);
   const remove = async (path: string) => {
     if (!(await askConfirm(t('settings.library.roots.confirmTitle'), t('settings.library.roots.confirmBody', { path }), t('settings.library.roots.confirm')))) return;
-    await setRoots(roots.filter((r) => r !== path)); void api.rescan(false);
+    await changeLibraryRoot(path, false);
   };
   const busy = scan.phase !== 'idle' && scan.phase !== 'done';
   const pct = scan.total ? Math.min(100, (scan.done / scan.total) * 100) : 0;
@@ -81,7 +100,7 @@ export function LibraryTab() {
           <div className="set-btns">
             <button className="btn btn-sm" onClick={() => void addLibraryFolder()}><Icon name="plus" size={14} />{t('settings.library.roots.add')}</button>
             <span style={{ flex: 1 }} />
-            <button className="btn btn-sm" disabled={busy} onClick={() => rescan(false)} title={t('settings.library.roots.refreshTitle')}>{t('settings.library.roots.refresh')}</button>
+            <button className="btn btn-sm" disabled={busy} onClick={() => void rescanLibrary(false)} title={t('settings.library.roots.refreshTitle')}>{t('settings.library.roots.refresh')}</button>
           </div>
           {scan.phase !== 'idle' && (
             <div className="set-scan">
@@ -99,10 +118,11 @@ export function LibraryTab() {
       <Sec title={t('settings.library.analysis.sec')} kw={t('settings.library.analysis.secKw')}>
         <Row id="library.analyze" label={t('settings.library.analysis.label')} kw={t('settings.library.analysis.kw')}>
           <Action label={t('settings.library.analysis.action')} button={running ? t('settings.library.analysis.running') : t('settings.library.analysis.button')} disabled={running}
-            icon={<Icon name="eq" size={14} />} onClick={() => void api.analyzeLoudness(false)}
+            icon={<Icon name="eq" size={14} />} onClick={() => void startAnalysis(false)}
             hint={stats.tagged >= stats.tracks
               ? (p?.curves ? t('settings.library.analysis.allTaggedCurves', { tracks: tracksGen(stats.tracks), curves: p.curves }) : t('settings.library.analysis.allTagged', { tracks: tracksGen(stats.tracks) }))
               : t('settings.library.analysis.partial', { tagged: stats.tagged, tracks: tracksGen(stats.tracks) })} />
+          {analyzeFailed && <FailureNotice text={t('common.failure.load', { topic: t('settings.failureTopics.progress') })} retry={() => void retryAnalyzeProgress()} />}
           {/* Only while it runs, and ONE line: loudness and spectrum come from the same decode of each file
               (two counters side by side used to disagree with each other and with the hint above). */}
           {line && (
@@ -136,10 +156,10 @@ export function LibraryTab() {
       <section className="set-sec">
         <Adv id="library.maint">
           <Row id="library.rescanFull" label={t('settings.library.maint.rescanFull.label')} kw={t('settings.library.maint.rescanFull.kw')}>
-            <Action label={t('settings.library.maint.rescanFull.label')} hint={t('settings.library.maint.rescanFull.hint')} button={t('settings.library.maint.rescanFull.button')} disabled={busy} onClick={() => rescan(true)} />
+            <Action label={t('settings.library.maint.rescanFull.label')} hint={t('settings.library.maint.rescanFull.hint')} button={t('settings.library.maint.rescanFull.button')} disabled={busy} onClick={() => void rescanLibrary(true)} />
           </Row>
           <Row id="library.loudnessFull" label={t('settings.library.maint.loudnessFull.label')} kw={t('settings.library.maint.loudnessFull.kw')}>
-            <Action label={t('settings.library.maint.loudnessFull.label')} hint={t('settings.library.maint.loudnessFull.hint')} button={t('settings.library.maint.loudnessFull.button')} disabled={running} onClick={() => void api.analyzeLoudness(true)} />
+            <Action label={t('settings.library.maint.loudnessFull.label')} hint={t('settings.library.maint.loudnessFull.hint')} button={t('settings.library.maint.loudnessFull.button')} disabled={running} onClick={() => void startAnalysis(true)} />
           </Row>
           <Row id="library.curves" label={t('settings.library.maint.curves.label')} kw={t('settings.library.maint.curves.kw')}>
             <Action label={t('settings.library.maint.curves.label')} hint={t('settings.library.maint.curves.hint')} button={t('settings.library.maint.curves.button')} disabled={running} onClick={() => void recomputeCurves(false)} />

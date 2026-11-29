@@ -156,6 +156,10 @@ test('state toasts replace each other (A/B twice → one toast); radio never sug
     await riff.waitFor(() => window.__riffTest.useHeadphones.getState().bypass === true);
     await riff.press('Ctrl+B');
     await riff.waitFor(() => window.__riffTest.useHeadphones.getState().bypass === false);
+    // the A/B toast comes once the backend has confirmed the switch
+    const abToasts = () => riff.eval(() => window.__riffTest.useUi.getState().toasts.map((t) => t.text).filter((t) => t.startsWith('A/B:')));
+    await riff.poll(abToasts, (l) => l.length > 0, { what: 'an A/B toast' });
+    await riff.eval(() => new Promise((r) => setTimeout(r, 150)));
     const toasts = await riff.eval(() => window.__riffTest.useUi.getState().toasts.map((t) => t.text));
     note('toasts', toasts);
     assert.equal(toasts.filter((t) => t.startsWith('A/B:')).length, 1, `one A/B toast: ${toasts.join(' | ')}`);

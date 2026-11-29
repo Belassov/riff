@@ -6,6 +6,8 @@ export const stats: typeof En = {
   title: 'Статистика',
   since: 'История ведётся с {date}',
   historyTitle: 'История прослушиваний',
+  historyTopic: 'настройка истории прослушиваний',
+  stalePeriod: 'Показаны данные за прежний период ({period}), пока загружается выбранный',
   period: 'Период',
   range: { week: '7 дней', month: '30 дней', year: 'Год', all: 'Всё время' },
   rangeText: { week: 'за последние 7 дней', month: 'за последние 30 дней', year: 'за последний год', all: 'за всё время' },

@@ -62,6 +62,11 @@ export const common: typeof En = {
     loading: 'Загрузка…',
     none: 'Нет',
   },
+  failure: {
+    save: 'Не удалось сохранить: {topic}',
+    load: 'Не удалось загрузить: {topic}',
+    run: 'Не удалось запустить: {topic}',
+  },
   key: {
     space: 'Пробел',
   },

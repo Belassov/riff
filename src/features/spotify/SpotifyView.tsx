@@ -10,13 +10,14 @@ import { api } from '@/api';
 import { playTracks } from '@/actions';
 import type { TrackId } from '@/api/types';
 import { Cover } from '@/components/Cover';
+import { FailureNotice } from '@/components/FailureNotice';
 import { Icon } from '@/components/Icon';
 import { useLayout } from '@/hooks/useLayout';
 import { computeOrder, nextSort, NO_SORT, type SortKey, type SortState } from '@/lib/search';
 import { useRowHeight } from '@/lib/theme';
 import { getTrack, useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
-import { loadAlbums, loadList, spSourceId, useSpotify } from '@/store/spotify';
+import { loadAlbums, loadList, loadPlaylists, spSourceId, useSpotify } from '@/store/spotify';
 import { listMeta, metaLine } from '@/features/playlist/data';
 import { TrackTable, type TableCols } from '@/features/playlist/TrackTable';
 import { listTitle, nameList, openSpotifyList, playSpotifyList } from './actions';
@@ -168,12 +169,16 @@ function SpotifyChipsGate({ active }: { active: string }) {
 const SpotifyChips = memo(function SpotifyChips({ active }: { active: string }) {
   const t = useT();
   const list = useSpotify((s) => s.playlists);
+  const failed = useSpotify((s) => s.playlistsFailed);
   const chip = (k: string, name: string) => <button key={k} className={active === k ? 'pl-chip on' : 'pl-chip'} onClick={() => openSpotifyList(k)}>{name}</button>;
   return (
-    <div className="pl-chips">
-      {chip('saved', t('spotify.list.saved'))}{chip('albums', t('spotify.sidebar.albums'))}
-      {list.map((p) => chip(`playlist:${p.id}`, p.name))}
-    </div>
+    <>
+      <div className="pl-chips">
+        {chip('saved', t('spotify.list.saved'))}{chip('albums', t('spotify.sidebar.albums'))}
+        {list.map((p) => chip(`playlist:${p.id}`, p.name))}
+      </div>
+      {failed && <FailureNotice className="sp-error sp-catalog-error" text={t('common.failure.load', { topic: t('spotify.failureTopics.playlists') })} retry={() => void loadPlaylists(true)} />}
+    </>
   );
 });
 
@@ -183,20 +188,25 @@ function AlbumsPane() {
   const t = useT();
   const albums = useSpotify((s) => s.albums);
   const loading = useSpotify((s) => s.albumsLoading);
-  useEffect(() => { if (!useSpotify.getState().albums.length) void loadAlbums(); }, []);
+  const failed = useSpotify((s) => s.albumsFailed);
+  useEffect(() => {
+    const s = useSpotify.getState();
+    if (!s.albums.length && !s.albumsLoading && !s.albumsFailed) void loadAlbums();
+  }, []);
   return (
     <div className="pl-view sp-view">
       <div className="pl-head">
         <div className="pl-head-l">
           <div className="label">{t('spotify.kind.saved')}</div>
           <h1 className="h1 pl-h1">{t('spotify.sidebar.albums')}</h1>
-          <div className="pl-meta">{albums.length ? t('common.count.albums', { n: albums.length }) : loading ? t('common.state.loading') : t('spotify.view.noAlbums')}</div>
+          <div className="pl-meta">{albums.length ? t('common.count.albums', { n: albums.length }) : loading ? t('common.state.loading') : failed ? null : t('spotify.view.noAlbums')}</div>
         </div>
         <div className="pl-actions">
           <button className={`btn pl-goto ${loading ? 'sp-busy' : ''}`} onClick={() => void loadAlbums(true)} title={t('spotify.view.refresh')} aria-label={t('spotify.view.refresh')}><Icon name="undo" size={14} /></button>
         </div>
       </div>
       <SpotifyChipsGate active="albums" />
+      {failed && <FailureNotice className="sp-error sp-catalog-error" text={t('common.failure.load', { topic: t('spotify.failureTopics.albums') })} retry={() => void loadAlbums(true)} />}
       <div className="sp-grid-scroll">
         <div className="sp-grid">
           {albums.map((a) => (

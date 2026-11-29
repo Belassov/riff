@@ -12,6 +12,7 @@ import { getTrack } from './library';
 import { usePlayer } from './player';
 import { useSettings } from './settings';
 import { toast } from './ui';
+import { reportFailure } from '@/lib/fail';
 
 interface AutoEqStore {
   byAlbum: Record<AlbumId, AlbumAutoEq>;
@@ -103,7 +104,8 @@ export async function setAlbumOverride(albumId: AlbumId, value: AutoEqOverride |
 
 /** Settings → Библиотека → «Дополнительно»: rebuild the album curves (full = re-measure every file in the background). */
 export async function recomputeCurves(full: boolean) {
-  await api.recomputeAutoEq(full);
+  try { await api.recomputeAutoEq(full); }
+  catch (e) { reportFailure('eq.auto.title', e, () => recomputeCurves(full), 'run'); return; }
   invalidateAutoEq();
   toast(full ? t('eq.toast.remeasure') : t('eq.toast.recomputed'));
 }

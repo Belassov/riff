@@ -6,6 +6,7 @@
 import { memo, useEffect, useState } from 'react';
 import { useT } from '@/i18n';
 import { Cover } from '@/components/Cover';
+import { FailureNotice } from '@/components/FailureNotice';
 import { Icon, type IconName } from '@/components/Icon';
 import { coverSlot, initials, tracksWord } from '@/lib/format';
 import { usePlayer } from '@/store/player';
@@ -21,12 +22,16 @@ export function SpotifySidebar() {
   const loggedIn = useSpotify((s) => !!s.status?.loggedIn);
   const playlists = useSpotify((s) => s.playlists);
   const loading = useSpotify((s) => s.playlistsLoading);
+  const failed = useSpotify((s) => s.playlistsFailed);
   const active = useSettings((s) => s.spotifyList);
   const searchQuery = useSpotify((s) => s.search.query);
   const hasSearch = !!searchQuery;
   const userName = useSpotify((s) => s.status?.user?.name) ?? t('spotify.sidebar.settings');
   const [q, setQ] = useState(() => useSpotify.getState().search.query);
-  useEffect(() => { if (loggedIn && !useSpotify.getState().playlists.length) void loadPlaylists(); }, [loggedIn]);
+  useEffect(() => {
+    const s = useSpotify.getState();
+    if (loggedIn && !s.playlists.length && !s.playlistsLoading && !s.playlistsFailed) void loadPlaylists();
+  }, [loggedIn]);
 
   const keyOf = (target: EventTarget | null) => (target instanceof Element ? (target.closest('[data-sp]') as HTMLElement | null)?.dataset.sp : undefined);
   return (
@@ -60,6 +65,7 @@ export function SpotifySidebar() {
             {hasSearch && <FixedItem k="search" icon="search" name={t('spotify.sidebar.search')} meta={searchQuery} on={active === 'search' || active.startsWith('artist:')} />}
             <FixedItem k="account" icon="settings" name={t('spotify.sidebar.account')} meta={userName} on={active === 'account'} />
             <div className="label sp-sb-label">{t('spotify.sidebar.playlists')}{loading && !playlists.length ? t('spotify.sidebar.loadingSuffix') : ''}</div>
+            {failed && <FailureNotice className="sp-error sp-sb-error" text={t('common.failure.load', { topic: t('spotify.failureTopics.playlists') })} retry={() => void loadPlaylists(true)} />}
             {playlists.map((p) => <PlaylistItem key={p.id} id={p.id} on={active === `playlist:${p.id}`} />)}
           </div>
         </>

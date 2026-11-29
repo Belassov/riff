@@ -42,6 +42,8 @@ export const smart: typeof En = {
     updated: 'Правила «{name}» обновлены · {count}',
     created: 'Умный плейлист «{name}» создан · {count}',
     saveFailed: 'Не удалось сохранить: {error}',
+    ruleSavedRenameFailed: 'Правила сохранены. Не удалось переименовать плейлист.',
+    reloadTopic: 'умный плейлист',
   },
   field: {
     title: 'Название', artist: 'Исполнитель', albumArtist: 'Исполнитель альбома', album: 'Альбом', genre: 'Жанр', codec: 'Формат', path: 'Путь к файлу',

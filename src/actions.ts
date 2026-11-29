@@ -11,28 +11,30 @@ import { useSettings } from '@/store/settings';
 import { useEq } from '@/store/eq';
 import { askConfirm, askInput, dismissToast, toast, useUi } from '@/store/ui';
 import { EQ_PRESETS } from '@/lib/eq';
+import { reportFailure } from '@/lib/fail';
 import { tracksWord } from '@/lib/format';
 import { t } from '@/i18n';
 import { computeOrder } from '@/lib/search';
-import { cancelScanFeedback, expectScanFeedback, scanFeedbackPending } from '@/features/header/scanFeedback';
+import { cancelScanFeedback, expectScanFeedback, rescanLibrary, scanFeedbackPending } from '@/features/header/scanFeedback';
 import { volumeBy as stepVolume } from '@/features/transport/volumeStep';
 import { notePlaylistUse } from '@/features/playlist/trackActions';
+import { editQueue } from '@/features/nowplaying/queueActions';
+import { queueMark } from '@/features/nowplaying/queueMarks';
 import { withSpotify } from '@/features/spotify/activation';
+
+let playRequest = 0;
 
 /** Play `ids` starting at `index`; `sourceId` = playlist id / 'album:<id>' / 'search'. Applies Auto-EQ. */
 export async function playTracks(ids: TrackId[], index: number, sourceId: string, sourceName: string) {
   if (!ids.length) return;
+  const mine = ++playRequest;
+  const eqRevision = useEq.getState().revision();
   await api.playContext({ sourceId, sourceName, trackIds: ids, index: Math.max(0, Math.min(ids.length - 1, index)) });
-  const pl = usePlaylists.getState().byId(sourceId);
-  if (pl?.eqPreset && useSettings.getState().autoEqMode === 'playlist' && EQ_PRESETS[pl.eqPreset]) {
-    const eq = await api.getEq();
-    if (eq.preset !== pl.eqPreset) {
-      const next = { ...eq, preset: pl.eqPreset, bands: [...EQ_PRESETS[pl.eqPreset]] };
-      await api.setEq(next);
-      useEq.setState({ eq: next, loaded: true }); // keep the shared EQ store (panel + modal) in sync
-      toast(t('app.toast.autoEqPreset', { preset: pl.eqPreset }));
-    }
-  }
+  const preset = usePlaylists.getState().byId(sourceId)?.eqPreset;
+  if (mine !== playRequest || !preset || !EQ_PRESETS[preset] || useSettings.getState().autoEqMode !== 'playlist') return;
+  if (eqRevision !== useEq.getState().revision()) return;
+  await useEq.getState().applyPlaylistPreset(preset, () => mine === playRequest && useSettings.getState().autoEqMode === 'playlist',
+    () => toast(t('app.toast.autoEqPreset', { preset })));
 }
 
 /** Start index for a fresh context: random when shuffle is on, else the first track. */
@@ -61,13 +63,19 @@ export const seekBy = (delta: number) => api.seek(getPosition() + delta);
 export const volumeBy = (delta: number) => { stepVolume(delta); };
 export const cycleRepeat = () => { const r = usePlayer.getState().repeat; return api.setRepeat(r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'); };
 
-export async function toggleQueue(id: TrackId) {
-  const q = usePlayer.getState().queue;
-  if (q.includes(id)) await api.setQueue(q.filter((x) => x !== id));
-  else { await api.enqueue([id]); }
+export async function toggleQueue(id: TrackId, seen = queueMark(usePlayer.getState(), id)?.newest ?? null) {
+  await editQueue({ kind: 'setQueued', track: id, seen });
 }
-export async function playNext(ids: TrackId[]) { await api.playNext(ids); toast(ids.length === 1 ? t('app.toast.playsNext') : t('app.toast.playsNextMany', { n: ids.length })); }
-export async function enqueue(ids: TrackId[]) { await api.enqueue(ids); toast(ids.length === 1 ? t('app.toast.queued') : t('app.toast.queuedMany', { n: ids.length })); }
+export async function playNext(ids: TrackId[]) {
+  if ((await editQueue({ kind: 'insert', at: 'front', ids }))?.kind === 'applied') {
+    toast(ids.length === 1 ? t('app.toast.playsNext') : t('app.toast.playsNextMany', { n: ids.length }));
+  }
+}
+export async function enqueue(ids: TrackId[]) {
+  if ((await editQueue({ kind: 'insert', at: 'end', ids }))?.kind === 'applied') {
+    toast(ids.length === 1 ? t('app.toast.queued') : t('app.toast.queuedMany', { n: ids.length }));
+  }
+}
 
 export function openPlaylist(id: PlaylistId) {
   useUi.setState({ activePlaylistId: id });
@@ -201,15 +209,38 @@ export function toggleLovedPlaying() {
  * The backend restarts its watcher and starts an incremental scan by itself (set_library_roots).
  */
 export async function addLibraryFolder() {
-  const folder = await api.pickFolder(); if (!folder) return;
-  const roots = useLibrary.getState().roots;
-  if (roots.some((r) => r.toLowerCase() === folder.toLowerCase())) { toast(t('app.toast.folderAlready')); return; }
-  const next = [...roots, folder];
-  // the backend refuses Riff's own data / cover folders (and says why)
-  // (before the request: the scan of a small folder can finish before this function continues)
-  expectScanFeedback('folder');
-  try { await api.setLibraryRoots(next); } catch (e) { cancelScanFeedback(); toast(String(e instanceof Error ? e.message : e)); return; }
-  useLibrary.setState({ roots: next });
-  // Still scanning → say so; a scan that is already over has announced its result instead.
-  if (scanFeedbackPending()) toast(t('app.toast.folderAdded'));
+  try {
+    const folder = await api.pickFolder();
+    if (folder) await changeLibraryRoot(folder, true);
+  } catch (e) { reportFailure('settings.failureTopics.roots', e, addLibraryFolder, 'load'); }
+}
+
+let rootsQueue = Promise.resolve();
+
+export function changeLibraryRoot(path: string, add: boolean): Promise<void> {
+  const run = async () => {
+    const roots = useLibrary.getState().roots;
+    const base = roots.filter((r) => r.toLowerCase() !== path.toLowerCase());
+    const found = base.length !== roots.length;
+    if (add && found) { toast(t('app.toast.folderAlready')); return; }
+    if (!add && !found) return;
+    const next = add ? [...roots, path] : base;
+    // Capture the old track count before the backend starts its incremental scan.
+    const scanId = add ? expectScanFeedback('folder') : null;
+    try { await api.setLibraryRoots(next); }
+    catch (e) {
+      if (scanId !== null) cancelScanFeedback(scanId);
+      reportFailure('settings.failureTopics.roots', e, () => changeLibraryRoot(path, add));
+      return;
+    }
+    useLibrary.setState({ roots: next });
+    if (scanId !== null) {
+      if (scanFeedbackPending(scanId)) toast(t('app.toast.folderAdded'));
+    } else {
+      // The folder change was accepted. A scan failure may be retried independently.
+      await rescanLibrary(false);
+    }
+  };
+  rootsQueue = rootsQueue.then(run);
+  return rootsQueue;
 }

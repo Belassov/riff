@@ -7,7 +7,8 @@ import { useMemo } from 'react';
 import { useT } from '@/i18n';
 import { ToggleRow } from '@/features/overlays/shared';
 import { Action, Row, Sec } from '@/features/settings/rows';
-import { openStats } from '@/features/stats/actions';
+import { openStats, setHistoryEnabled } from '@/features/stats/actions';
+import { HistorySyncNotice } from '@/features/stats/HistorySyncNotice';
 import { useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
 import { openDuplicates, openMissingFiles } from './actions';
@@ -21,8 +22,9 @@ export function LibraryToolsSection() {
   return (
     <Sec title={t('dupes.tools.title')}>
       <Row id="history.enabled" label={t('dupes.tools.history')} kw={t('dupes.tools.historyKw')}>
-        <ToggleRow label={t('dupes.tools.history')} on={history} onChange={(on) => useSettings.getState().set({ historyEnabled: on })}
+        <ToggleRow label={t('dupes.tools.history')} on={history} onChange={setHistoryEnabled}
           hint={t('dupes.tools.historyHint')} />
+        <HistorySyncNotice />
       </Row>
       <Row id="stats.open" label={t('dupes.tools.stats')} kw={t('dupes.tools.statsKw')}>
         <Action label={t('dupes.tools.stats')} hint={t('dupes.tools.statsHint')} button={t('common.action.open')} onClick={openStats} />

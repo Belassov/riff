@@ -63,10 +63,11 @@ export function dismissDeviceError() { clearTimeout(deviceTimer); useDeviceError
 export function retryPlayback() { dismissDeviceError(); void api.play(); }
 /** «Общий режим»: leave exclusive mode (the usual way out of «занято другой программой») and try again. */
 export async function retryInSharedMode() {
-  dismissDeviceError();
-  await patchAudio({ mode: 'shared' });
-  toast(t('player.errors.sharedMode'), { label: t('player.errorBar.soundSettings'), run: () => openSettings('sound') });
-  void api.play();
+  await patchAudio({ mode: 'shared' }, () => {
+    dismissDeviceError();
+    toast(t('player.errors.sharedMode'), { label: t('player.errorBar.soundSettings'), run: () => openSettings('sound') });
+    void api.play();
+  });
 }
 
 // ---- file errors: one toast per failure, a summary for a burst ----

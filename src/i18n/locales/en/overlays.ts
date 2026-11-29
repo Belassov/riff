@@ -126,6 +126,7 @@ export const overlays = {
     footClose: 'Esc close',
   },
   details: {
+    loadTopic: 'track details',
     label: 'Track properties',
     title: 'Properties',
     loved: 'Loved',

@@ -4,6 +4,16 @@ import { p } from '../../types';
 export const settings = {
   /** The collapsed «Дополнительно» block at the end of a section. */
   adv: 'Advanced',
+  failureTopics: {
+    audio: 'audio settings',
+    devices: 'output devices',
+    system: 'system settings',
+    appearance: 'interface settings',
+    roots: 'music folders',
+    scan: 'library scan',
+    analysis: 'audio analysis',
+    progress: 'analysis progress',
+  },
   tabs: {
     sound: 'Sound',
     headphones: 'Headphones',
@@ -141,6 +151,7 @@ export const settings = {
       secKw: 'wasapi dac sound card audio device',
       device: { label: 'Output device', kw: 'device headphones speakers' },
       defaultName: 'Windows default',
+      noDevices: 'No output devices found',
       defaultNamed: 'Windows default — {name}',
       mode: { label: 'Output mode', kw: 'shared exclusive bit-perfect mixer' },
       shared: 'Shared',
@@ -161,11 +172,16 @@ export const settings = {
       reasonEq: 'equalizer',
       reasonHp: 'headphone correction',
       reasonVolume: 'volume < 100%',
+      reasonMuted: 'muted',
       fixExclusive: 'Exclusive mode',
       fixEq: 'Turn off equalizer',
       fixHp: 'Turn off correction',
       fixRg: 'Turn off ReplayGain',
-      fixVolume: 'Volume 100%',
+      fixVolume: 'Fix volume',
+      volumeConfirmTitle: 'Set volume to 100%?',
+      volumeConfirmBody: 'The volume will go to 100%. Turn down your amp or DAC first.',
+      volumeConfirmOk: 'Set to 100%',
+      volumeTopic: 'volume',
     },
     rg: {
       sec: 'Track loudness (ReplayGain)',

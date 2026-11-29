@@ -4,7 +4,8 @@
  */
 import { create } from 'zustand';
 import { api } from '@/api';
-import type { AutoEqMode } from '@/api/types';
+import type { AutoEqMode, AutoEqSettings } from '@/api/types';
+import { settingsWriter } from '@/lib/settingsWriter';
 import { isStyleName, type StyleName } from '@/lib/styles';
 
 /** Theme ids come from the registry (src/lib/styles.ts). */
@@ -104,10 +105,17 @@ interface SettingsStore extends UiSettings {
   reset(): void;
 }
 
-let saveTimer: ReturnType<typeof setTimeout> | undefined;
+const uiWriter = settingsWriter<void>({
+  topic: 'settings.failureTopics.appearance',
+  save() {
+    const { loaded: _l, set: _s, reset: _r, ...data } = useSettings.getState();
+    return api.saveUiState(data);
+  },
+});
+const autoEqWriter = settingsWriter<AutoEqSettings>({ topic: 'eq.auto.title', save: (s) => api.setAutoEqSettings(s) });
+
 function persist() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => { const { loaded: _l, set: _s, reset: _r, ...data } = useSettings.getState(); void api.saveUiState(data); }, 400);
+  void uiWriter.schedule(undefined, 400);
 }
 
 export const useSettings = create<SettingsStore>((set) => ({
@@ -127,11 +135,6 @@ export function migrateAutoEq(merged: UiSettings & { autoEq?: unknown }, saved: 
   merged.autoEqStrength = Number.isFinite(st) ? Math.max(0, Math.min(1, st)) : defaults.autoEqStrength;
 }
 
-function syncAutoEq() {
-  const { autoEqMode: mode, autoEqStrength: strength } = useSettings.getState();
-  void api.setAutoEqSettings({ mode, strength }).catch(() => {});
-}
-
 /** Older ui.json files stored cover visibility at the same key as a boolean. */
 export function migratePanelCover(cover: unknown): UiSettings['panels']['cover'] {
   if (typeof cover === 'boolean') return cover ? 'big' : 'off';
@@ -147,14 +150,13 @@ export async function loadSettings() {
   if (!isStyleName(merged.style)) merged.style = defaults.style; // theme removed/renamed since the file was saved
   migrateAutoEq(merged, saved as { autoEq?: unknown } | null);
   useSettings.setState({ ...merged, loaded: true });
-  syncAutoEq();
-  // Mode/strength live in the UI settings; the backend needs them for album curves (debounced: slider drags).
-  let t: ReturnType<typeof setTimeout> | undefined;
-  useSettings.subscribe((st, prev) => {
-    if (st.autoEqMode === prev.autoEqMode && st.autoEqStrength === prev.autoEqStrength) return;
-    clearTimeout(t); t = setTimeout(syncAutoEq, 60);
-  });
 }
 
-/** Flush pending save immediately (call on window close). */
-export function flushSettings() { if (saveTimer) { clearTimeout(saveTimer); const { loaded: _l, set: _s, reset: _r, ...data } = useSettings.getState(); void api.saveUiState(data); } }
+// The backend needs mode and strength for album curves. Debounce slider drags after the initial sync.
+useSettings.subscribe((st, prev) => {
+  if (!st.loaded || (prev.loaded && st.autoEqMode === prev.autoEqMode && st.autoEqStrength === prev.autoEqStrength)) return;
+  void autoEqWriter.schedule({ mode: st.autoEqMode, strength: st.autoEqStrength }, prev.loaded ? 60 : 0);
+});
+
+/** Send a pending snapshot now. The quit command waits for the queue to drain. */
+export function flushSettings() { return uiWriter.flush(); }

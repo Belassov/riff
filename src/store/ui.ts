@@ -46,6 +46,7 @@ export interface ModalRequest {
   value?: string;
   okLabel?: string;
   danger?: boolean;
+  focusCancel?: boolean;
   resolve: (value: string | null) => void;
 }
 
@@ -143,6 +144,6 @@ export const openAlbumEq = (albumId: AlbumId) => useUi.setState({ overlay: 'albu
 export function askInput(title: string, value = '', okLabel = tr('common.action.save')): Promise<string | null> {
   return new Promise((resolve) => useUi.setState({ modal: { kind: 'input', title, value, okLabel, resolve } }));
 }
-export function askConfirm(title: string, text: string, okLabel = tr('common.action.delete'), danger = true): Promise<boolean> {
-  return new Promise((resolve) => useUi.setState({ modal: { kind: 'confirm', title, text, okLabel, danger, resolve: (v) => resolve(v !== null) } }));
+export function askConfirm(title: string, text: string, okLabel = tr('common.action.delete'), danger = true, options?: { focusCancel: boolean }): Promise<boolean> {
+  return new Promise((resolve) => useUi.setState({ modal: { kind: 'confirm', title, text, okLabel, danger, ...options, resolve: (v) => resolve(v !== null) } }));
 }

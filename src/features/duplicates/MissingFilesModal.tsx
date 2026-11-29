@@ -11,10 +11,10 @@ import { api } from '@/api';
 import type { Track, TrackId } from '@/api/types';
 import { Icon } from '@/components/Icon';
 import { CloseButton, OverlayFrame } from '@/features/overlays/shared';
+import { rescanLibrary } from '@/features/header/scanFeedback';
 import { useT } from '@/i18n';
 import { useLibrary } from '@/store/library';
 import { usePlaylists } from '@/store/playlists';
-import { toast } from '@/store/ui';
 import { playlistUsage, removeMissing } from './actions';
 import './duplicates.css';
 
@@ -36,7 +36,7 @@ export function MissingFilesModal() {
   const usage = useMemo(() => playlistUsage(playlists), [playlists]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const v = useVirtualizer({ count: list.length, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_H, overscan: 8 });
-  const rescan = () => { void api.rescan(false); toast(t('dupes.missing.rescanning')); };
+  const rescan = () => void rescanLibrary(false, 'dupes.missing.rescanning');
 
   return (
     <OverlayFrame align="center" width={760} className="dup" label={t('dupes.missing.title')}>

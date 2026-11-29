@@ -8,6 +8,8 @@ import { create } from 'zustand';
 import { api } from '@/api';
 import type { GlobalAction, SystemSettings, SystemStatus } from '@/api/types';
 import type { Key } from '@/i18n';
+import { reportFailure } from '@/lib/fail';
+import { settingsWriter } from '@/lib/settingsWriter';
 
 /** Global actions in display order + their default combos (mirror of riff-core `SystemSettings::default`). */
 export const GLOBAL_ACTIONS: Array<{ id: GlobalAction; titleKey: Key; def: string }> = [
@@ -24,39 +26,67 @@ interface SystemStore {
   /** null until loaded. */
   s: SystemSettings | null;
   status: SystemStatus | null;
+  loadFailed: boolean;
   load(): Promise<void>;
   /** Optimistic update; persisted + applied by the backend (calls are serialized, the latest wins). */
-  update(patch: Partial<SystemSettings>): void;
+  update(patch: Partial<SystemSettings>, onSaved?: () => void): void;
 }
 
 let loading: Promise<void> | null = null;
-let chain: Promise<unknown> = Promise.resolve();
-let seq = 0;
+let listening = false;
+let statusRevision = 0;
 
-export const useSystem = create<SystemStore>((set, get) => ({
-  s: null,
-  status: null,
-  load() {
-    loading ??= (async () => {
-      api.on('system:status', (status) => set({ status }));
-      const [s, status] = await Promise.all([api.getSystemSettings(), api.getSystemStatus()]);
-      set({ s, status });
-    })().catch((e) => { loading = null; console.warn('system settings', e); });
-    return loading;
-  },
-  update(patch) {
-    const cur = get().s;
-    if (!cur) return;
-    const next = { ...cur, ...patch };
-    set({ s: next });
-    const mine = ++seq;
-    chain = chain.then(async () => {
-      if (mine !== seq) return; // a newer update is queued → send only that one
-      try { const status = await api.setSystemSettings(next); if (mine === seq) set({ status }); }
-      catch (e) { console.warn('setSystemSettings', e); }
-    });
-  },
-}));
+export const useSystem = create<SystemStore>((set, get) => {
+  const writer = settingsWriter<SystemSettings>({
+    topic: 'settings.failureTopics.system',
+    async save(s, current) {
+      const status = await api.setSystemSettings(s);
+      if (current()) set({ status });
+    },
+    async read(current) {
+      const [settings, status] = await Promise.allSettled([api.getSystemSettings(), api.getSystemStatus()]);
+      if (status.status === 'fulfilled' && current()) set({ status: status.value });
+      if (status.status === 'rejected') console.warn('system status', status.reason);
+      if (settings.status === 'rejected') throw settings.reason;
+      return settings.value;
+    },
+    publish: (s) => set({ s }),
+  });
+  return {
+    s: null,
+    status: null,
+    loadFailed: false,
+    load() {
+      if (get().s) return Promise.resolve();
+      loading ??= (async () => {
+        set({ loadFailed: false });
+        try {
+          if (!listening) {
+            api.on('system:status', (status) => {
+              statusRevision++;
+              if (!writer.busy) set({ status });
+            });
+            listening = true;
+          }
+          const before = statusRevision;
+          const [s, status] = await Promise.all([api.getSystemSettings(), api.getSystemStatus()]);
+          writer.acknowledge(s);
+          set(before === statusRevision ? { s, status } : { s });
+        } catch (e) {
+          set({ loadFailed: true });
+          reportFailure('settings.failureTopics.system', e, get().load, 'load');
+        }
+      })().finally(() => { loading = null; });
+      return loading;
+    },
+    update(patch, onSaved) {
+      const cur = get().s; if (!cur) return;
+      const s = { ...cur, ...patch };
+      set({ s });
+      void writer.schedule(s, 0, onSaved);
+    },
+  };
+});
 
 /** Load if needed, then return the settings (commands use this). */
 export async function systemSettings(): Promise<SystemSettings | null> {

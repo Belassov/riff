@@ -5,6 +5,8 @@
  */
 import { create } from 'zustand';
 import { t } from '@/i18n';
+import { reportFailure } from '@/lib/fail';
+import { latestRequest } from '@/lib/latestRequest';
 import type { TrackId } from '@/api/types';
 import { spotify, type SpAlbum, type SpList, type SpPlaylist, type SpSearch, type SpStatus } from '@/api/spotify';
 import { mergeExternalTracks } from '@/store/library';
@@ -17,8 +19,10 @@ interface SpotifyStore {
   status: SpStatus | null;
   playlists: SpPlaylist[];
   playlistsLoading: boolean;
+  playlistsFailed: boolean;
   albums: SpAlbum[];
   albumsLoading: boolean;
+  albumsFailed: boolean;
   lists: Record<string, ListState>;
   search: { query: string; result: SpSearch | null; loading: boolean; error: string | null };
   /** Names for album/artist list keys opened from search ('album:<id>' → «In Rainbows»). */
@@ -26,7 +30,7 @@ interface SpotifyStore {
 }
 
 export const useSpotify = create<SpotifyStore>(() => ({
-  status: null, playlists: [], playlistsLoading: false, albums: [], albumsLoading: false, lists: {},
+  status: null, playlists: [], playlistsLoading: false, playlistsFailed: false, albums: [], albumsLoading: false, albumsFailed: false, lists: {},
   search: { query: '', result: null, loading: false, error: null }, titles: {},
 }));
 
@@ -43,39 +47,84 @@ function applyList(l: SpList) {
 }
 
 let enableCycle = 0;
+const statusRequest = latestRequest();
+const playlistsRequest = latestRequest();
+const albumsRequest = latestRequest();
+const bitrateRequest = latestRequest();
 
-export async function refreshStatus() {
+export async function refreshStatus(onFailure?: (error: unknown) => void) {
   const cycle = enableCycle;
+  const latest = statusRequest.start();
+  const current = () => latest() && cycle === enableCycle && useSettings.getState().spotifyEnabled;
   try {
     const status = await spotify.status();
-    if (cycle !== enableCycle || !useSettings.getState().spotifyEnabled) return null;
+    if (!current()) return null;
     S.setState({ status });
     return status;
-  } catch { return null; }
+  } catch (e) { if (current()) onFailure?.(e); return null; }
 }
 
 export async function loadPlaylists(force = false) {
-  S.setState({ playlistsLoading: true });
-  try { S.setState({ playlists: await spotify.playlists(force), playlistsLoading: false }); }
-  catch (e) { S.setState({ playlistsLoading: false }); if (force) toast(msg(e)); }
+  const current = playlistsRequest.start();
+  S.setState({ playlistsLoading: true, playlistsFailed: false });
+  try {
+    const playlists = await spotify.playlists(force);
+    if (current()) S.setState({ playlists, playlistsLoading: false });
+  } catch (e) {
+    if (!current()) return;
+    S.setState({ playlistsLoading: false, playlistsFailed: true });
+    reportFailure('spotify.failureTopics.playlists', e, () => { if (current()) return loadPlaylists(true); }, 'load');
+  }
 }
 
 export async function loadAlbums(force = false) {
-  S.setState({ albumsLoading: true });
-  try { S.setState({ albums: await spotify.savedAlbums(force), albumsLoading: false }); }
-  catch (e) { S.setState({ albumsLoading: false }); if (force) toast(msg(e)); }
+  const current = albumsRequest.start();
+  S.setState({ albumsLoading: true, albumsFailed: false });
+  try {
+    const albums = await spotify.savedAlbums(force);
+    if (current()) S.setState({ albums, albumsLoading: false });
+  } catch (e) {
+    if (!current()) return;
+    S.setState({ albumsLoading: false, albumsFailed: true });
+    reportFailure('spotify.failureTopics.albums', e, () => { if (current()) return loadAlbums(true); }, 'load');
+  }
 }
 
 const inflight = new Map<string, Promise<void>>();
+const emptyList: ListState = { ids: [], fetchedAt: 0, refreshing: false, loading: false, error: null };
 /** Load a list (cached lists come back instantly; stale ones refresh in the background). */
 export function loadList(key: string, force = false): Promise<void> {
   const cur = inflight.get(key); if (cur && !force) return cur;
-  S.setState((s) => ({ lists: { ...s.lists, [key]: { ...(s.lists[key] ?? { ids: [], fetchedAt: 0, refreshing: false }), loading: true, error: null } } }));
-  const p = spotify.list(key, force).then(applyList, (e) => {
-    S.setState((s) => ({ lists: { ...s.lists, [key]: { ...(s.lists[key] ?? { ids: [], fetchedAt: 0, refreshing: false }), loading: false, error: msg(e) } } }));
-  }).finally(() => inflight.delete(key));
+  // The in-flight promise is the generation for this key, including after a forced refresh.
+  const current = () => inflight.get(key) === p;
+  const p = spotify.list(key, force).then((list) => { if (current()) applyList(list); }, (e) => {
+    if (!current()) return;
+    S.setState((s) => ({ lists: { ...s.lists, [key]: { ...(s.lists[key] ?? emptyList), loading: false, refreshing: false, error: msg(e) } } }));
+  }).finally(() => { if (current()) inflight.delete(key); });
   inflight.set(key, p);
+  S.setState((s) => ({ lists: { ...s.lists, [key]: { ...(s.lists[key] ?? emptyList), loading: true, error: null } } }));
   return p;
+}
+
+let bitrateQueue = Promise.resolve();
+
+export function setSpotifyBitrate(kbps: number): Promise<void> {
+  const latest = bitrateRequest.start();
+  const cycle = enableCycle;
+  const current = () => latest() && cycle === enableCycle && useSettings.getState().spotifyEnabled;
+  const refresh = () => refreshStatus((e) => {
+    if (current()) reportFailure('spotify.failureTopics.status', e, () => { if (current()) return refresh(); }, 'load');
+  });
+  const save = async () => {
+    if (!current()) return;
+    try { await spotify.setBitrate(kbps); }
+    catch (e) {
+      if (current()) reportFailure('spotify.failureTopics.quality', e, () => { if (current()) return setSpotifyBitrate(kbps); });
+    }
+    if (current()) void refresh();
+  };
+  bitrateQueue = bitrateQueue.then(save);
+  return bitrateQueue;
 }
 
 let searchSeq = 0;
@@ -110,7 +159,9 @@ export async function login(ownClient = false) {
 
 export async function logout() {
   await spotify.logout();
-  S.setState({ playlists: [], albums: [], lists: {}, search: { query: '', result: null, loading: false, error: null } });
+  invalidateRequests();
+  S.setState({ playlists: [], playlistsLoading: false, playlistsFailed: false, albums: [], albumsLoading: false, albumsFailed: false,
+    lists: {}, search: { query: '', result: null, loading: false, error: null } });
   await refreshStatus();
   toast(t('spotify.toast.loggedOut'));
 }
@@ -122,9 +173,22 @@ async function afterLogin() {
   try { mergeExternalTracks(await spotify.knownTracks()); } catch { /* ignore */ }
 }
 
-export function resetSpotifyStatus() {
+function invalidateRequests() {
   enableCycle++;
-  S.setState({ status: null });
+  statusRequest.invalidate();
+  playlistsRequest.invalidate();
+  albumsRequest.invalidate();
+  bitrateRequest.invalidate();
+  inflight.clear();
+  searchSeq++;
+}
+
+export function resetSpotifyStatus() {
+  invalidateRequests();
+  const { lists, search } = S.getState();
+  S.setState({ status: null, playlistsLoading: false, albumsLoading: false, search: { ...search, loading: false },
+    lists: Object.fromEntries(Object.entries(lists).filter(([, st]) => !st.loading || st.fetchedAt > 0)
+      .map(([key, st]) => [key, { ...st, loading: false, refreshing: false }])) });
 }
 
 /** Status + known tracks (so restored queues render); lists load when the view opens. */

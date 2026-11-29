@@ -6,54 +6,80 @@
 import { create } from 'zustand';
 import { api } from '@/api';
 import type { HeadphoneProfile, HeadphoneSettings } from '@/api/types';
+import { reportFailure } from '@/lib/fail';
+import { settingsWriter } from '@/lib/settingsWriter';
 
 interface HpStore {
   s: HeadphoneSettings | null;
+  loadFailed: boolean;
   /** A/B: correction temporarily bypassed. */
   bypass: boolean;
+  bypassUnknown: boolean;
   load(): Promise<void>;
   /** Merge + persist (debounced when `debounce`). Leaving A/B on is confusing → any edit clears it. */
-  update(patch: Partial<HeadphoneSettings>, debounce?: boolean): void;
-  setEnabled(on: boolean): void;
-  selectProfile(p: HeadphoneProfile, enable?: boolean): void;
-  setBypass(on: boolean): void;
+  update(patch: Partial<HeadphoneSettings>, debounce?: boolean, onSaved?: () => void): void;
+  setEnabled(on: boolean, onSaved?: () => void): void;
+  selectProfile(p: HeadphoneProfile, enable?: boolean, onSaved?: () => void): void;
+  setBypass(on: boolean, onSaved?: () => void): void;
 }
 
-let timer: ReturnType<typeof setTimeout> | undefined;
-let pending = false;
 let loading: Promise<void> | null = null;
 
 export const useHeadphones = create<HpStore>((set, get) => {
-  const write = (debounce: boolean) => {
-    clearTimeout(timer);
-    pending = true;
-    const go = () => { pending = false; const s = get().s; if (s) void api.setHeadphoneSettings(s); };
-    if (debounce) timer = setTimeout(go, 60); else go();
-  };
+  const writer = settingsWriter<HeadphoneSettings>({
+    topic: 'headphones.failureTopics.settings', save: (s) => api.setHeadphoneSettings(s),
+    read: () => api.getHeadphoneSettings(), publish: (s) => set({ s }),
+  });
+  // The runtime bypass flag has no read command. Restore the last acknowledged value on failure.
+  let bypassAcknowledged = false;
+  const bypassWriter = settingsWriter<boolean>({
+    topic: 'headphones.failureTopics.bypass',
+    async save(on, current) {
+      try {
+        await api.setHeadphoneBypass(on);
+        bypassAcknowledged = true;
+        if (current()) set({ bypassUnknown: false });
+      } catch (e) {
+        if (current()) set({ bypassUnknown: !bypassAcknowledged });
+        throw e;
+      }
+    },
+    publish: (bypass) => set({ bypass }),
+  });
   return {
     s: null,
+    loadFailed: false,
     bypass: false,
+    bypassUnknown: false,
     load() {
+      if (get().s) return Promise.resolve();
       loading ??= (async () => {
-        const s = await api.getHeadphoneSettings();
-        if (!pending) set({ s });
-        // The backend keeps the bypass flag across UI reloads: start clean.
-        void api.setHeadphoneBypass(false);
-      })();
+        set({ loadFailed: false });
+        try {
+          const s = await api.getHeadphoneSettings();
+          writer.acknowledge(s);
+          // The backend keeps the bypass flag across UI reloads: start clean.
+          get().setBypass(false);
+          set({ s });
+        } catch (e) {
+          set({ loadFailed: true });
+          reportFailure('headphones.failureTopics.settings', e, get().load, 'load');
+        }
+      })().finally(() => { loading = null; });
       return loading;
     },
-    update(patch, debounce = false) {
+    update(patch, debounce = false, onSaved) {
       const cur = get().s; if (!cur) return;
-      set({ s: { ...cur, ...patch } });
+      const s = { ...cur, ...patch };
+      set({ s });
       if (get().bypass) get().setBypass(false);
-      write(debounce);
+      void writer.schedule(s, debounce ? 60 : 0, onSaved);
     },
-    setEnabled(on) { get().update({ enabled: on }); },
-    selectProfile(p, enable) { get().update({ profile: p, ...(enable ? { enabled: true } : {}) }); },
-    setBypass(on) {
-      if (get().bypass === on) return;
+    setEnabled(on, onSaved) { get().update({ enabled: on }, false, onSaved); },
+    selectProfile(p, enable, onSaved) { get().update({ profile: p, ...(enable ? { enabled: true } : {}) }, false, onSaved); },
+    setBypass(on, onSaved) {
       set({ bypass: on });
-      void api.setHeadphoneBypass(on);
+      void bypassWriter.schedule(on, 0, onSaved);
     },
   };
 });

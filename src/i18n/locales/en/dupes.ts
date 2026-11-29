@@ -7,6 +7,7 @@ export const dupes = {
   sameAlbum: 'Same album only',
   sameAlbumHint: 'Count only copies within one album as duplicates (otherwise an album and a compilation count too)',
   swap: 'Remove worse copies from playlists',
+  stale: 'Showing previous results while duplicates are updated',
   swapAllHint: 'Replace worse copies with the best ones in all playlists. Files are not changed; undo with Ctrl+Z',
   swapGroupHint: 'Replace worse copies of this recording with the best one in playlists. Files are not changed; undo with Ctrl+Z',
   failed: 'Could not find duplicates:',

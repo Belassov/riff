@@ -18,8 +18,9 @@ async function toggle(key: Flag, name: FlagName) {
   const s = await systemSettings();
   if (!s) return;
   const on = !s[key];
-  useSystem.getState().update({ [key]: on });
-  toast(t('settings.cmd.flagState', { name: t(nameKey(name)), state: t(on ? 'settings.cmd.stateOn' : 'settings.cmd.stateOff') }), { label: t('common.action.configure'), run: () => openSettings('system') });
+  useSystem.getState().update({ [key]: on }, () => {
+    toast(t('settings.cmd.flagState', { name: t(nameKey(name)), state: t(on ? 'settings.cmd.stateOn' : 'settings.cmd.stateOff') }), { label: t('common.action.configure'), run: () => openSettings('system') });
+  });
 }
 
 const flag = (id: string, key: Flag, name: FlagName): Command => ({
@@ -42,7 +43,7 @@ registerCommands([
   {
     // Quits for real, also when «Закрывать в трей» is on (the window's ✕ then only hides it).
     id: 'app.quit', title: () => t('settings.cmd.quit'), group: 'app', keys: ['Ctrl+Q'], keywords: () => t('settings.cmd.quitKw'),
-    run: () => { flushSettings(); return api.quitApp(); },
+    run: async () => { await flushSettings(); return api.quitApp(); },
   },
   { id: 'view.settingsSystem', title: () => t('settings.cmd.openSystem'), group: 'app', keywords: () => t('settings.cmd.openSystemKw'), run: () => openSettings('system') },
   { id: 'app.language', title: () => t('common.cmd.language'), group: 'app', keywords: () => t('common.cmd.languageKw'), run: openLanguage },

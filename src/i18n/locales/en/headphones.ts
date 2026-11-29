@@ -2,6 +2,7 @@
 import { p } from '../../types';
 
 export const headphones = {
+  failureTopics: { settings: 'headphone settings', bypass: 'headphone A/B', profile: 'headphone profile' },
   /** «250 Ohm» → «250 Ом» (HpChip `hpName`). */
   ohm: 'Ohm',
   sec: { title: 'Headphone correction', kw: 'headphones frequency response eq autoeq' },
@@ -24,6 +25,7 @@ export const headphones = {
     filters: 'Filters',
   },
   ab: {
+    unknown: 'A/B state could not be confirmed',
     title: 'Compare with and without correction (Ctrl B). Hold to compare while pressed',
     unavailable: 'A/B is available when correction is on',
     b: 'B — without correction',

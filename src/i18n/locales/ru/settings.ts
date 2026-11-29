@@ -3,6 +3,16 @@ import type { settings as En } from '../en/settings';
 
 export const settings: typeof En = {
   adv: 'Дополнительно',
+  failureTopics: {
+    audio: 'настройки звука',
+    devices: 'устройства вывода',
+    system: 'системные настройки',
+    appearance: 'настройки интерфейса',
+    roots: 'папки с музыкой',
+    scan: 'сканирование библиотеки',
+    analysis: 'анализ звука',
+    progress: 'ход анализа',
+  },
   tabs: {
     sound: 'Звук',
     headphones: 'Наушники',
@@ -144,6 +154,7 @@ export const settings: typeof En = {
       secKw: 'wasapi цап dac звуковая карта',
       device: { label: 'Устройство вывода', kw: 'device наушники колонки' },
       defaultName: 'Как в Windows',
+      noDevices: 'Устройства вывода не найдены',
       defaultNamed: 'Как в Windows — {name}',
       mode: { label: 'Режим вывода', kw: 'общий shared эксклюзивный exclusive bit-perfect монопольный микшер' },
       shared: 'Общий (shared)',
@@ -168,7 +179,12 @@ export const settings: typeof En = {
       fixEq: 'Выключить эквалайзер',
       fixHp: 'Выключить коррекцию',
       fixRg: 'Выключить ReplayGain',
-      fixVolume: 'Громкость 100 %',
+      fixVolume: 'Исправить громкость',
+      reasonMuted: 'звук выключен',
+      volumeConfirmTitle: 'Установить громкость на 100 %?',
+      volumeConfirmBody: 'Громкость станет 100 %. Сначала убавьте громкость на усилителе или ЦАПе.',
+      volumeConfirmOk: 'Сделать 100 %',
+      volumeTopic: 'громкость',
     },
     rg: {
       sec: 'Громкость треков (ReplayGain)',

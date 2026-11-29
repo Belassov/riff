@@ -8,7 +8,7 @@
  * changes. Nothing here updates per frame.
  * Clicks: artist → library filtered by the artist, album → album page, track → plays the top list.
  */
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useState } from 'react';
 import { api } from '@/api';
 import type { HistoryStats, StatsEntry, StatsRange } from '@/api/types';
 import { openAlbum, playTracks } from '@/actions';
@@ -18,9 +18,11 @@ import { fmtDate, fmtNum, t, useT } from '@/i18n';
 import { tn } from '@/i18n/nodes';
 import type { Key } from '@/i18n';
 import { useLibrary } from '@/store/library';
+import { latestRequest } from '@/lib/latestRequest';
 import { useSettings } from '@/store/settings';
 import { toast, useUi } from '@/store/ui';
-import { setHistoryEnabled } from './actions';
+import { setHistoryEnabled, useHistorySync } from './actions';
+import { HistorySyncNotice } from './HistorySyncNotice';
 import { counterStats } from './counters';
 import { formatListen, heatLevel, heatPeak, hourSpan, peakText, shares, weekdays } from './format';
 import './stats.css';
@@ -41,26 +43,48 @@ export function StatsView() {
   const t = useT();
   const [range, setRange] = useState<StatsRange>(lastRange);
   const [stats, setStats] = useState<HistoryStats | null>(() => cache.get(lastRange) ?? null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(latestRequest, []);
   const enabled = useSettings((s) => s.historyEnabled);
+  const syncFailed = useHistorySync((s) => s.failed);
   const version = useLibrary((s) => s.version);
 
-  useEffect(() => {
-    let live = true; let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => api.historyStats(range).then(
-      (s) => { if (!live) return; cache.set(range, s); setStats(s); setError(null); },
-      (e) => { if (live) setError(String(e)); },
-    );
+  useLayoutEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      const current = request.start();
+      setError(false);
+      setLoading(true);
+      try {
+        const s = await api.historyStats(range);
+        if (!current()) return;
+        cache.set(range, s);
+        setStats(s);
+        setLoading(false);
+      } catch (e) {
+        if (!current()) return;
+        console.warn('history stats', e);
+        setError(true);
+        setLoading(false);
+      }
+    };
     const hit = cache.get(range); if (hit) setStats(hit);
     void load();
     // a play was recorded / history cleared: other ranges are stale too
-    const un = api.on('history:changed', () => { cache.clear(); clearTimeout(timer); timer = setTimeout(() => void load(), 300); });
-    return () => { live = false; clearTimeout(timer); un(); };
-  }, [range, version]);
+    const un = api.on('history:changed', () => {
+      cache.clear();
+      request.invalidate();
+      clearTimeout(timer);
+      timer = setTimeout(() => void load(), 300);
+    });
+    return () => { request.invalidate(); clearTimeout(timer); un(); };
+  }, [range, version, attempt, request]);
 
-  const pick = (r: StatsRange) => { lastRange = r; setRange(r); };
-  const loading = !stats || stats.range !== range;
-  const since = stats?.firstPlayAt ? fmtDate(stats.firstPlayAt, { day: 'numeric', month: 'long', year: 'numeric' }) : null;
+  const pick = (r: StatsRange) => { if (r !== range) { request.invalidate(); lastRange = r; setRange(r); } };
+  const stale = !error && stats != null && stats.range !== range;
+  const since = !error && stats?.firstPlayAt ? fmtDate(stats.firstPlayAt, { day: 'numeric', month: 'long', year: 'numeric' }) : null;
 
   return (
     <div className="st" data-loading={loading || undefined}>
@@ -73,19 +97,29 @@ export function StatsView() {
         <div className="st-range"><Segment label={t('stats.period')} value={range} options={RANGE_KEYS.map((r) => [r, t(RANGE_LABEL[r])] as [StatsRange, string])} onChange={pick} /></div>
       </div>
 
-      {!enabled && (
+      <HistorySyncNotice className="st-note" />
+      {!enabled && !syncFailed && (
         <div className="st-note">
           <span>{t('stats.disabledNote')}</span>
           <button className="btn btn-sm" onClick={() => setHistoryEnabled(true)}>{t('stats.enable')}</button>
         </div>
       )}
-      {error && !stats && <div className="st-empty"><div className="st-empty-t display">{t('stats.loadFailed')}</div><div className="st-empty-d mono">{error}</div></div>}
-      {stats && (stats.totalPlays === 0 ? <EmptyHistory enabled={enabled} /> : stats.plays === 0 ? (
-        <div className="st-empty">
-          <div className="st-empty-t display">{stats.range === range ? t('stats.nothingInRange') : t('common.state.loading')}</div>
-          <div className="st-empty-d">{t('stats.pickLonger')}</div>
+      {stale && <div className="st-meta" role="status">{t('stats.stalePeriod', { period: t(RANGE_LABEL[stats.range]) })}</div>}
+      {error ? (
+        <div className="st-empty" role="alert">
+          <div className="st-empty-t display">{t('stats.loadFailed')}</div>
+          <button className="btn btn-sm" onClick={() => setAttempt((n) => n + 1)}>{t('common.action.retry')}</button>
         </div>
-      ) : <Body stats={stats} />)}
+      ) : !stats ? <div className="st-empty st-meta" role="status">{t('common.state.loading')}</div> : (
+        <div className="st-results" data-stale={stale || undefined} inert={stale}>
+          {stats.totalPlays === 0 ? <EmptyHistory enabled={syncFailed ? null : enabled} /> : stats.plays === 0 ? (
+            <div className="st-empty">
+              <div className="st-empty-t display">{t('stats.nothingInRange')}</div>
+              <div className="st-empty-d">{t('stats.pickLonger')}</div>
+            </div>
+          ) : <Body stats={stats} />}
+        </div>
+      )}
     </div>
   );
 }
@@ -95,7 +129,7 @@ export function StatsView() {
  * counters are older than the history — the upgrade to 0.2, or a cleared history. Then the page is not blank: it
  * says where the history starts and shows what the counters know (totals + tops; listened time is an estimate).
  */
-function EmptyHistory({ enabled }: { enabled: boolean }) {
+function EmptyHistory({ enabled }: { enabled: boolean | null }) {
   const t = useT();
   const version = useLibrary((s) => s.version), statsVersion = useLibrary((s) => s.statsVersion);
   const c = useMemo(() => { const l = useLibrary.getState(); return counterStats(l.tracks.values(), l.albums, TOP); }, [version, statsVersion]);
@@ -104,7 +138,7 @@ function EmptyHistory({ enabled }: { enabled: boolean }) {
     return (
       <div className="st-empty" data-history="none">
         <div className="st-empty-t display">{t('stats.empty.title')}</div>
-        <div className="st-empty-d">{t(enabled ? 'stats.empty.descOn' : 'stats.empty.descOff', { rule })}</div>
+        {enabled !== null && <div className="st-empty-d">{t(enabled ? 'stats.empty.descOn' : 'stats.empty.descOff', { rule })}</div>}
       </div>
     );
   }
@@ -112,7 +146,7 @@ function EmptyHistory({ enabled }: { enabled: boolean }) {
     <>
       <div className="st-start" data-history="counters">
         <div className="st-start-t display">{t('stats.start.title')}</div>
-        <div className="st-start-d">{t(enabled ? 'stats.start.descOn' : 'stats.start.descOff', { rule })}</div>
+        {enabled !== null && <div className="st-start-d">{t(enabled ? 'stats.start.descOn' : 'stats.start.descOff', { rule })}</div>}
       </div>
       <div className="st-tiles st-tiles-5">
         <Tile n={n(c.plays)} l={t('stats.word.plays', { n: c.plays })} title={t('stats.tile.countersHint')} />

@@ -7,44 +7,69 @@
 import { create } from 'zustand';
 import { api } from '@/api';
 import type { AudioSettings, OutputDevice } from '@/api/types';
+import { reportFailure } from '@/lib/fail';
+import { settingsWriter } from '@/lib/settingsWriter';
 
 interface AudioStore {
   /** null until loaded. */
   s: AudioSettings | null;
+  loadFailed: boolean;
   devices: OutputDevice[] | null;
+  deviceList: 'loading' | 'error' | 'ready';
   load(): Promise<void>;
   /** Re-read the device list (it changes when a DAC is plugged in). */
   loadDevices(): Promise<void>;
   /** Merge + persist (debounced when `debounce`). */
-  update(patch: Partial<AudioSettings>, debounce?: boolean): void;
+  update(patch: Partial<AudioSettings>, debounce?: boolean, onSaved?: () => void): Promise<void>;
 }
 
-let timer: ReturnType<typeof setTimeout> | undefined;
-let pending = false;
 let loading: Promise<void> | null = null;
+let loadingDevices: Promise<void> | null = null;
 
-export const useAudio = create<AudioStore>((set, get) => ({
-  s: null,
-  devices: null,
-  load() {
-    loading ??= (async () => {
-      const s = await api.getAudioSettings();
-      if (!pending) set({ s });
-    })().catch((e) => { loading = null; console.warn('audio settings', e); });
-    return loading;
-  },
-  async loadDevices() {
-    try { set({ devices: await api.listOutputDevices() }); } catch (e) { console.warn('output devices', e); }
-  },
-  update(patch, debounce = false) {
-    const cur = get().s; if (!cur) return;
-    set({ s: { ...cur, ...patch } });
-    clearTimeout(timer);
-    pending = true;
-    const go = () => { pending = false; const s = get().s; if (s) void api.setAudioSettings(s); };
-    if (debounce) timer = setTimeout(go, 150); else go();
-  },
-}));
+export const useAudio = create<AudioStore>((set, get) => {
+  const writer = settingsWriter<AudioSettings>({
+    topic: 'settings.failureTopics.audio', save: (s) => api.setAudioSettings(s),
+    read: () => api.getAudioSettings(), publish: (s) => set({ s }),
+  });
+  return {
+    s: null,
+    loadFailed: false,
+    devices: null,
+    deviceList: 'loading',
+    load() {
+      if (get().s) return Promise.resolve();
+      loading ??= (async () => {
+        set({ loadFailed: false });
+        try {
+          const s = await api.getAudioSettings();
+          writer.acknowledge(s);
+          set({ s });
+        } catch (e) {
+          set({ loadFailed: true });
+          reportFailure('settings.failureTopics.audio', e, get().load, 'load');
+        }
+      })().finally(() => { loading = null; });
+      return loading;
+    },
+    loadDevices() {
+      loadingDevices ??= (async () => {
+        set({ deviceList: 'loading' });
+        try { set({ devices: await api.listOutputDevices(), deviceList: 'ready' }); }
+        catch (e) {
+          set({ deviceList: 'error' });
+          reportFailure('settings.failureTopics.devices', e, get().loadDevices, 'load');
+        }
+      })().finally(() => { loadingDevices = null; });
+      return loadingDevices;
+    },
+    update(patch, debounce = false, onSaved) {
+      const cur = get().s; if (!cur) return Promise.resolve();
+      const s = { ...cur, ...patch };
+      set({ s });
+      return writer.schedule(s, debounce ? 150 : 0, onSaved);
+    },
+  };
+});
 
 /** Load if needed, then return the settings (commands use this). */
 export async function audioSettings(): Promise<AudioSettings | null> {
@@ -54,6 +79,6 @@ export async function audioSettings(): Promise<AudioSettings | null> {
 }
 
 /** Load if needed, then merge + persist. */
-export async function patchAudio(patch: Partial<AudioSettings>) {
-  if (await audioSettings()) useAudio.getState().update(patch);
+export async function patchAudio(patch: Partial<AudioSettings>, onSaved?: () => void) {
+  if (await audioSettings()) await useAudio.getState().update(patch, false, onSaved);
 }

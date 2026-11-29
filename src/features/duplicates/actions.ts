@@ -49,7 +49,8 @@ export function playlistUsage(playlists: readonly Playlist[]): Map<TrackId, numb
 }
 
 /** Apply `planSwap` for `groups` (one undo step per playlist). Returns the number of changed playlists. */
-export async function swapWorseInPlaylists(groups: readonly DuplicateGroup[], confirm: boolean): Promise<number> {
+export async function swapWorseInPlaylists(groups: readonly DuplicateGroup[], confirm: boolean, current: () => boolean): Promise<number> {
+  if (!current()) return 0;
   const plan = planSwap(groups, usePlaylists.getState().list);
   if (!plan.length) { toast(t('dupes.swapNone')); return 0; }
   const copies = plan.reduce((a, p) => a + p.replaced, 0);
@@ -59,6 +60,7 @@ export async function swapWorseInPlaylists(groups: readonly DuplicateGroup[], co
     t('dupes.confirm.text', { where: t('dupes.inPlaylistsCap', { n: plan.length }), copies: t('dupes.copyCount', { n: copies }) }),
     t('dupes.confirm.ok'), false,
   ))) return 0;
+  if (!current()) return 0;
   for (const p of plan) await usePlaylists.getState().edit(p.id, p.after, t('dupes.swapLabel', { name: p.name }));
   toast(t('dupes.swapDone', { tracks: tracksWord(copies), where }));
   return plan.length;

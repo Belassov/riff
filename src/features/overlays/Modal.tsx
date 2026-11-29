@@ -33,8 +33,8 @@ function Dialog({ m }: { m: ModalRequest }) {
           )}
         </div>
         <div className="dlg-foot">
-          <button type="button" className="btn btn-sm" onClick={() => finish(null)}>{t('common.action.cancel')}</button>
-          <button type="submit" className={`btn btn-sm ${m.danger ? 'dlg-danger' : 'btn-primary'}`} data-autofocus={m.kind === 'confirm' ? true : undefined}
+          <button type="button" className="btn btn-sm" data-autofocus={m.focusCancel || undefined} onClick={() => finish(null)}>{t('common.action.cancel')}</button>
+          <button type="submit" className={`btn btn-sm ${m.danger ? 'dlg-danger' : 'btn-primary'}`} data-autofocus={m.kind === 'confirm' && !m.focusCancel ? true : undefined}
             disabled={m.kind === 'input' && !value.trim()}>{m.okLabel ?? t('common.action.ok')}</button>
         </div>
       </form>

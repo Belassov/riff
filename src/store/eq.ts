@@ -8,6 +8,8 @@ import { api } from '@/api';
 import { t } from '@/i18n';
 import type { EqState } from '@/api/types';
 import { EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP } from '@/lib/eq';
+import { reportFailure } from '@/lib/fail';
+import { settingsWriter } from '@/lib/settingsWriter';
 
 export const CUSTOM_PRESET = 'custom';
 /** Display name for a preset id ('custom' → «Свой»). */
@@ -18,6 +20,7 @@ export const snapDb = (v: number) => Math.max(EQ_MIN, Math.min(EQ_MAX, Math.roun
 interface EqStore {
   eq: EqState;
   loaded: boolean;
+  revision(): number;
   load(): Promise<void>;
   /** Merge + write to backend (debounced). Does not touch `preset` unless given. */
   set(patch: Partial<EqState>): void;
@@ -26,28 +29,43 @@ interface EqStore {
   /** Manual preamp edit → preset 'custom'. */
   setPreamp(db: number): void;
   applyPreset(name: string): void;
+  applyPlaylistPreset(name: string, current: () => boolean, onSaved: () => void): Promise<void>;
   toggle(): void;
   /** Flat bands, 0 dB preamp. */
   reset(): void;
 }
 
 const WRITE_DELAY = 30;
-let timer: ReturnType<typeof setTimeout> | undefined;
-let pending = false;
+let loading: Promise<void> | null = null;
 
 export const useEq = create<EqStore>((set, get) => {
-  const write = () => {
-    pending = true;
-    clearTimeout(timer);
-    timer = setTimeout(() => { pending = false; void api.setEq(get().eq); }, WRITE_DELAY);
+  const writer = settingsWriter<EqState>({
+    topic: 'eq.title', save: (eq) => api.setEq(eq),
+    read: () => api.getEq(), publish: (eq) => set({ eq }),
+  });
+  const patch = (p: Partial<EqState>) => {
+    const eq = { ...get().eq, ...p };
+    set({ eq });
+    void writer.schedule(eq, WRITE_DELAY);
   };
-  const patch = (p: Partial<EqState>) => { set({ eq: { ...get().eq, ...p } }); write(); };
   return {
     eq: { enabled: true, preamp: 0, bands: [...EQ_PRESETS.Flat], preset: 'Flat' },
     loaded: false,
-    async load() {
-      const eq = await api.getEq();
-      if (!pending) set({ eq, loaded: true }); else set({ loaded: true });
+    revision: () => writer.revision,
+    load() {
+      if (get().loaded) return Promise.resolve();
+      loading ??= (async () => {
+        const revision = writer.revision;
+        const busy = writer.busy;
+        try {
+          const eq = await api.getEq();
+          if (!busy && revision === writer.revision) {
+            writer.acknowledge(eq);
+            set({ eq, loaded: true });
+          } else set({ loaded: true });
+        } catch (e) { reportFailure('eq.title', e, get().load, 'load'); }
+      })().finally(() => { loading = null; });
+      return loading;
     },
     set: patch,
     setBand(i, db) {
@@ -58,6 +76,16 @@ export const useEq = create<EqStore>((set, get) => {
     },
     setPreamp(db) { const v = snapDb(db); if (v !== get().eq.preamp) patch({ preamp: v, preset: CUSTOM_PRESET }); },
     applyPreset(name) { const b = EQ_PRESETS[name]; if (b) patch({ bands: [...b], preset: name }); },
+    async applyPlaylistPreset(name, current, onSaved) {
+      const revision = writer.revision;
+      await get().load();
+      const b = EQ_PRESETS[name];
+      const state = get();
+      if (!current() || revision !== writer.revision || !state.loaded || !b || state.eq.preset === name) return;
+      const eq = { ...state.eq, bands: [...b], preset: name };
+      set({ eq });
+      await writer.schedule(eq, 0, onSaved);
+    },
     toggle() { patch({ enabled: !get().eq.enabled }); },
     reset() { patch({ bands: [...EQ_PRESETS.Flat], preamp: 0, preset: 'Flat' }); },
   };

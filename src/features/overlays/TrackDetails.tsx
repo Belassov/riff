@@ -1,12 +1,14 @@
 /** Track properties (overlay 'details', `useUi().detailsTrackId`): fields, tech, ReplayGain, path, raw tags, stats, ♥. */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { api } from '@/api';
 import type { TrackDetails as Details } from '@/api/types';
 import { openAlbum } from '@/actions';
 import { Cover } from '@/components/Cover';
+import { FailureNotice } from '@/components/FailureNotice';
 import { Icon } from '@/components/Icon';
 import { fmtDate, fmtNum, t as tr, useT } from '@/i18n';
 import { formatBadge, formatTech, formatTime } from '@/lib/format';
+import { reportFailure } from '@/lib/fail';
 import { useLibrary } from '@/store/library';
 import { closeOverlay, toast, useUi } from '@/store/ui';
 import { CloseButton, OverlayFrame } from './shared';
@@ -27,12 +29,20 @@ export function TrackDetails() {
   const id = useUi((s) => s.detailsTrackId);
   const track = useLibrary((s) => (id !== null ? s.tracks.get(id) : undefined));
   const [details, setDetails] = useState<Details | null>(null);
-  useEffect(() => {
-    setDetails(null); if (id === null) return;
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useLayoutEffect(() => {
+    setDetails(null);
+    setFailed(false);
+    if (id === null) return;
     let live = true;
-    void api.getTrackDetails(id).then((d) => live && setDetails(d)).catch(() => undefined);
+    void api.getTrackDetails(id).then((d) => { if (live) setDetails(d); }, (e) => {
+      if (!live) return;
+      setFailed(true);
+      reportFailure('overlays.details.loadTopic', e, undefined, 'load');
+    });
     return () => { live = false; };
-  }, [id]);
+  }, [id, attempt]);
   useEffect(() => { if (id === null || (useLibrary.getState().loaded && !track)) closeOverlay(); }, [id, track]);
   if (!track) return null;
   const t = track;
@@ -106,7 +116,8 @@ export function TrackDetails() {
         </Block>
 
         <Block title={`${t0('overlays.details.allTags')}${details ? ` · ${tags.length}` : ''}`}>
-          {!details ? <div className="muted">{t0('common.state.loading')}</div> : !tags.length ? <div className="muted">{t0('overlays.details.noTags')}</div> : (
+          {failed ? <FailureNotice text={t0('common.failure.load', { topic: t0('overlays.details.loadTopic') })} retry={() => setAttempt((n) => n + 1)} />
+            : !details ? <div className="muted">{t0('common.state.loading')}</div> : !tags.length ? <div className="muted">{t0('overlays.details.noTags')}</div> : (
             <table className="det-tags">
               <tbody>
                 {tags.map(([k, vs]) => <tr key={k}><td className="mono">{k}</td><td>{vs.join(' · ') || '—'}</td></tr>)}

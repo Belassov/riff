@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react';
 import type { DiscordStatus, GlobalAction, SystemSettings } from '@/api/types';
 import { Icon } from '@/components/Icon';
+import { FailureNotice } from '@/components/FailureNotice';
 import { comboFromEvent, prettyCombo } from '@/commands/registry';
 import { ToggleRow } from '@/features/overlays/shared';
 import { LanguageSelect } from '@/components/LanguageSelect';
@@ -42,8 +43,11 @@ export function SystemTab() {
   const t = useT();
   const s = useSystem((x) => x.s);
   const status = useSystem((x) => x.status);
+  const loadFailed = useSystem((x) => x.loadFailed);
   useEffect(() => { void useSystem.getState().load(); }, []);
-  if (!s) return <><LanguageSec /><div className="muted set-loading">{t('common.state.loading')}</div></>;
+  if (!s) return <><LanguageSec /><div className="muted set-loading">{loadFailed
+    ? <FailureNotice text={t('common.failure.load', { topic: t('settings.failureTopics.system') })} retry={() => void useSystem.getState().load()} />
+    : t('common.state.loading')}</div></>;
   const set = (patch: Partial<SystemSettings>) => useSystem.getState().update(patch);
   return (
     <>
@@ -153,10 +157,11 @@ const discordState = (d: DiscordStatus): string => (d === 'noAppId' ? tt('settin
 
 function Experimental({ s, discord, user, error, set }: { s: SystemSettings; discord: DiscordStatus; user: string | null; error: string | null; set: (p: Partial<SystemSettings>) => void }) {
   const t = useT();
-  const [appId, setAppId] = useState(s.discordAppId);
+  const [draft, setDraft] = useState<{ saved: string; value: string } | null>(null);
+  const appId = draft?.saved === s.discordAppId ? draft.value : s.discordAppId;
   const spotify = useSettings((x) => x.spotifyEnabled);
   const setSpotify = (on: boolean) => { const u = useSettings.getState(); u.set({ spotifyEnabled: on, ...(!on && u.view === 'spotify' ? { view: 'playlist' as const } : {}) }); };
-  const commit = () => { const v = appId.trim(); if (v !== s.discordAppId) set({ discordAppId: v }); };
+  const commit = () => { const v = appId.trim(); setDraft(null); if (v !== s.discordAppId) set({ discordAppId: v }); };
   const state = discord === 'connected' ? (user ? t('settings.system.discord.connectedAs', { user }) : t('settings.system.discord.connected')) : discord === 'error' ? (error ? t('settings.system.discord.errorWith', { err: error }) : t('settings.system.discord.rejected')) : discordState(discord);
   return (
     <section className="set-sec">
@@ -168,7 +173,7 @@ function Experimental({ s, discord, user, error, set }: { s: SystemSettings; dis
               <label className="field sys-field">
                 <span className="sys-field-label">{t('settings.system.discord.appId')}</span>
                 <input className="mono" value={appId} inputMode="numeric" spellCheck={false} placeholder={t('settings.system.discord.appIdPlaceholder')} aria-label={t('settings.system.discord.appIdAria')}
-                  onChange={(e) => setAppId(e.target.value.replace(/[^\d]/g, '').slice(0, 25))} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') { commit(); e.currentTarget.blur(); } }} />
+                  onChange={(e) => setDraft({ saved: s.discordAppId, value: e.target.value.replace(/[^\d]/g, '').slice(0, 25) })} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
               </label>
               {state && (discord === 'error' || discord === 'noAppId'
                 ? <Problem text={state} />

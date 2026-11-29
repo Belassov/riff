@@ -10,7 +10,7 @@ import { closeOverlay, openOverlay, toast, useUi } from '@/store/ui';
 import { registerCommands } from './registry';
 import { getActiveList } from '@/features/playlist/trackList';
 import { clearQueue } from '@/features/nowplaying/queueActions';
-import { expectScanFeedback } from '@/features/header/scanFeedback';
+import { rescanLibrary } from '@/features/header/scanFeedback';
 import { toggleMini } from '@/features/mini/window';
 import { dismissWhatsNew, useWhatsNew } from '@/features/whatsnew/store';
 
@@ -84,6 +84,6 @@ registerCommands([
   { id: 'playlist.redo', title: () => t('app.cmd.redoPlaylist'), group: 'playlist', keys: ['Ctrl+Y', 'Ctrl+Shift+Z'], run: async () => { const l = await redoPlaylistEdit(); if (l) toast(t('app.toast.redone', { label: l })); } },
 
   // ---- library ----
-  { id: 'library.rescan', title: () => t('app.cmd.rescan'), group: 'library', keys: ['F5'], keywords: () => t('app.cmd.rescanKw'), run: () => { expectScanFeedback(); return api.rescan(false); } },
-  { id: 'library.rescanFull', title: () => t('app.cmd.rescanFull'), group: 'library', run: () => { expectScanFeedback(); return api.rescan(true); } },
+  { id: 'library.rescan', title: () => t('app.cmd.rescan'), group: 'library', keys: ['F5'], keywords: () => t('app.cmd.rescanKw'), run: () => rescanLibrary(false) },
+  { id: 'library.rescanFull', title: () => t('app.cmd.rescanFull'), group: 'library', run: () => rescanLibrary(true) },
 ]);
