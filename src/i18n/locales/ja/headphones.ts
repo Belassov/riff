@@ -7,7 +7,6 @@ export const headphones = {
   sec: { title: 'ヘッドホン補正', kw: 'ヘッドホン 周波数特性 イコライザー headphones frequency response eq autoeq' },
   suggest: {
     text: 'プロファイルを選択済みです。補正により、ヘッドホンの特性が Harman ターゲットカーブに近づき、高域のきつさと低域のこもりが抑えられます。',
-    enable: '補正をオンにする',
   },
   noProfile: 'プロファイルが選択されていません。下でヘッドホンを検索するか、ファイルをインポートしてください。',
   enabled: { label: 'ヘッドホン補正', kw: 'オン オフ 有効 無効 プロファイル on off enable disable profile autoeq', hint: 'ヘッドホンの周波数特性を整えます' },
@@ -56,9 +55,7 @@ export const headphones = {
   },
   toast: {
     profile: 'プロファイル：{name}（{source}）',
-    loadFailed: 'プロファイルを読み込めませんでした：{err}',
     imported: 'プロファイル：{name}（インポート）',
-    importFailed: 'インポートできませんでした：{err}',
     off: 'ヘッドホン補正：オフ',
     abOff: 'A/B：補正なし',
     abOn: 'A/B：補正 {name}',

@@ -7,7 +7,6 @@ export const headphones = {
   sec: { title: 'Correção dos fones', kw: 'fones de ouvido headphones resposta de frequência eq autoeq correção' },
   suggest: {
     text: 'Perfil pré-selecionado. A correção ajusta seus fones à curva-alvo Harman: suaviza a aspereza nos agudos e o excesso nos graves.',
-    enable: 'Ativar correção',
   },
   noProfile: 'Nenhum perfil selecionado — procure seus fones abaixo ou importe um arquivo.',
   enabled: { label: 'Correção dos fones', kw: 'ativar desativar ligar desligar perfil autoeq headphones', hint: 'Equilibra a resposta de frequência dos seus fones' },
@@ -56,9 +55,7 @@ export const headphones = {
   },
   toast: {
     profile: 'Perfil: {name} ({source})',
-    loadFailed: 'Não foi possível carregar o perfil: {err}',
     imported: 'Perfil: {name} (importado)',
-    importFailed: 'Não foi possível importar: {err}',
     off: 'A correção dos fones está desativada',
     abOff: 'A/B: sem correção',
     abOn: 'A/B: correção {name}',

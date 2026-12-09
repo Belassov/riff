@@ -233,6 +233,8 @@ pub struct System {
     /// A toast of ours may be on screen / in the notification centre.
     toast_shown: AtomicBool,
     toast_cover: Mutex<Option<PathBuf>>,
+    /// Single worker for track metadata/tray/Discord/debounced toast (replaces per-skip thread spawns).
+    track_tx: Mutex<std::sync::mpsc::Sender<(Arc<AppState>, TrackId, bool)>>,
 }
 
 static SYSTEM: OnceLock<Arc<System>> = OnceLock::new();
@@ -582,6 +584,7 @@ pub fn init(app: &AppHandle, state: &Arc<AppState>) {
         })
         .flatten();
     let start_hidden = autostart::started_minimized() && allowed("tray") && app.tray_by_id(TRAY_ID).is_some();
+    let (track_tx, track_rx) = std::sync::mpsc::channel::<(Arc<AppState>, TrackId, bool)>();
     let sys = Arc::new(System {
         app: app.clone(),
         settings: RwLock::new(settings.clone()),
@@ -595,10 +598,30 @@ pub fn init(app: &AppHandle, state: &Arc<AppState>) {
         now: Mutex::new(None),
         toast_shown: AtomicBool::new(false),
         toast_cover: Mutex::new(None),
+        track_tx: Mutex::new(track_tx),
     });
     if SYSTEM.set(sys.clone()).is_err() {
         return; // already initialised
     }
+    let _ = std::thread::Builder::new().name("riff-system-track".into()).spawn(move || {
+        let mut pending: Option<(Arc<AppState>, TrackId, bool)> = None;
+        loop {
+            let mut job = match pending.take() {
+                Some(j) => j,
+                None => match track_rx.recv() {
+                    Ok(j) => j,
+                    Err(_) => break,
+                },
+            };
+            while let Ok(newer) = track_rx.try_recv() {
+                job = newer;
+            }
+            let next = crate::recover::contain("system track worker", || run_track_job(&job.0, job.1, job.2, &track_rx));
+            if let Some(Some(newer)) = next {
+                pending = Some(newer);
+            }
+        }
+    });
     if start_hidden {
         log::info!("startup: --minimized → staying in the tray");
     }
@@ -676,45 +699,53 @@ pub fn on_player_state(state: &Arc<AppState>, s: &PlayerState, track_changed: bo
         sys.push_discord(s);
         return;
     };
-    // Metadata + cover (DB, maybe a slow disk) → short-lived thread, like the SMTC update.
-    let st = state.clone();
+    // Metadata + cover (DB, maybe a slow disk) → single debounced worker thread.
     let was_playing = s.status == PlaybackStatus::Playing;
-    std::thread::spawn(move || {
-        let Some(sys) = get() else { return };
-        let sp = riff_spotify::get().filter(|_| id < 0);
-        let t = match sp {
-            Some(sp) => sp.track(id),
-            None if id >= 0 => st.lib.track(id).ok().flatten(),
-            None => None,
-        };
-        let Some(t) = t else { return };
-        let meta = NowMeta { id, title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone() };
-        *sys.now.lock() = Some(meta.clone());
-        sys.set_tray_tooltip(Some(&meta));
-        sys.push_discord(&st.player.state());
+    let _ = sys.track_tx.lock().send((state.clone(), id, was_playing));
+}
 
-        // Toast: only for a track that started playing while Riff is in the background.
-        if !was_playing || !allowed("notifications") || !sys.settings.read().track_notifications {
-            return;
-        }
-        // skipping through tracks quickly → only the one that stays gets a toast
-        std::thread::sleep(Duration::from_millis(350));
-        if st.last.lock().track_id != Some(id) {
-            return;
-        }
-        let focused = sys.main_window().is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
-        if focused {
-            return;
-        }
-        let cover = t.cover_key.as_deref().and_then(|k| {
-            let (mime, bytes) = match sp {
-                Some(sp) => sp.cover_bytes(k, 256),
-                None => st.lib.cover_bytes(k, 256),
-            }?;
-            sys.write_toast_cover(k, &bytes, &mime)
-        });
-        sys.show_toast(&[&t.title, &t.artist, &t.album], cover.as_deref(), "track");
+fn run_track_job(
+    st: &Arc<AppState>,
+    id: TrackId,
+    was_playing: bool,
+    rx: &std::sync::mpsc::Receiver<(Arc<AppState>, TrackId, bool)>,
+) -> Option<(Arc<AppState>, TrackId, bool)> {
+    let sys = get()?;
+    let sp = riff_spotify::get().filter(|_| id < 0);
+    let t = match sp {
+        Some(sp) => sp.track(id),
+        None if id >= 0 => st.lib.track(id).ok().flatten(),
+        None => None,
+    }?;
+    let meta = NowMeta { id, title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone() };
+    *sys.now.lock() = Some(meta.clone());
+    sys.set_tray_tooltip(Some(&meta));
+    sys.push_discord(&st.player.state());
+
+    // Toast: only for a track that started playing while Riff is in the background.
+    if !was_playing || !allowed("notifications") || !sys.settings.read().track_notifications {
+        return None;
+    }
+    // skipping through tracks quickly → wait up to 350 ms; a newer track cancels this toast immediately
+    if let Ok(newer) = rx.recv_timeout(Duration::from_millis(350)) {
+        return Some(newer);
+    }
+    if st.last.lock().track_id != Some(id) {
+        return None;
+    }
+    let focused = sys.main_window().is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+    if focused {
+        return None;
+    }
+    let cover = t.cover_key.as_deref().and_then(|k| {
+        let (mime, bytes) = match sp {
+            Some(sp) => sp.cover_bytes(k, 256),
+            None => st.lib.cover_bytes(k, 256),
+        }?;
+        sys.write_toast_cover(k, &bytes, &mime)
     });
+    sys.show_toast(&[&t.title, &t.artist, &t.album], cover.as_deref(), "track");
+    None
 }
 
 /// Second `on_window_event` listener (lib.rs keeps its own for drops / geometry / session).

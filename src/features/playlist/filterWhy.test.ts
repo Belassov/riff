@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Track } from '@/api/types';
-import { HIDE_ALBUM, HIDE_YEAR, hiddenHit } from './filterWhy';
+import { HIDE_ALBUM, HIDE_GENRE, HIDE_YEAR, hiddenHit } from './filterWhy';
 
-const tr = (artist: string, title: string, album: string, year: number | null = 2008) => ({ artist, title, album, year } as Track);
+const tr = (artist: string, title: string, album: string, year: number | null = 2008, genre = 'Metal') => ({ artist, title, album, year, genre } as Track);
 const sulfur = tr('Slipknot', 'Sulfur', 'All Hope Is Gone');
 
 describe('hiddenHit', () => {
@@ -19,6 +19,9 @@ describe('hiddenHit', () => {
   });
   it('the year column', () => {
     expect(hiddenHit(sulfur, '2008', HIDE_ALBUM | HIDE_YEAR)).toEqual({ field: 'year', text: '2008', token: '2008' });
+  });
+  it('explains matches through the hidden genre field', () => {
+    expect(hiddenHit(sulfur, 'metal', HIDE_GENRE)).toEqual({ field: 'genre', text: 'Metal', token: 'metal' });
   });
   it('no match at all → null; wrong keyboard layout is tried', () => {
     expect(hiddenHit(sulfur, 'metallica', HIDE_ALBUM)).toBeNull();

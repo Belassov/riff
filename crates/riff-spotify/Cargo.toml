@@ -12,12 +12,10 @@ log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 parking_lot.workspace = true
-thiserror.workspace = true
 
 librespot-core = { version = "0.8.0", default-features = false, features = ["native-tls"] }
 librespot-audio = { version = "0.8.0", default-features = false, features = ["native-tls"] }
 librespot-metadata = { version = "0.8.0", default-features = false, features = ["native-tls"] }
-librespot-oauth = { version = "0.8.0", default-features = false, features = ["native-tls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "http2", "form"] }
 symphonia = { version = "0.6.1", default-features = false, features = ["vorbis", "ogg", "mp3"] }

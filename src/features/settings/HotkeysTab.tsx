@@ -5,9 +5,10 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '@/components/Icon';
 import { lower, t as tt, useT } from '@/i18n';
-import { allCommands, comboFromEvent, commandGroupLabel, commandTitle, getCommand, keysFor, prettyCombo, type Command } from '@/commands/registry';
+import { allCommands, comboFromEvent, commandGroupLabel, commandSearchText, commandTitle, getCommand, keysFor, normalizeCombo, prettyCombo, type Command } from '@/commands/registry';
 import { Segment } from '@/features/overlays/shared';
 import { useSettings } from '@/store/settings';
+import { GLOBAL_ACTIONS, useSystem } from '@/store/system';
 import { askConfirm, toast } from '@/store/ui';
 
 const GROUP_ORDER: Command['group'][] = ['playback', 'sound', 'navigation', 'playlist', 'library', 'view', 'app'];
@@ -20,9 +21,35 @@ const same = (a: readonly string[], b: readonly string[]) => a.length === b.leng
 export function HotkeysTab() {
   const t = useT();
   const hotkeys = useSettings((s) => s.hotkeys);
+  const sys = useSystem((s) => s.s);
   const [cap, setCap] = useState<{ id: string; slot: number } | null>(null);
   const [filter, setFilter] = useState('');
   const [show, setShow] = useState<'bound' | 'all'>('bound');
+
+  const cmds = allCommands();
+  const owners = new Map<string, string[]>();
+  for (const c of cmds) for (const k of keysFor(c)) owners.set(k, [...(owners.get(k) ?? []), c.id]);
+  // Active OS-level global hotkeys also claim their combo (prefixed `global:` in `owners`).
+  if (sys?.globalHotkeys) {
+    for (const a of GLOBAL_ACTIONS) {
+      const raw = sys.globalKeys[a.id];
+      if (!raw) continue;
+      const k = normalizeCombo(raw);
+      owners.set(k, [...(owners.get(k) ?? []), `global:${a.id}`]);
+    }
+  }
+  const ownerTitle = (id: string) => {
+    if (id.startsWith('global:')) {
+      const a = GLOBAL_ACTIONS.find((x) => `global:${x.id}` === id);
+      return a ? `${t('settings.system.globalKeys.sec')}: ${t(a.titleKey)}` : id;
+    }
+    const c = getCommand(id);
+    return c ? commandTitle(c) : id;
+  };
+  // Commands with an `enabled` guard are context-scoped (e.g. Delete in the list vs. in the sidebar) and may share
+  // keys by design; only report clashes between unguarded commands, global OS hotkeys, or ones the user rebound.
+  const clash = (ids: string[], nextHotkeys: Record<string, string[]> = hotkeys) => ids.length > 1
+    && (ids.some((id) => id.startsWith('global:') || !!nextHotkeys[id]) || ids.filter((id) => !getCommand(id)?.enabled).length > 1);
 
   const assign = (id: string, slot: number, combo: string | null) => {
     const c = getCommand(id); if (!c) return;
@@ -33,8 +60,10 @@ export function HotkeysTab() {
     if (same(clean, c.keys ?? [])) delete next[id]; else next[id] = clean;
     useSettings.getState().set({ hotkeys: next });
     if (combo) {
-      const other = allCommands().find((o) => o.id !== id && keysFor(o).includes(combo));
-      if (other) toast(tt('settings.hotkeys.conflictToast', { key: prettyKey(combo), cmd: commandTitle(other) }));
+      const others = (owners.get(combo) ?? []).filter((o) => o !== id);
+      if (others.length && clash([...others, id], next)) {
+        toast(tt('settings.hotkeys.conflictToast', { key: prettyKey(combo), cmd: ownerTitle(others[0]) }));
+      }
     }
   };
 
@@ -45,24 +74,21 @@ export function HotkeysTab() {
       if (MODIFIER_KEYS.has(e.key)) return;
       const plain = !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
       if (e.key === 'Escape' && plain) { setCap(null); return; }
-      if ((e.key === 'Backspace' || e.key === 'Delete') && plain) { assign(cap.id, cap.slot, null); setCap(null); return; }
       assign(cap.id, cap.slot, comboFromEvent(e)); setCap(null);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [cap]);
 
-  const cmds = allCommands();
-  const owners = new Map<string, string[]>();
-  for (const c of cmds) for (const k of keysFor(c)) owners.set(k, [...(owners.get(k) ?? []), c.id]);
-  // Commands with an `enabled` guard are context-scoped (e.g. Delete in the list vs. in the sidebar) and may share
-  // keys by design; only report clashes between unguarded commands or ones the user rebound.
-  const clash = (ids: string[]) => ids.length > 1 && (ids.some((id) => hotkeys[id]) || ids.filter((id) => !getCommand(id)?.enabled).length > 1);
   const conflicts = [...owners].filter(([, ids]) => clash(ids));
   const fq = lower(filter.trim());
-  // «Назначенные»: commands with a key (or one the user cleared — so it can be given back). A typed filter searches all.
+  // «Назначенные»: commands with a key (or one the user cleared — so it can be given back). A typed filter searches all (title + keywords + English + key).
+  const matchesFilter = (c: Command) => {
+    const st = commandSearchText(c);
+    return lower(`${st.title} ${st.keywords} ${st.english}`).includes(fq) || keysFor(c).some((k) => lower(prettyKey(k)).includes(fq));
+  };
   const listed = (c: Command) => (fq
-    ? lower(commandTitle(c)).includes(fq) || keysFor(c).some((k) => lower(prettyKey(k)).includes(fq))
+    ? matchesFilter(c)
     : show === 'all' || keysFor(c).length > 0 || !!hotkeys[c.id] || (cap?.id === c.id));
   const groups = GROUP_ORDER.map((g) => ({ g, list: cmds.filter((c) => c.group === g && listed(c)) })).filter((x) => x.list.length);
   const hidden = cmds.length - cmds.filter((c) => keysFor(c).length > 0 || !!hotkeys[c.id]).length;
@@ -72,7 +98,9 @@ export function HotkeysTab() {
       <div className="set-hk-top">
         <div className="field" style={{ flex: 1, height: 32 }}>
           <Icon name="search" size={14} />
-          <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('settings.hotkeys.findPlaceholder')} aria-label={t('settings.hotkeys.findAria')} />
+          <input value={filter} onChange={(e) => setFilter(e.target.value)} data-hk-search placeholder={t('settings.hotkeys.findPlaceholder')} aria-label={t('settings.hotkeys.findAria')}
+            onKeyDown={(e) => { if (e.key === 'Escape' && filter) { e.preventDefault(); e.stopPropagation(); setFilter(''); } }} />
+          {filter && <button type="button" className="pl-filter-x" title={t('settings.modal.clear')} aria-label={t('settings.modal.clearAria')} onClick={() => setFilter('')}><Icon name="close" size={13} /></button>}
         </div>
         <div className="set-hk-show"><Segment label={t('settings.hotkeys.showLabel')} value={show} options={[['bound', t('settings.hotkeys.bound')], ['all', t('settings.hotkeys.all', { n: cmds.length })]]} onChange={setShow} disabled={!!fq} /></div>
         <button className="btn btn-sm" disabled={!Object.keys(hotkeys).length} onClick={async () => {
@@ -86,7 +114,7 @@ export function HotkeysTab() {
       <div className="set-hint">{t('settings.hotkeys.hint')}{!fq && show === 'bound' && hidden > 0 ? ` ${t('settings.hotkeys.hintMore', { n: hidden })}` : ''}</div>
       {conflicts.length > 0 && (
         <div className="set-warn"><Icon name="warning" size={14} />
-          <span>{t('settings.hotkeys.conflicts', { list: conflicts.map(([k, ids]) => t('settings.hotkeys.conflictItem', { key: prettyKey(k), cmds: ids.map((id) => t('settings.hotkeys.quoted', { t: getCommand(id) ? commandTitle(getCommand(id)!) : id })).join(t('settings.hotkeys.and')) })).join('; ') })}</span>
+          <span>{t('settings.hotkeys.conflicts', { list: conflicts.map(([k, ids]) => t('settings.hotkeys.conflictItem', { key: prettyKey(k), cmds: ids.map((id) => t('settings.hotkeys.quoted', { t: ownerTitle(id) })).join(t('settings.hotkeys.and')) })).join('; ') })}</span>
         </div>
       )}
       {groups.length === 0 && <div className="set-hint">{t('settings.hotkeys.none')}</div>}
@@ -106,11 +134,18 @@ export function HotkeysTab() {
                   if (!k && slot > keys.length) return <span key={slot} className="set-key-empty" />;
                   const conflict = !!k && clash(owners.get(k) ?? []);
                   return (
-                    <button key={slot} className={`set-key mono ${capturing ? 'cap' : ''} ${conflict ? 'conflict' : ''} ${k ? '' : 'empty'}`}
-                      onClick={() => setCap(capturing ? null : { id: c.id, slot })} onBlur={() => capturing && setCap(null)}
-                      title={conflict ? t('settings.hotkeys.conflictTitle') : t('settings.hotkeys.rebind')}>
-                      {capturing ? t('settings.hotkeys.press') : k ? prettyKey(k) : '+'}
-                    </button>
+                    <span key={slot} className="set-key-wrap">
+                      <button className={`set-key mono ${capturing ? 'cap' : ''} ${conflict ? 'conflict' : ''} ${k ? '' : 'empty'}`}
+                        onClick={() => setCap(capturing ? null : { id: c.id, slot })} onBlur={() => capturing && setCap(null)}
+                        onContextMenu={(e) => { if (k) { e.preventDefault(); assign(c.id, slot, null); } }}
+                        title={conflict ? t('settings.hotkeys.conflictTitle') : t('settings.hotkeys.rebind')}>
+                        {capturing ? t('settings.hotkeys.press') : k ? prettyKey(k) : '+'}
+                      </button>
+                      {k && !capturing && (
+                        <button type="button" className="set-key-x" title={t('common.action.remove')} aria-label={t('common.action.remove')}
+                          onClick={(e) => { e.stopPropagation(); assign(c.id, slot, null); }}><Icon name="close" size={11} /></button>
+                      )}
+                    </span>
                   );
                 })}
               </div>

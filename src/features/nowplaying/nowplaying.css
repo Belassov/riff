@@ -94,7 +94,6 @@
 .np-eq-slider:active .np-eq-knob,.np-eq-slider:active .np-eq-fill{transition:none}
 .np-eq.off .np-eq-fill,.np-eq.off .np-eq-knob{background:var(--mu)}
 .np-eq-freq{font-size:9.5px;color:var(--mu)}
-.np-eq-expand{justify-content:center;height:32px}
 
 /* motion: cover / meta crossfade on track change (keyed by track id), tab content crossfade */
 @keyframes npCoverIn{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:none}}

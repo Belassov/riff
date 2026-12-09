@@ -163,7 +163,6 @@ export const settings: PartialMessages<typeof En> = {
       hintExclusive: 'Без мікшера й передискретизації; інші програми мовчать.',
       ratesLabel: 'Підтримувані частоти дискретизації',
       ratesKw: 'частота кГц ЦАП ексклюзивний режим sample rate kHz DAC exclusive mode',
-      hintExclusiveRates: 'Без мікшера й передискретизації; інші програми мовчать. Частоти: {rates} кГц.',
     },
     status: {
       notOpen: 'Пристрій не відкрито',

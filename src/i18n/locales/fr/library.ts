@@ -26,12 +26,11 @@ export const library = {
     disc: 'Disque {n}',
   },
   artistPage: {
-    label: 'Artiste',
     moreTitle: 'Plus\u00A0: lire ensuite, radio de l’artiste, ajouter à une playlist',
   },
   menu: { goToArtist: 'Aller à l’artiste', artistRadio: 'Radio de l’artiste' },
   sort: { label: 'Trier les albums', button: 'Tri\u00A0: {by}', artist: 'Artiste', year: 'Année', added: 'Ajoutés récemment', plays: 'Les plus écoutés', title: 'Titre' },
-  cards: { label: 'Pochettes d’albums', s: 'Petites', m: 'Moyennes', l: 'Grandes' },
+  cards: { s: 'Petites', m: 'Moyennes', l: 'Grandes' },
   toast: { artistRadio: 'Radio de l’artiste\u00A0: {artist}\u00A0· {tracks}', cards: 'Pochettes d’albums\u00A0: {size}', sort: 'Albums\u00A0: {by}' },
   empty: {
     scanning: 'Analyse de la bibliothèque',

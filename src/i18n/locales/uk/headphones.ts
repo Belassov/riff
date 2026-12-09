@@ -7,7 +7,6 @@ export const headphones: PartialMessages<typeof En> = {
   sec: { title: 'Корекція навушників', kw: 'навушники амплітудно-частотна характеристика eq autoeq headphones frequency response' },
   suggest: {
     text: 'Профіль підібрано. Корекція вирівнює навушники до цільової кривої Harman: стишує різкість у верхніх частотах і гудіння в басах.',
-    enable: 'Увімкнути корекцію',
   },
   noProfile: 'Профіль не обрано — знайдіть свої навушники нижче або імпортуйте файл.',
   enabled: { label: 'Корекція навушників', kw: 'увімкнути вимкнути профіль on off enable disable profile autoeq', hint: 'Вирівнює частотну характеристику ваших навушників' },
@@ -61,9 +60,7 @@ export const headphones: PartialMessages<typeof En> = {
   },
   toast: {
     profile: 'Профіль: {name} ({source})',
-    loadFailed: 'Не вдалося завантажити профіль: {err}',
     imported: 'Профіль: {name} (імпортовано)',
-    importFailed: 'Не вдалося імпортувати: {err}',
     off: 'Корекцію навушників вимкнено',
     abOff: 'A/B: без корекції',
     abOn: 'A/B: корекція {name}',

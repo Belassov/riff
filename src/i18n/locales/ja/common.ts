@@ -8,7 +8,6 @@ export const common = {
     albums: p({ other: '{n} 枚のアルバム' }),
     artists: p({ other: '{n} 組のアーティスト' }),
     playlists: p({ other: '{n} 件のプレイリスト' }),
-    files: p({ other: '{n} 個のファイル' }),
     folders: p({ other: '{n} 個のフォルダー' }),
   },
   dur: {
@@ -47,7 +46,6 @@ export const common = {
     undo: '元に戻す',
     retry: '再試行',
     open: '開く',
-    settings: '設定',
     configure: '設定…',
     play: '再生',
     listen: '再生',
@@ -60,7 +58,6 @@ export const common = {
     on: 'オン',
     off: 'オフ',
     loading: '読み込み中…',
-    none: 'なし',
   },
   failure: {
     save: '保存できませんでした：{topic}',
@@ -99,7 +96,6 @@ export const common = {
     recent: 'スマートプレイリスト · 最新 300 曲',
     mostPlayed: 'スマートプレイリスト · 統計',
     loved: 'スマートプレイリスト · ♥',
-    forgotten: 'スマートプレイリスト · しばらく再生していない曲',
   },
   cmd: {
     language: '言語…',

@@ -27,12 +27,11 @@ export const library: PartialMessages<typeof En> = {
     disc: 'Disco {n}',
   },
   artistPage: {
-    label: 'Artista',
     moreTitle: 'Más: reproducir a continuación, radio del artista, añadir a una lista',
   },
   menu: { goToArtist: 'Ir al artista', artistRadio: 'Radio del artista' },
   sort: { label: 'Ordenar álbumes', button: 'Orden: {by}', artist: 'Artista', year: 'Año', added: 'Añadidos recientemente', plays: 'Más escuchados', title: 'Título' },
-  cards: { label: 'Portadas de álbumes', s: 'Pequeñas', m: 'Medianas', l: 'Grandes' },
+  cards: { s: 'Pequeñas', m: 'Medianas', l: 'Grandes' },
   toast: { artistRadio: 'Radio del artista: {artist} · {tracks}', cards: 'Portadas de álbumes: {size}', sort: 'Álbumes: {by}' },
   empty: {
     scanning: 'Escaneando la biblioteca',

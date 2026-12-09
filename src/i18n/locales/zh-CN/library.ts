@@ -27,12 +27,11 @@ export const library: PartialMessages<typeof En> = {
     disc: '碟 {n}',
   },
   artistPage: {
-    label: '艺人',
     moreTitle: '更多：下一首播放、艺人电台、添加到播放列表',
   },
   menu: { goToArtist: '转到艺人', artistRadio: '艺人电台' },
   sort: { label: '专辑排序', button: '排序：{by}', artist: '艺人', year: '年份', added: '最近添加', plays: '播放最多', title: '标题' },
-  cards: { label: '专辑封面', s: '小', m: '中', l: '大' },
+  cards: { s: '小', m: '中', l: '大' },
   toast: { artistRadio: '艺人电台：{artist} · {tracks}', cards: '专辑封面：{size}', sort: '专辑排序：{by}' },
   empty: {
     scanning: '正在扫描音乐库',

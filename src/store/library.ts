@@ -13,6 +13,7 @@
  */
 import { create } from 'zustand';
 import { api } from '@/api';
+import { intlLocale } from '@/i18n';
 import type { Album, AlbumId, LibrarySnapshot, ScanProgress, Track, TrackId } from '@/api/types';
 
 export interface ArtistEntry { name: string; albumIds: AlbumId[]; }
@@ -42,7 +43,15 @@ interface LibraryStore {
   load(): Promise<void>;
 }
 
-const collator = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
+let collatorLang = '';
+let collatorInst: Intl.Collator | null = null;
+const collator = {
+  compare(a: string, b: string): number {
+    const l = intlLocale();
+    if (!collatorInst || collatorLang !== l) { collatorLang = l; collatorInst = new Intl.Collator(l, { sensitivity: 'base', numeric: true }); }
+    return collatorInst.compare(a, b);
+  },
+};
 
 /** Track fields that change on playback (not tags / files). */
 const STATS: ReadonlySet<string> = new Set(['playCount', 'lastPlayed']);

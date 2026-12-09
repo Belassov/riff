@@ -7,7 +7,6 @@ export const headphones = {
   sec: { title: 'Kopfhörerkorrektur', kw: 'kopfhörer frequenzgang eq autoeq headphones frequency response' },
   suggest: {
     text: 'Profil vorausgewählt. Die Korrektur gleicht deine Kopfhörer an die Harman-Zielkurve an: Sie dämpft Schärfe in den Höhen und Dröhnen im Bass.',
-    enable: 'Korrektur einschalten',
   },
   noProfile: 'Kein Profil gewählt – suche unten deine Kopfhörer oder importiere eine Datei.',
   enabled: { label: 'Kopfhörerkorrektur', kw: 'an aus einschalten ausschalten profil autoeq on off enable disable profile', hint: 'Gleicht den Frequenzgang deiner Kopfhörer aus' },
@@ -56,9 +55,7 @@ export const headphones = {
   },
   toast: {
     profile: 'Profil: {name} ({source})',
-    loadFailed: 'Profil konnte nicht geladen werden: {err}',
     imported: 'Profil: {name} (importiert)',
-    importFailed: 'Import fehlgeschlagen: {err}',
     off: 'Kopfhörerkorrektur ist aus',
     abOff: 'A/B: ohne Korrektur',
     abOn: 'A/B: Korrektur {name}',

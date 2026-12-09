@@ -83,8 +83,6 @@ function injectStyle() {
   document.head.appendChild(st);
 }
 
-export const isDragging = () => !!session?.started;
-
 function defaultLabel(p: DragPayload): string {
   if (p.kind === 'playlist') return t('app.dnd.playlist');
   if (p.trackIds.length === 1) { const t = getTrack(p.trackIds[0]); if (t) return `${t.artist} — ${t.title}`; }

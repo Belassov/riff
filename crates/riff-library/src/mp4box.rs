@@ -27,6 +27,8 @@ pub struct Mp4Probe {
     /// Duration in seconds when it could be determined from fragments / mehd / sidx / mdhd.
     pub duration: Option<f64>,
     pub fragmented: bool,
+    /// True when the container has a video track (`hdlr` subtype `vide`).
+    pub has_video: bool,
 }
 
 type BoxRef = ([u8; 4], u64, u64);
@@ -162,15 +164,19 @@ fn walk<T: Read + Seek>(r: &mut R<T>, out: &mut Mp4Probe) -> Option<()> {
                         }
                     }
                 }
-                b"trak" if out.codec.is_none() => {
+                b"trak" => {
                     // trak/mdia/{hdlr,mdhd,minf/stbl/stsd}
                     let Some(&(_, ds, de)) = r.children(s, e).iter().find(|b| &b.0 == b"mdia") else { continue };
                     let mdia = r.children(ds, de);
-                    let is_audio = mdia.iter().find(|b| &b.0 == b"hdlr").and_then(|&(_, hs, _)| {
+                    let hdlr = mdia.iter().find(|b| &b.0 == b"hdlr").and_then(|&(_, hs, _)| {
                         r.seek(hs.checked_add(8)?)?;
                         r.fourcc()
-                    }) == Some(*b"soun");
-                    if !is_audio {
+                    });
+                    if hdlr == Some(*b"vide") {
+                        out.has_video = true;
+                        continue;
+                    }
+                    if hdlr != Some(*b"soun") || out.codec.is_some() {
                         continue;
                     }
                     if let Some(&(_, hs, _)) = mdia.iter().find(|b| &b.0 == b"mdhd") {

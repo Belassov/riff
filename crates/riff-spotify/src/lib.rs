@@ -1924,17 +1924,15 @@ fn sniff_mime(b: &[u8]) -> &'static str {
     }
 }
 
-/// Convenience for tests and the CLI: a fresh instance without the global/decoder registration.
-#[doc(hidden)]
-pub fn new_detached(data_dir: &Path) -> Arc<Spotify> {
-    Spotify::build(data_dir, Endpoints::default())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::sync::atomic::AtomicUsize;
+
+    fn new_detached(data_dir: &Path) -> Arc<Spotify> {
+        Spotify::build(data_dir, Endpoints::default())
+    }
 
     fn tmp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("riff-spotify-test-{tag}-{}", std::process::id()));

@@ -26,12 +26,11 @@ export const library: PartialMessages<typeof En> = {
     disc: 'Диск {n}',
   },
   artistPage: {
-    label: 'Виконавець',
     moreTitle: 'Ще: зіграти наступним, радіо за виконавцем, додати до плейлиста',
   },
   menu: { goToArtist: 'Перейти до виконавця', artistRadio: 'Радіо за виконавцем' },
   sort: { label: 'Сортування альбомів', button: 'Сортування: {by}', artist: 'Виконавець', year: 'Рік', added: 'Нещодавно додані', plays: 'Часто слухаю', title: 'Назва' },
-  cards: { label: 'Обкладинки альбомів', s: 'Дрібні', m: 'Середні', l: 'Великі' },
+  cards: { s: 'Дрібні', m: 'Середні', l: 'Великі' },
   toast: { artistRadio: 'Радіо: {artist} · {tracks}', cards: 'Обкладинки альбомів: {size}', sort: 'Альбоми: {by}' },
   empty: {
     scanning: 'Сканування бібліотеки',

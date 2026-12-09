@@ -4381,7 +4381,6 @@ dependencies = [
  "librespot-audio",
  "librespot-core",
  "librespot-metadata",
- "librespot-oauth",
  "log",
  "open",
  "parking_lot",
@@ -4393,7 +4392,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "symphonia",
- "thiserror 2.0.21",
  "tokio",
  "url",
 ]

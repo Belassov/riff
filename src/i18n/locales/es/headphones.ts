@@ -8,7 +8,6 @@ export const headphones: PartialMessages<typeof En> = {
   sec: { title: 'Corrección de auriculares', kw: 'auriculares respuesta en frecuencia eq autoeq headphones frequency response' },
   suggest: {
     text: 'Perfil preseleccionado. La corrección iguala tus auriculares a la curva objetivo Harman: suaviza la aspereza en los agudos y el retumbo en los graves.',
-    enable: 'Activar corrección',
   },
   noProfile: 'No hay ningún perfil seleccionado: busca tus auriculares más abajo o importa un archivo.',
   enabled: { label: 'Corrección de auriculares', kw: 'activar desactivar perfil autoeq on off enable disable profile', hint: 'Iguala la respuesta en frecuencia de tus auriculares' },
@@ -57,9 +56,7 @@ export const headphones: PartialMessages<typeof En> = {
   },
   toast: {
     profile: 'Perfil: {name} ({source})',
-    loadFailed: 'No se pudo cargar el perfil: {err}',
     imported: 'Perfil: {name} (importado)',
-    importFailed: 'No se pudo importar: {err}',
     off: 'La corrección de auriculares está desactivada',
     abOff: 'A/B: sin corrección',
     abOn: 'A/B: corrección {name}',

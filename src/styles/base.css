@@ -33,7 +33,6 @@ img{-webkit-user-drag:none}
 .btn-primary{border-color:var(--btn-bd);background:var(--acc);color:var(--acc-ink);font-weight:700;padding:0 16px 0 12px}
 .btn-primary:hover{background:var(--acc);filter:brightness(1.08)}
 .btn-sm{height:30px;padding:0 10px;font-size:12.5px}
-.btn-danger{color:var(--acc-fg)}
 .icon-btn{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;color:var(--mu);border-radius:var(--r);transition:background-color var(--dur-1) var(--ease-out),color var(--dur-1) var(--ease-out),transform var(--dur-1) var(--ease-out)}
 .icon-btn:hover{background:var(--s3);color:var(--tx)}
 .icon-btn.on{color:var(--acc-fg)}

@@ -95,9 +95,6 @@ export function fmtDate(d: Date | number | string, opts?: Intl.DateTimeFormatOpt
   const date = d instanceof Date ? d : new Date(d);
   return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(intlLocale(), opts).format(date);
 }
-/** Relative time: fmtRel(-3, 'day') → «3 дня назад», «3 days ago». */
-export const fmtRel = (v: number, unit: Intl.RelativeTimeFormatUnit, opts?: Intl.RelativeTimeFormatOptions) =>
-  new Intl.RelativeTimeFormat(intlLocale(), { numeric: 'auto', ...opts }).format(v, unit);
 /** Case-insensitive compare / lower-casing for the current language. */
 export const lower = (s: string) => s.toLocaleLowerCase(intlLocale());
 

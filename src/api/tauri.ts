@@ -41,7 +41,6 @@ export function createTauriBackend(): Backend {
     getLibrary,
     setLibraryRoots: (roots) => call('set_library_roots', { roots }),
     rescan: (full = false) => call('rescan', { full }),
-    importPaths: (paths) => call('import_paths', { paths }),
     getTrackDetails: (id) => call('get_track_details', { id }),
     setLoved: (id, loved) => call('set_loved', { id, loved }),
     // Served by the custom `riff` URI scheme registered in src-tauri (Windows form: http://riff.localhost/...).
@@ -52,7 +51,6 @@ export function createTauriBackend(): Backend {
     getAnalyzeProgress: () => call('get_analyze_progress'),
     getAlbumAutoEq: (albumId) => call('get_album_auto_eq', { albumId }),
     setAlbumAutoEqOverride: (albumId, value) => call('set_album_auto_eq_override', { albumId, value }),
-    setTrackAutoEqOverride: (trackId, value) => call('set_track_auto_eq_override', { trackId, value }),
     setAutoEqSettings: (settings) => call('set_auto_eq_settings', { settings }),
     recomputeAutoEq: (full = false) => call('recompute_auto_eq', { full }),
 
@@ -67,6 +65,7 @@ export function createTauriBackend(): Backend {
     exportPlaylist: (id, path, trackIds) => call('export_playlist', { id, path, trackIds: trackIds ?? null }),
     createSmartPlaylist: (name, rule) => call('create_smart_playlist', { name, rule }),
     setPlaylistRule: (id, rule) => call('set_playlist_rule', { id, rule }),
+    updateSmartPlaylist: (id, name, rule) => call('update_smart_playlist', { id, name, rule }),
     duplicatePlaylist: (id, name) => call('duplicate_playlist', { id, name }),
     freezePlaylist: (id, trackIds) => call('freeze_playlist', { id, trackIds }),
     unfreezePlaylist: (id, rule) => call('unfreeze_playlist', { id, rule }),

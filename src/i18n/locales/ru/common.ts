@@ -8,7 +8,6 @@ export const common: typeof En = {
     albums: p({ one: '{n} альбом', few: '{n} альбома', many: '{n} альбомов', other: '{n} альбома' }),
     artists: p({ one: '{n} исполнитель', few: '{n} исполнителя', many: '{n} исполнителей', other: '{n} исполнителя' }),
     playlists: p({ one: '{n} плейлист', few: '{n} плейлиста', many: '{n} плейлистов', other: '{n} плейлиста' }),
-    files: p({ one: '{n} файл', few: '{n} файла', many: '{n} файлов', other: '{n} файла' }),
     folders: p({ one: '{n} папка', few: '{n} папки', many: '{n} папок', other: '{n} папки' }),
   },
   dur: {
@@ -47,7 +46,6 @@ export const common: typeof En = {
     undo: 'Отменить',
     retry: 'Повторить',
     open: 'Открыть',
-    settings: 'Настройки',
     configure: 'Настроить',
     play: 'Играть',
     listen: 'Слушать',
@@ -60,7 +58,6 @@ export const common: typeof En = {
     on: 'Вкл',
     off: 'Выкл',
     loading: 'Загрузка…',
-    none: 'Нет',
   },
   failure: {
     save: 'Не удалось сохранить: {topic}',
@@ -99,7 +96,6 @@ export const common: typeof En = {
     recent: 'Умный плейлист · 300 новых',
     mostPlayed: 'Умный плейлист · статистика',
     loved: 'Умный плейлист · ♥',
-    forgotten: 'Умный плейлист · давно не играл',
   },
   cmd: {
     language: 'Язык…',

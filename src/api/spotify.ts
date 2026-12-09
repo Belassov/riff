@@ -71,7 +71,6 @@ export interface SpotifyBackend {
   list(key: SpListKey, force?: boolean): Promise<SpList>;
   savedAlbums(force?: boolean): Promise<SpAlbum[]>;
   search(query: string): Promise<SpSearch>;
-  tracks(ids: TrackId[]): Promise<Track[]>;
   /** Every Spotify track the backend knows (for restored queues / sessions). */
   knownTracks(): Promise<Track[]>;
   on(cb: (e: SpEvent) => void): Unsubscribe;
@@ -92,7 +91,6 @@ function createTauriSpotify(): SpotifyBackend {
     list: (key, force = false) => call('spotify_list', { key, force }),
     savedAlbums: (force = false) => call('spotify_saved_albums', { force }),
     search: (query) => call('spotify_search', { query }),
-    tracks: (ids) => call('spotify_tracks', { ids }),
     knownTracks: () => call('spotify_known_tracks'),
     on: (cb) => {
       let un: (() => void) | null = null; let dead = false;
@@ -200,7 +198,6 @@ function createMockSpotify(): SpotifyBackend {
         playlists: playlists.filter((p) => lower(p.name).includes(q)),
       };
     },
-    tracks: async (ids) => ids.filter((id) => id < 0 && tracks[-id - 1]).map((id) => structuredClone(tracks[-id - 1])),
     knownTracks: async () => (st.loggedIn ? structuredClone(tracks) : []),
     on: (cb) => { subs.add(cb); return () => subs.delete(cb); },
   };

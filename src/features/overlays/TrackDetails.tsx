@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { api } from '@/api';
 import type { TrackDetails as Details } from '@/api/types';
-import { openAlbum } from '@/actions';
+import { openAlbum, openArtist, toggleLoved } from '@/actions';
 import { Cover } from '@/components/Cover';
 import { FailureNotice } from '@/components/FailureNotice';
 import { Icon } from '@/components/Icon';
@@ -46,6 +46,7 @@ export function TrackDetails() {
   useEffect(() => { if (id === null || (useLibrary.getState().loaded && !track)) closeOverlay(); }, [id, track]);
   if (!track) return null;
   const t = track;
+  const spotify = t.id < 0;
   const tags = details ? Object.entries(details.tags).sort((a, b) => a[0].localeCompare(b[0])) : [];
 
   return (
@@ -53,9 +54,11 @@ export function TrackDetails() {
       <div className="ov-head">
         <div className="ov-title display">{t0('overlays.details.title')}</div>
         <div className="ov-head-actions">
-          <button className={`btn btn-sm ${t.loved ? 'det-loved' : ''}`} aria-pressed={t.loved} onClick={() => void api.setLoved(t.id, !t.loved)}>
-            <Icon name={t.loved ? 'heartFill' : 'heart'} size={14} />{t.loved ? t0('overlays.details.loved') : t0('overlays.details.love')}
-          </button>
+          {!spotify && (
+            <button className={`btn btn-sm ${t.loved ? 'det-loved' : ''}`} aria-pressed={t.loved} onClick={() => void toggleLoved(t.id)}>
+              <Icon name={t.loved ? 'heartFill' : 'heart'} size={14} />{t.loved ? t0('overlays.details.loved') : t0('overlays.details.love')}
+            </button>
+          )}
           <CloseButton />
         </div>
       </div>
@@ -65,7 +68,16 @@ export function TrackDetails() {
           <div className="det-main">
             <div className="label">{t.trackNo ? t0('overlays.details.trackN', { n: String(t.trackNo) }) : t0('overlays.details.track')}{t.discNo && t.discNo > 1 ? ` · ${t0('overlays.details.disc', { n: String(t.discNo) })}` : ''} · {formatTime(t.duration)}</div>
             <h2 className="det-title display" data-autofocus tabIndex={-1}>{t.title}</h2>
-            <div className="det-sub">{t.artist} — <button className="det-link" onClick={() => { closeOverlay(); openAlbum(t.albumId); }}>{t.album}</button>{t.year ? ` · ${t.year}` : ''}</div>
+            <div className="det-sub">
+              {t.artist && (!spotify
+                ? <button className="det-link" onClick={() => { closeOverlay(); openArtist(t.artist); }}>{t.artist}</button>
+                : <span>{t.artist}</span>)}
+              {t.artist && t.album && ' — '}
+              {t.album && (!spotify && t.albumId > 0
+                ? <button className="det-link" onClick={() => { closeOverlay(); openAlbum(t.albumId); }}>{t.album}</button>
+                : <span>{t.album}</span>)}
+              {t.year ? ` · ${t.year}` : ''}
+            </div>
             <div className="det-badges">
               <span className="badge">{formatBadge(t)}</span>
               {t.missing && <span className="det-missing mono"><Icon name="warning" size={12} />{t0('overlays.details.fileMissing')}</span>}
@@ -107,24 +119,28 @@ export function TrackDetails() {
           </Block>
         </div>
 
-        <Block title={t0('overlays.details.file')}>
-          <div className="det-path mono">{t.path}</div>
-          <div className="set-btns">
-            <button className="btn btn-sm" onClick={() => void api.revealInExplorer(t.path)}><Icon name="folder" size={14} />{t0('overlays.details.reveal')}</button>
-            <button className="btn btn-sm" onClick={() => void copy(t.path)}>{t0('overlays.details.copyPath')}</button>
-          </div>
-        </Block>
+        {!spotify && (
+          <Block title={t0('overlays.details.file')}>
+            <div className="det-path mono">{t.path}</div>
+            <div className="set-btns">
+              <button className="btn btn-sm" onClick={() => void api.revealInExplorer(t.path).catch(() => {})}><Icon name="folder" size={14} />{t0('overlays.details.reveal')}</button>
+              <button className="btn btn-sm" onClick={() => void copy(t.path)}>{t0('overlays.details.copyPath')}</button>
+            </div>
+          </Block>
+        )}
 
-        <Block title={`${t0('overlays.details.allTags')}${details ? ` · ${tags.length}` : ''}`}>
-          {failed ? <FailureNotice text={t0('common.failure.load', { topic: t0('overlays.details.loadTopic') })} retry={() => setAttempt((n) => n + 1)} />
-            : !details ? <div className="muted">{t0('common.state.loading')}</div> : !tags.length ? <div className="muted">{t0('overlays.details.noTags')}</div> : (
-            <table className="det-tags">
-              <tbody>
-                {tags.map(([k, vs]) => <tr key={k}><td className="mono">{k}</td><td>{vs.join(' · ') || '—'}</td></tr>)}
-              </tbody>
-            </table>
-          )}
-        </Block>
+        {!spotify && (
+          <Block title={`${t0('overlays.details.allTags')}${details ? ` · ${tags.length}` : ''}`}>
+            {failed ? <FailureNotice text={t0('common.failure.load', { topic: t0('overlays.details.loadTopic') })} retry={() => setAttempt((n) => n + 1)} />
+              : !details ? <div className="muted">{t0('common.state.loading')}</div> : !tags.length ? <div className="muted">{t0('overlays.details.noTags')}</div> : (
+              <table className="det-tags">
+                <tbody>
+                  {tags.map(([k, vs]) => <tr key={k}><td className="mono">{k}</td><td>{vs.join(' · ') || '—'}</td></tr>)}
+                </tbody>
+              </table>
+            )}
+          </Block>
+        )}
       </div>
     </OverlayFrame>
   );

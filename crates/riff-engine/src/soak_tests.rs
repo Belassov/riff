@@ -82,7 +82,7 @@ fn soak_library(tag: &str) -> HashMap<TrackId, TrackSource> {
                 rg_track_gain: (id % 2 == 0).then_some(-3.0 - id as f32),
                 rg_album_gain: (id % 3 == 0).then_some(-5.0),
                 rg_track_peak: Some(0.5),
-                auto_eq: (id % 3 == 1).then(|| AutoEq { bands_db: [3.0, 2.0, 1.0, 0.0, -1.0, -2.0, -1.0, 0.0, 1.0, 2.0], preamp_db: -1.0 }),
+                auto_eq: (id % 3 == 1).then(|| AutoEq { bands_db: [3.0, 2.0, 1.0, 0.0, -1.0, -2.0, -1.0, 0.0, 1.0, 2.0], preamp_db: -1.0, fixed: false }),
                 ..Default::default()
             },
         );
@@ -541,7 +541,7 @@ fn every_source_format_plays_through_every_stage() {
                     path: p,
                     duration: frames as f64 / rate as f64,
                     rg_track_gain: Some(6.0), // a boost: the limiter has to work
-                    auto_eq: Some(AutoEq { bands_db: [4.0, 2.0, 0.0, -2.0, 0.0, 2.0, 0.0, -2.0, 0.0, 3.0], preamp_db: 0.0 }),
+                    auto_eq: Some(AutoEq { bands_db: [4.0, 2.0, 0.0, -2.0, 0.0, 2.0, 0.0, -2.0, 0.0, 3.0], preamp_db: 0.0, fixed: false }),
                     album_id: Some(id),
                     ..Default::default()
                 },

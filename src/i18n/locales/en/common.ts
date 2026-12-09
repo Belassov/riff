@@ -10,7 +10,6 @@ export const common = {
     albums: p({ one: '{n} album', other: '{n} albums' }),
     artists: p({ one: '{n} artist', other: '{n} artists' }),
     playlists: p({ one: '{n} playlist', other: '{n} playlists' }),
-    files: p({ one: '{n} file', other: '{n} files' }),
     folders: p({ one: '{n} folder', other: '{n} folders' }),
   },
   /** Total durations: «41 мин», «4 ч 18 мин». */
@@ -51,7 +50,6 @@ export const common = {
     undo: 'Undo',
     retry: 'Retry',
     open: 'Open',
-    settings: 'Settings',
     /** «Настроить» on a toast → the setting's home. */
     configure: 'Settings…',
     /** «Играть» — a track. */
@@ -67,7 +65,6 @@ export const common = {
     on: 'On',
     off: 'Off',
     loading: 'Loading…',
-    none: 'None',
   },
   failure: {
     save: 'Could not save: {topic}',
@@ -110,7 +107,6 @@ export const common = {
     recent: 'Smart playlist · 300 newest',
     mostPlayed: 'Smart playlist · statistics',
     loved: 'Smart playlist · ♥',
-    forgotten: 'Smart playlist · not played for a while',
   },
   cmd: {
     language: 'Language…',

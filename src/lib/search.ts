@@ -92,24 +92,41 @@ export function sortOrder(order: number[], base: TrackId[], sort: SortState, get
   const dir = sort.dir;
   if (sort.key === 'pos') return dir === 1 ? order : [...order].reverse();
   const key = sort.key, n = base.length;
-  // Compare chain: s1, n1, s2, n2, n3 (unused slots stay equal).
-  // Rows without the sorted tag (untagged / unreadable files) sort after everything else instead of topping the list.
+  // Compare chain: missing rows always stay last regardless of `dir`; primary key flips with `dir`;
+  // intra-album secondary keys (year/album/disc/track) stay ascending so albums don't play backwards on Z→A.
+  const miss = new Uint8Array(n);
   const s1: string[] = new Array(n), s2: string[] = new Array(n);
   const n1 = new Float64Array(n), n2 = new Float64Array(n), n3 = new Float64Array(n);
   for (const i of order) {
     const t = getTrack(base[i]); s1[i] = s2[i] = '';
-    if (!t) { if (key === 'artist' || key === 'album') s1[i] = LAST; else if (key === 'year') n1[i] = Infinity; continue; }
+    if (!t) { miss[i] = 1; continue; }
     const k = sortKeys(t);
     switch (key) {
-      case 'artist': s1[i] = k.artist || LAST; n1[i] = t.year ?? 0; s2[i] = k.album; n2[i] = t.discNo ?? 0; n3[i] = t.trackNo ?? 0; break;
-      case 'title': s1[i] = k.title; break;
-      case 'album': s1[i] = k.album || LAST; n1[i] = t.discNo ?? 0; n2[i] = t.trackNo ?? 0; break;
-      case 'year': n1[i] = t.year ?? Infinity; break;
-      case 'dur': n1[i] = t.duration; break;
+      case 'artist':
+        if (!k.artist) miss[i] = 1;
+        s1[i] = k.artist || LAST; n1[i] = t.year ?? 0; s2[i] = k.album; n2[i] = t.discNo ?? 0; n3[i] = t.trackNo ?? 0; break;
+      case 'title':
+        if (!k.title) miss[i] = 1;
+        s1[i] = k.title || LAST; break;
+      case 'album':
+        if (!k.album) miss[i] = 1;
+        s1[i] = k.album || LAST; n1[i] = t.discNo ?? 0; n2[i] = t.trackNo ?? 0; break;
+      case 'year':
+        if (t.year == null) miss[i] = 1;
+        n1[i] = t.year ?? Infinity; break;
+      case 'dur':
+        n1[i] = t.duration; break;
     }
   }
-  const cmp = (a: number, b: number) => cmpStr(s1[a], s1[b]) || cmpNum(n1[a], n1[b]) || cmpStr(s2[a], s2[b]) || cmpNum(n2[a], n2[b]) || cmpNum(n3[a], n3[b]);
-  return [...order].sort((a, b) => cmp(a, b) * dir || a - b);
+  const primary = key === 'year' || key === 'dur'
+    ? (a: number, b: number) => cmpNum(n1[a], n1[b]) * dir
+    : (a: number, b: number) => cmpStr(s1[a], s1[b]) * dir;
+  const tie = key === 'artist'
+    ? (a: number, b: number) => cmpNum(n1[a], n1[b]) || cmpStr(s2[a], s2[b]) || cmpNum(n2[a], n2[b]) || cmpNum(n3[a], n3[b])
+    : key === 'album'
+      ? (a: number, b: number) => cmpNum(n1[a], n1[b]) || cmpNum(n2[a], n2[b])
+      : () => 0;
+  return [...order].sort((a, b) => (miss[a] - miss[b]) || primary(a, b) || tie(a, b) || a - b);
 }
 
 /** Visible rows for a list: filter then sort. */

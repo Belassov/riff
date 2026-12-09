@@ -150,10 +150,21 @@ export function ToggleRow({ label, hint, on, onChange, disabled }: { label: stri
   );
 }
 
-/** Segmented control (Тёмная / Светлая, Компактно / Средне …). */
+/** Segmented control (Тёмная / Светлая, Компактно / Средне …). Arrows move between choices without leaking to global seek. */
 export function Segment<T extends string>({ value, options, onChange, label, disabled }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label?: string; disabled?: boolean }) {
   return (
-    <div className={`ov-seg${disabled ? ' is-disabled' : ''}`} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined}>
+    <div className={`ov-seg${disabled ? ' is-disabled' : ''}`} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined}
+      onKeyDown={(e) => {
+        if (disabled || !options.length) return;
+        const i = options.findIndex(([k]) => k === value);
+        const next = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (i + 1) % options.length
+          : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (i <= 0 ? options.length - 1 : i - 1)
+            : e.key === 'Home' ? 0 : e.key === 'End' ? options.length - 1 : -1;
+        if (next < 0) return;
+        e.preventDefault(); e.stopPropagation();
+        onChange(options[next][0]);
+        e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+      }}>
       {options.map(([k, l]) => (
         <button key={k} type="button" role="radio" aria-checked={value === k} className={value === k ? 'on' : ''} disabled={disabled} onClick={() => onChange(k)}>{l}</button>
       ))}

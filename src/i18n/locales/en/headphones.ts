@@ -8,7 +8,6 @@ export const headphones = {
   sec: { title: 'Headphone correction', kw: 'headphones frequency response eq autoeq' },
   suggest: {
     text: 'Profile preselected. Correction evens your headphones out to the Harman target curve: tames harshness in the treble and boom in the bass.',
-    enable: 'Turn on correction',
   },
   noProfile: 'No profile selected — find your headphones below or import a file.',
   enabled: { label: 'Headphone correction', kw: 'on off enable disable profile autoeq', hint: 'Evens out the frequency response of your headphones' },
@@ -57,9 +56,7 @@ export const headphones = {
   },
   toast: {
     profile: 'Profile: {name} ({source})',
-    loadFailed: 'Could not load the profile: {err}',
     imported: 'Profile: {name} (imported)',
-    importFailed: 'Could not import: {err}',
     off: 'Headphone correction is off',
     abOff: 'A/B: without correction',
     abOn: 'A/B: correction {name}',

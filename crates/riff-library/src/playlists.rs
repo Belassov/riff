@@ -198,6 +198,21 @@ pub fn set_rule(conn: &Connection, id: &str, rule: &str) -> Result<()> {
     }
 }
 
+/// Atomically replace both name and rule of a user-defined smart playlist.
+pub fn update_smart(conn: &Connection, id: &str, name: &str, rule: &str) -> Result<()> {
+    check_smart_rule(rule)?;
+    let cur: Option<(String, Option<String>)> =
+        conn.query_row("SELECT kind, rule FROM playlists WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    match cur {
+        None => Err(anyhow!("playlist not found: {id}")),
+        Some((kind, old)) if kind == "auto" && old.as_deref().is_some_and(is_smart_rule) => {
+            conn.execute("UPDATE playlists SET name=?2, rule=?3 WHERE id=?1", params![id, name, rule])?;
+            Ok(())
+        }
+        Some(_) => Err(anyhow!("not a smart playlist: {id}")),
+    }
+}
+
 /// Copy of a normal or user-defined smart playlist (items or rule, Auto-EQ preset) named `name`, placed right
 /// below the original in the sidebar. Built-in auto playlists are refused (the UI saves a snapshot of them instead).
 pub fn duplicate(conn: &Connection, id: &str, name: &str) -> Result<Playlist> {
@@ -272,8 +287,6 @@ pub struct M3uImportStats {
     pub not_found: Vec<String>,
 }
 
-const DAY_MS: i64 = 86_400_000;
-
 /// Evaluate a built-in auto rule over a snapshot (mirror of `resolvePlaylistIds` in
 /// src/store/playlists.ts; used for exporting auto playlists).
 pub fn auto_rule_ids(s: &riff_core::LibrarySnapshot, rule: &str) -> Vec<TrackId> {
@@ -284,13 +297,13 @@ pub fn auto_rule_ids(s: &riff_core::LibrarySnapshot, rule: &str) -> Vec<TrackId>
         a.artist.to_lowercase().cmp(&b.artist.to_lowercase()).then(a.year.cmp(&b.year)).then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
     });
     let all: Vec<&Track> = albums.iter().flat_map(|a| a.track_ids.iter()).filter_map(|i| by_id.get(i).copied()).collect();
-    let now = crate::util::now_ms();
     let mut v: Vec<&Track> = match rule {
         "all" => all,
         "hires" => all.into_iter().filter(|t| t.codec.starts_with("DSD") || (t.bit_depth.unwrap_or(0) > 16 && t.sample_rate > 88_000)).collect(),
         "recent" => {
-            let mut v: Vec<&Track> = all.into_iter().filter(|t| now - t.added_at < 30 * DAY_MS).collect();
+            let mut v: Vec<&Track> = all.into_iter().filter(|t| t.added_at > 0).collect();
             v.sort_by_key(|t| std::cmp::Reverse(t.added_at));
+            v.truncate(300);
             v
         }
         "most-played" => {
@@ -300,7 +313,6 @@ pub fn auto_rule_ids(s: &riff_core::LibrarySnapshot, rule: &str) -> Vec<TrackId>
             v
         }
         "loved" => all.into_iter().filter(|t| t.loved).collect(),
-        "forgotten" => all.into_iter().filter(|t| t.play_count > 2 && t.last_played.unwrap_or(0) < now - 90 * DAY_MS).collect(),
         _ => vec![],
     };
     v.dedup_by_key(|t| t.id);

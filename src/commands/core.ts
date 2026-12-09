@@ -15,6 +15,7 @@ import { toggleMini } from '@/features/mini/window';
 import { dismissWhatsNew, useWhatsNew } from '@/features/whatsnew/store';
 
 const setStyle = (style: StyleName) => useSettings.getState().set({ style });
+const noLayer = () => { const u = useUi.getState(); return !u.menu && !u.modal && !u.overlay; };
 
 registerCommands([
   // ---- playback ----
@@ -30,15 +31,15 @@ registerCommands([
   { id: 'player.next', title: () => t('app.cmd.next'), group: 'playback', keys: ['Ctrl+ArrowRight', 'MediaTrackNext'], run: () => api.next() },
   { id: 'player.prev', title: () => t('app.cmd.prev'), group: 'playback', keys: ['Ctrl+ArrowLeft', 'MediaTrackPrevious'], run: () => api.prev() },
   { id: 'player.stop', title: () => t('app.cmd.stop'), group: 'playback', keys: ['MediaStop'], run: () => api.stop() },
-  { id: 'player.seekFwd', title: () => t('app.cmd.seekFwd'), group: 'playback', keys: ['ArrowRight'], hidden: true, run: () => A.seekBy(5) },
-  { id: 'player.seekBack', title: () => t('app.cmd.seekBack'), group: 'playback', keys: ['ArrowLeft'], hidden: true, run: () => A.seekBy(-5) },
-  { id: 'player.seekFwdBig', title: () => t('app.cmd.seekFwdBig'), group: 'playback', keys: ['Shift+ArrowRight'], run: () => A.seekBy(30) },
-  { id: 'player.seekBackBig', title: () => t('app.cmd.seekBackBig'), group: 'playback', keys: ['Shift+ArrowLeft'], run: () => A.seekBy(-30) },
+  { id: 'player.seekFwd', title: () => t('app.cmd.seekFwd'), group: 'playback', keys: ['ArrowRight'], hidden: true, enabled: noLayer, run: () => A.seekBy(5) },
+  { id: 'player.seekBack', title: () => t('app.cmd.seekBack'), group: 'playback', keys: ['ArrowLeft'], hidden: true, enabled: noLayer, run: () => A.seekBy(-5) },
+  { id: 'player.seekFwdBig', title: () => t('app.cmd.seekFwdBig'), group: 'playback', keys: ['Shift+ArrowRight'], enabled: noLayer, run: () => A.seekBy(30) },
+  { id: 'player.seekBackBig', title: () => t('app.cmd.seekBackBig'), group: 'playback', keys: ['Shift+ArrowLeft'], enabled: noLayer, run: () => A.seekBy(-30) },
   { id: 'player.volUp', title: () => t('app.cmd.volUp'), group: 'sound', keys: ['Ctrl+ArrowUp'], run: () => A.volumeBy(0.05) },
   { id: 'player.volDown', title: () => t('app.cmd.volDown'), group: 'sound', keys: ['Ctrl+ArrowDown'], run: () => A.volumeBy(-0.05) },
-  { id: 'player.mute', title: () => t('app.cmd.mute'), group: 'sound', keys: ['M'], run: () => api.setMuted(!usePlayer.getState().muted) },
-  { id: 'player.shuffle', title: () => t('app.cmd.shuffle'), group: 'playback', keys: ['S'], run: () => api.setShuffle(!usePlayer.getState().shuffle) },
-  { id: 'player.repeat', title: () => t('app.cmd.repeat'), group: 'playback', keys: ['R'], run: A.cycleRepeat },
+  { id: 'player.mute', title: () => t('app.cmd.mute'), group: 'sound', keys: ['M'], enabled: noLayer, run: () => api.setMuted(!usePlayer.getState().muted) },
+  { id: 'player.shuffle', title: () => t('app.cmd.shuffle'), group: 'playback', keys: ['S'], enabled: noLayer, run: () => api.setShuffle(!usePlayer.getState().shuffle) },
+  { id: 'player.repeat', title: () => t('app.cmd.repeat'), group: 'playback', keys: ['R'], enabled: noLayer, run: A.cycleRepeat },
   {
     id: 'player.stopAfter', title: () => t('app.cmd.stopAfter'), group: 'playback', keys: ['Ctrl+Shift+S'],
     run: async () => { const on = !usePlayer.getState().stopAfterCurrent; await api.setStopAfterCurrent(on); toast(on ? t('app.toast.stopAfterOn') : t('app.toast.stopAfterOff')); },
@@ -84,6 +85,6 @@ registerCommands([
   { id: 'playlist.redo', title: () => t('app.cmd.redoPlaylist'), group: 'playlist', keys: ['Ctrl+Y', 'Ctrl+Shift+Z'], run: async () => { const l = await redoPlaylistEdit(); if (l) toast(t('app.toast.redone', { label: l })); } },
 
   // ---- library ----
-  { id: 'library.rescan', title: () => t('app.cmd.rescan'), group: 'library', keys: ['F5'], keywords: () => t('app.cmd.rescanKw'), run: () => rescanLibrary(false) },
+  { id: 'library.rescan', title: () => t('app.cmd.rescan'), group: 'library', keys: ['F5'], enabled: noLayer, keywords: () => t('app.cmd.rescanKw'), run: () => rescanLibrary(false) },
   { id: 'library.rescanFull', title: () => t('app.cmd.rescanFull'), group: 'library', run: () => rescanLibrary(true) },
 ]);

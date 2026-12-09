@@ -101,6 +101,11 @@ impl Walked {
         let path_s = p.to_string_lossy().into_owned();
         let dir = util::parent_str(&path_s);
         if util::is_audio(p) {
+            // Skip `.mp4` video containers so music videos / movies aren't indexed as audio tracks,
+            // while keeping audio-only `.mp4` (Tidal FLAC-in-MP4 / AAC).
+            if util::ext_lower(p) == "mp4" && crate::mp4box::probe(p).is_some_and(|m| m.has_video) {
+                return;
+            }
             self.audio_by_dir.entry(path_key(&dir)).or_default().push(p.to_path_buf());
             self.audio.push(WalkFile { key: path_key(&path_s), dir, path: p.to_path_buf(), path_s, mtime, size, ctime });
         } else if util::is_cue(p) {

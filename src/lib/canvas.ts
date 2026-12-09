@@ -34,8 +34,6 @@ export function addTick(fn: Tick, opts?: TickOptions): () => void {
   if (!raf) raf = requestAnimationFrame(loop);
   return () => { ticks.delete(fn); };
 }
-/** Number of active per-frame callbacks (debug / perf probes). */
-export const activeTicks = () => ticks.size;
 
 // ---------------------------------------------------------------- palette
 export interface Palette {

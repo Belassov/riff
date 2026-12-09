@@ -137,6 +137,11 @@ impl Library {
         playlists::set_rule(&self.writer(), id, rule)
     }
 
+    /// Atomically replace the name and rule of a user smart playlist.
+    pub fn update_smart_playlist(&self, id: &str, name: &str, rule: &str) -> Result<()> {
+        playlists::update_smart(&self.writer(), id, name, rule)
+    }
+
     /// Copy of a normal / smart playlist right below it (built-in auto playlists are refused).
     pub fn duplicate_playlist(&self, id: &str, name: &str) -> Result<Playlist> {
         let mut w = self.writer();

@@ -160,7 +160,6 @@ export const settings = {
       hintExclusive: 'No mixer and no resampling; other apps are muted.',
       ratesLabel: 'Supported sample rates',
       ratesKw: 'frequency kHz DAC exclusive mode',
-      hintExclusiveRates: 'No mixer and no resampling; other apps are muted. Rates: {rates} kHz.',
     },
     status: {
       notOpen: 'Device not open',

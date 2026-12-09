@@ -17,6 +17,7 @@
  * features/playlist/data.ts re-resolves on library `version` (+ `statsVersion` when
  * `smartUsesStats`, + the day number when `smartUsesClock`).
  */
+import { intlLocale } from '@/i18n';
 import type { Track, TrackId } from '@/api/types';
 
 export const SMART_PREFIX = 'smart:';
@@ -205,15 +206,21 @@ function mix(id: number, seed: number): number {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
-const collator = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
+let collatorLang = '';
+let collatorInst: Intl.Collator | null = null;
+function getCollator(): Intl.Collator {
+  const l = intlLocale();
+  if (!collatorInst || collatorLang !== l) { collatorLang = l; collatorInst = new Intl.Collator(l, { sensitivity: 'base', numeric: true }); }
+  return collatorInst;
+}
 
 function sortTracks(list: Track[], sort: NonNullable<SmartRule['sort']>, seed: number): Track[] {
   const n = list.length, idx = Array.from({ length: n }, (_, i) => i);
   const dir = sort.dir === 'desc' ? -1 : 1;
   let cmp: (a: number, b: number) => number;
   if (sort.by === 'artist' || sort.by === 'album' || sort.by === 'title') {
-    const key = sort.by, keys = list.map((t) => t[key]);
-    cmp = (a, b) => collator.compare(keys[a], keys[b]) * dir;
+    const key = sort.by, keys = list.map((t) => t[key]), c = getCollator();
+    cmp = (a, b) => c.compare(keys[a], keys[b]) * dir;
   } else {
     const vals = new Float64Array(n);
     for (let i = 0; i < n; i++) {

@@ -158,7 +158,6 @@ export const settings = {
       hintExclusive: 'Sem mixer e sem reamostragem; os outros aplicativos ficam sem som.',
       ratesLabel: 'Taxas de amostragem compatíveis',
       ratesKw: 'frequência taxa de amostragem kHz DAC modo exclusivo sample rate exclusive mode',
-      hintExclusiveRates: 'Sem mixer e sem reamostragem; os outros aplicativos ficam sem som. Taxas: {rates} kHz.',
     },
     status: {
       notOpen: 'Dispositivo não aberto',

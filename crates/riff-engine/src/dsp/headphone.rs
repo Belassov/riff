@@ -12,6 +12,7 @@
 //! blocks (`HpParams`, `TrackCorr`).
 
 use super::eq::{Biquad, EQ_FREQS, EQ_Q};
+#[cfg(test)]
 pub use super::response::max_gain_db;
 use super::response::{peak_db, Resp};
 use riff_core::{FreqCurve, HeadphoneProfile, ParametricEq, PeqFilter, PeqKind};
@@ -28,6 +29,8 @@ pub struct AutoEq {
     pub bands_db: [f32; 10],
     /// Applied only when it is more negative than the automatic headroom (e.g. loudness matching).
     pub preamp_db: f32,
+    /// True for a user-pinned album/track override: plays as set even when global auto-EQ strength is 0.
+    pub fixed: bool,
 }
 
 /// Headphone EQ for the renderer.
@@ -464,7 +467,7 @@ mod tests {
         // Only cuts → no attenuation; an explicit auto preamp is honoured when lower.
         let cut = HpParams::from_filters(&[PeqFilter { kind: PeqKind::Peaking, freq_hz: 1000.0, q: 1.41, gain_db: -6.0 }], FS);
         assert_eq!(correction(&cut, None, FS).headroom_db, 0.0);
-        let quiet = AutoEq { bands_db: [0.0; 10], preamp_db: -2.0 };
+        let quiet = AutoEq { bands_db: [0.0; 10], preamp_db: -2.0, fixed: false };
         assert_eq!(correction(&cut, Some((&quiet, 1.0)), FS).headroom_db, -2.0);
         assert_eq!(correction(&HpParams::OFF, None, FS), TrackCorr::OFF);
     }

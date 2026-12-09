@@ -68,17 +68,6 @@ pub fn rescan(st: S<'_>, full: bool) {
 }
 
 #[tauri::command]
-pub async fn import_paths(st: S<'_>, paths: Vec<String>) -> R<Vec<TrackId>> {
-    let s = st.inner().clone();
-    blocking(move || {
-        let ids = s.lib.import_paths(&paths.iter().map(PathBuf::from).collect::<Vec<_>>()).map_err(e)?;
-        s.emit_library();
-        Ok(ids)
-    })
-    .await
-}
-
-#[tauri::command]
 pub async fn get_track_details(st: S<'_>, id: TrackId) -> R<TrackDetails> {
     let lib = st.lib.clone();
     blocking(move || lib.track_details(id).map_err(e)).await
@@ -212,17 +201,6 @@ pub async fn set_album_auto_eq_override(st: S<'_>, album_id: AlbumId, value: Opt
     let s = st.inner().clone();
     blocking(move || {
         s.lib.set_album_auto_eq_override(album_id, value.as_ref()).map_err(e)?;
-        s.player.refresh_current_source();
-        Ok(())
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn set_track_auto_eq_override(st: S<'_>, track_id: TrackId, value: Option<AutoEqOverride>) -> R<()> {
-    let s = st.inner().clone();
-    blocking(move || {
-        s.lib.set_track_auto_eq_override(track_id, value.as_ref()).map_err(e)?;
         s.player.refresh_current_source();
         Ok(())
     })

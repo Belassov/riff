@@ -117,7 +117,7 @@ function Why({ t, q, hidden }: { t: Track | undefined; q: string; hidden: number
   if (!h) return null;
   const at = h.text.toLocaleLowerCase().indexOf(h.token);
   return (
-    <span className="c-why" title={tr(h.field === 'album' ? 'playlist.row.whyAlbum' : 'playlist.row.whyYear')}>
+    <span className="c-why" title={tr(h.field === 'album' ? 'playlist.row.whyAlbum' : h.field === 'year' ? 'playlist.row.whyYear' : 'overlays.details.genre')}>
       {' · '}{at < 0 ? h.text : <>{h.text.slice(0, at)}<mark>{h.text.slice(at, at + h.token.length)}</mark>{h.text.slice(at + h.token.length)}</>}
     </span>
   );

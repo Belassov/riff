@@ -9,7 +9,6 @@ export const common: PartialMessages<typeof En> = {
     albums: pl('{n} álbum', '{n} álbumes'),
     artists: pl('{n} artista', '{n} artistas'),
     playlists: pl('{n} lista', '{n} listas'),
-    files: pl('{n} archivo', '{n} archivos'),
     folders: pl('{n} carpeta', '{n} carpetas'),
   },
   dur: {
@@ -48,7 +47,6 @@ export const common: PartialMessages<typeof En> = {
     undo: 'Deshacer',
     retry: 'Reintentar',
     open: 'Abrir',
-    settings: 'Ajustes',
     configure: 'Ajustes…',
     play: 'Reproducir',
     listen: 'Reproducir',
@@ -61,7 +59,6 @@ export const common: PartialMessages<typeof En> = {
     on: 'Activado',
     off: 'Desactivado',
     loading: 'Cargando…',
-    none: 'Ninguno',
   },
   failure: {
     save: 'No se pudo guardar: {topic}',
@@ -100,7 +97,6 @@ export const common: PartialMessages<typeof En> = {
     recent: 'Lista inteligente · las 300 más nuevas',
     mostPlayed: 'Lista inteligente · estadísticas',
     loved: 'Lista inteligente · ♥',
-    forgotten: 'Lista inteligente · sin reproducir hace tiempo',
   },
   cmd: {
     language: 'Idioma…',

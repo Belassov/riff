@@ -5,9 +5,9 @@
  */
 import { api } from '@/api';
 import type { CrossfeedLevel, ShuffleMode, TrackId } from '@/api/types';
-import { addToPlaylist, createPlaylist, openPlaylist } from '@/actions';
+import { createPlaylist, openPlaylist } from '@/actions';
 import { fmtDate, lower, t } from '@/i18n';
-import { tracksWord } from '@/lib/format';
+import { artistTitle, tracksWord } from '@/lib/format';
 import { getTrack } from '@/store/library';
 import { useHeadphones } from '@/store/headphones';
 import { usePlayer } from '@/store/player';
@@ -47,20 +47,18 @@ export async function saveQueueAsPlaylist() {
   toast(t('listening.toast.playlistCreated', { name: p.name, tracks: tracksWord(queue.length) }), { label: t('common.action.open'), run: () => openPlaylist(p.id) });
 }
 
-/** «Добавить текущий трек в плейлист…»: a small picker (the user's playlists + «Новый плейлист…») in the middle of the window. */
+/** «Добавить текущий трек в плейлист…»: reuses the filterable recent-first playlist picker from ContextMenu. */
 export function addCurrentToPlaylist(anchor?: { x: number; y: number }) {
   const id = currentTrackId();
   const tr = id != null ? getTrack(id) : undefined;
   if (!tr) { toast(t('listening.toast.nothingPlaying')); return; }
-  const normals = usePlaylists.getState().list.filter((p) => p.kind === 'normal');
   useUi.setState({
     menu: {
-      kind: 'custom', x: anchor ? Math.round(anchor.x) : Math.round(window.innerWidth / 2 - 125), y: anchor ? Math.round(anchor.y) : Math.round(window.innerHeight * 0.28),
-      title: `${tr.artist} — ${tr.title}`,
-      items: [
-        ...normals.map((p) => ({ label: p.name, hint: p.trackIds.includes(tr.id) ? '✓' : undefined, run: () => void addToPlaylist(p.id, [tr.id]) })),
-        { label: t('listening.queue.newPlaylist'), run: () => void createPlaylist([tr.id]) },
-      ],
+      kind: 'addToPlaylist',
+      trackIds: [tr.id],
+      x: anchor ? Math.round(anchor.x) : Math.round(window.innerWidth / 2 - 125),
+      y: anchor ? Math.round(anchor.y) : Math.round(window.innerHeight * 0.28),
+      title: artistTitle(tr),
     },
   });
 }

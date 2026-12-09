@@ -112,7 +112,7 @@ export interface Playlist {
   id: PlaylistId;
   name: string;
   kind: PlaylistKind;
-  /** For kind 'auto': built-in rule id ('all' | 'hires' | 'recent' | 'most-played' | 'loved' | 'forgotten') or a smart query. */
+  /** For kind 'auto': built-in rule id ('all' | 'hires' | 'recent' | 'most-played' | 'loved') or a smart query. */
   rule?: string;
   /** For 'normal'. For 'auto' the UI computes contents from the library via the rule. */
   trackIds: TrackId[];
@@ -598,8 +598,6 @@ export interface Backend {
   setLibraryRoots(roots: string[]): Promise<void>;
   /** Incremental rescan (only changed files). full=true re-reads every file. */
   rescan(full?: boolean): Promise<void>;
-  /** Files/folders dropped from Explorer → indexed (if new) → track ids in drop order. */
-  importPaths(paths: string[]): Promise<TrackId[]>;
   getTrackDetails(id: TrackId): Promise<TrackDetails>;
   setLoved(id: TrackId, loved: boolean): Promise<void>;
   /** URL usable in <img src>. size = target px (backend serves a cached thumbnail ≥ size). */
@@ -615,9 +613,8 @@ export interface Backend {
 
   // ---- auto-EQ (per-album tonal balance) ----
   getAlbumAutoEq(albumId: AlbumId): Promise<AlbumAutoEq>;
-  /** null = back to the automatic curve. Applies from the next track on. */
+  /** null = back to the automatic curve. Applies immediately. */
   setAlbumAutoEqOverride(albumId: AlbumId, value: AutoEqOverride | null): Promise<void>;
-  setTrackAutoEqOverride(trackId: TrackId, value: AutoEqOverride | null): Promise<void>;
   setAutoEqSettings(s: AutoEqSettings): Promise<void>;
   /** Rebuild the album curves from stored spectra; full=true re-measures every file (background). */
   recomputeAutoEq(full?: boolean): Promise<void>;
@@ -642,6 +639,8 @@ export interface Backend {
   createSmartPlaylist(name: string, rule: string): Promise<Playlist>;
   /** Replace the rule of a smart playlist (built-in auto playlists are refused). */
   setPlaylistRule(id: PlaylistId, rule: string): Promise<void>;
+  /** Atomically update a smart playlist's name and rule in one transaction. */
+  updateSmartPlaylist(id: PlaylistId, name: string, rule: string): Promise<void>;
   /** Copy of a normal or user smart playlist (items or rule + Auto-EQ preset), placed right below it.
    *  Built-in auto playlists are refused — snapshot them with `createPlaylist(name, resolvedIds)`. */
   duplicatePlaylist(id: PlaylistId, name: string): Promise<Playlist>;

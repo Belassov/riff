@@ -69,6 +69,7 @@ impl Resp {
 }
 
 /// Max of the summed response (dB) of `sections` over the grid; 0 when all are identity.
+#[cfg(test)]
 pub fn max_gain_db(sections: &[Biquad], fs: f64) -> f64 {
     if sections.iter().all(Biquad::is_identity) {
         return 0.0;

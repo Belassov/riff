@@ -36,9 +36,6 @@
 .miss-title{font-size:13.5px;font-weight:600}
 .miss-row .dup-meta{color:var(--mu)}
 
-/* ---- Settings → Библиотека: history + tools ---- */
-.tools-missing{color:var(--tx)}
-
 @media (max-width:680px){
   .dup-row,.dup-same .dup-row{grid-template-columns:76px minmax(0,1fr) 30px}
   .dup-row .dup-badge,.dup-row .dup-meta{display:none}

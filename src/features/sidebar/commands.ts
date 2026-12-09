@@ -22,7 +22,7 @@ function targetId(): string | null {
   return useSettings.getState().view === 'playlist' ? useUi.getState().activePlaylistId : null;
 }
 /** Built-in auto playlists can be neither renamed nor deleted (the context menu doesn't offer it either). */
-const BUILTIN_RULES = new Set(['all', 'hires', 'recent', 'most-played', 'loved', 'forgotten']);
+const BUILTIN_RULES = new Set(['all', 'hires', 'recent', 'most-played', 'loved']);
 const editable = (id: string | null) => { const p = id ? usePlaylists.getState().byId(id) : undefined; return !!p && (p.kind === 'normal' || !BUILTIN_RULES.has(p.rule ?? '')); };
 const noLayer = () => { const u = useUi.getState(); return !u.menu && !u.modal && !u.overlay; };
 

@@ -94,7 +94,6 @@ export function AlbumEqPanel() {
         <span style={{ flex: 1 }} />
         <button className="btn btn-sm" disabled={o?.kind === 'off'} onClick={() => void setAlbumOverride(albumId, { kind: 'off' }).then(() => toast(t('eq.album.toastOff')))}>{t('eq.album.disable')}</button>
       </div>
-      <div className="aeq-hint mono">{t('eq.album.nextTrack')}</div>
     </OverlayFrame>
   );
 }

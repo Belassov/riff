@@ -7,7 +7,6 @@ export const headphones = {
   sec: { title: 'Correction du casque', kw: 'casque écouteurs réponse en fréquence eq autoeq headphones' },
   suggest: {
     text: 'Profil présélectionné. La correction aligne ton casque sur la courbe cible Harman\u00A0: elle adoucit l’agressivité des aigus et le grondement des basses.',
-    enable: 'Activer la correction',
   },
   noProfile: 'Aucun profil sélectionné — cherche ton casque ci-dessous ou importe un fichier.',
   enabled: { label: 'Correction du casque', kw: 'activer désactiver profil autoeq on off enable disable', hint: 'Égalise la réponse en fréquence de ton casque' },
@@ -56,9 +55,7 @@ export const headphones = {
   },
   toast: {
     profile: 'Profil\u00A0: {name} ({source})',
-    loadFailed: 'Impossible de charger le profil\u00A0: {err}',
     imported: 'Profil\u00A0: {name} (importé)',
-    importFailed: 'Impossible d’importer\u00A0: {err}',
     off: 'Correction du casque désactivée',
     abOff: 'A/B\u00A0: sans correction',
     abOn: 'A/B\u00A0: correction {name}',

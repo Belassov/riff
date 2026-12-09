@@ -24,16 +24,10 @@
 @keyframes riffFadeIn{from{opacity:0}to{opacity:1}}
 @keyframes riffPopIn{from{opacity:0;transform:translateY(4px) scale(.96)}to{opacity:1;transform:none}}
 @keyframes riffSlideUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-@keyframes riffSlideRight{from{opacity:0;transform:translateX(-8px)}to{opacity:1;transform:none}}
 @keyframes riffDropPulse{0%,100%{box-shadow:inset 0 0 0 2px var(--tx)}50%{box-shadow:inset 0 0 0 3px var(--tx)}}
 
 /* ---- utilities ---- */
-.press{transition:transform var(--dur-1) var(--ease-out)}
-.press:active{transform:scale(.97)}
 .fade-in{animation:riffFadeIn var(--dur-2) var(--ease-out) both}
-.pop-in{animation:riffPopIn var(--dur-3) var(--ease-out) both}
-.slide-up{animation:riffSlideUp var(--dur-3) var(--ease-out) both}
-.slide-right{animation:riffSlideRight var(--dur-3) var(--ease-out) both}
 
 /* ---- view switch (Плейлисты ↔ Библиотека): the new view enters, the old one is gone instantly ---- */
 .view-enter{animation:riffViewIn var(--dur-4) var(--ease-out) backwards}

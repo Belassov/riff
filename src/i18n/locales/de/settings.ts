@@ -158,7 +158,6 @@ export const settings = {
       hintExclusive: 'Ohne Mixer und ohne Resampling; andere Apps werden stummgeschaltet.',
       ratesLabel: 'Unterstützte Abtastraten',
       ratesKw: 'Abtastrate Frequenz kHz DAC Exklusivmodus sample rate exclusive mode',
-      hintExclusiveRates: 'Ohne Mixer und ohne Resampling; andere Apps werden stummgeschaltet. Raten: {rates} kHz.',
     },
     status: {
       notOpen: 'Gerät nicht geöffnet',

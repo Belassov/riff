@@ -159,7 +159,6 @@ export const settings: PartialMessages<typeof En> = {
       hintExclusive: '不经混音器，不重采样；其他应用将静音。',
       ratesLabel: '支持的采样率',
       ratesKw: '采样率 采样频率 kHz DAC 独占模式 sample rate exclusive mode',
-      hintExclusiveRates: '不经混音器，不重采样；其他应用将静音。采样率：{rates} kHz。',
     },
     status: {
       notOpen: '设备未打开',

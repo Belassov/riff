@@ -8,7 +8,6 @@ export const common = {
     albums: p({ one: '{n} álbum', many: '{n} álbuns', other: '{n} álbuns' }),
     artists: p({ one: '{n} artista', many: '{n} artistas', other: '{n} artistas' }),
     playlists: p({ one: '{n} playlist', many: '{n} playlists', other: '{n} playlists' }),
-    files: p({ one: '{n} arquivo', many: '{n} arquivos', other: '{n} arquivos' }),
     folders: p({ one: '{n} pasta', many: '{n} pastas', other: '{n} pastas' }),
   },
   dur: {
@@ -47,7 +46,6 @@ export const common = {
     undo: 'Desfazer',
     retry: 'Tentar de novo',
     open: 'Abrir',
-    settings: 'Configurações',
     configure: 'Configurações…',
     play: 'Tocar',
     listen: 'Ouvir',
@@ -60,7 +58,6 @@ export const common = {
     on: 'Ativado',
     off: 'Desativado',
     loading: 'Carregando…',
-    none: 'Nenhum',
   },
   failure: {
     save: 'Não foi possível salvar: {topic}',
@@ -99,7 +96,6 @@ export const common = {
     recent: 'Playlist inteligente · 300 mais recentes',
     mostPlayed: 'Playlist inteligente · estatísticas',
     loved: 'Playlist inteligente · ♥',
-    forgotten: 'Playlist inteligente · sem tocar há um tempo',
   },
   cmd: {
     language: 'Idioma…',

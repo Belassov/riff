@@ -14,7 +14,7 @@ const EMPTY: TrackId[] = [];
 const cache = new Map<PlaylistId, { key: string; stamp: string; src: TrackId[] | null; ids: TrackId[] }>();
 
 /** Auto rules whose contents depend on play statistics (re-resolved on `statsVersion` too). */
-const STATS_RULES = new Set(['most-played', 'forgotten']);
+const STATS_RULES = new Set(['most-played']);
 const smartOf = (p: Playlist) => (p.kind === 'auto' ? parseSmartRule(p.rule) : null);
 const usesStats = (p: Playlist) => { if (p.kind !== 'auto') return false; if (STATS_RULES.has(p.rule ?? '')) return true; const r = smartOf(p); return !!r && smartUsesStats(r); };
 

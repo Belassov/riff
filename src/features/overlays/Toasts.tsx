@@ -10,10 +10,11 @@ import { dismissToast, holdToast, releaseToast, useUi, type Toast } from '@/stor
 export function Toasts() {
   const toasts = useUi((s) => s.toasts);
   const mini = useUi((s) => s.mini);
-  if (mini || !toasts.length) return null;
+  const visible = mini ? toasts.filter((t) => t.urgent) : toasts;
+  if (!visible.length) return null;
   return (
-    <div className="toasts" role="status" aria-live="polite">
-      {toasts.map((t) => <ToastItem key={t.id} t={t} />)}
+    <div className={mini ? 'toasts mini-urgent' : 'toasts'} role="status" aria-live="polite">
+      {visible.map((t) => <ToastItem key={t.id} t={t} />)}
     </div>
   );
 }

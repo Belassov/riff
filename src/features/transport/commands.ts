@@ -25,7 +25,8 @@ registerCommands([
   },
   {
     id: 'player.love', title: () => t('player.cmd.love'), group: 'playback', keys: ['L'], keywords: () => t('player.cmd.loveKw'),
-    enabled: () => (usePlayer.getState().trackId ?? -1) >= 0, run: toggleLovedPlaying,
+    enabled: () => { const u = useUi.getState(); return !u.menu && !u.modal && !u.overlay && (usePlayer.getState().trackId ?? -1) >= 0; },
+    run: toggleLovedPlaying,
   },
   { id: 'view.timeRemaining', title: () => t('player.cmd.timeRemaining'), group: 'view', keywords: () => t('player.cmd.timeRemainingKw'), run: toggleRemaining },
 ]);

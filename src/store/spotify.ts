@@ -37,7 +37,6 @@ export const useSpotify = create<SpotifyStore>(() => ({
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const S = useSpotify;
 
-export const isSpotifyId = (id: TrackId) => id < 0;
 /** PlayContext.sourceId of a Spotify list. */
 export const spSourceId = (key: string) => `sp:${key}`;
 

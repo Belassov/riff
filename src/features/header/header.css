@@ -14,7 +14,6 @@
 .hd-search-text{flex:1}
 .hd-search-icon{margin-left:auto}
 .hd-icons{display:flex;align-items:center;gap:2px;margin-left:auto;flex:none}
-.hd-divider{width:1px;height:20px;background:var(--line);margin:0 4px}
 
 /* scan progress */
 .hd-scan{flex:none;font-size:11px;color:var(--mu);white-space:nowrap}

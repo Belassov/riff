@@ -21,7 +21,7 @@ export interface MenuItem {
 
 export interface MenuRequest {
   /** 'custom' = a small static menu given by `items` (e.g. the sidebar «+»). */
-  kind: 'tracks' | 'playlist' | 'album' | 'artist' | 'custom';
+  kind: 'tracks' | 'playlist' | 'album' | 'artist' | 'addToPlaylist' | 'custom';
   x: number; y: number;
   /** kind 'custom': menu title + entries. */
   title?: string;
@@ -37,7 +37,7 @@ export interface MenuRequest {
   fromIndices?: number[];
 }
 
-export interface Toast { id: number; text: string; action?: { label: string; run: () => void }; /** Playing the exit animation. */ leaving?: boolean; }
+export interface Toast { id: number; text: string; action?: { label: string; run: () => void }; /** Critical failure (still shown in mini player). */ urgent?: boolean; /** Playing the exit animation. */ leaving?: boolean; }
 
 export interface ModalRequest {
   kind: 'input' | 'confirm';
@@ -105,9 +105,9 @@ const toastTopic = (t: Pick<Toast, 'text' | 'action'>) => {
   return i > 0 && i <= 28 ? t.text.slice(0, i) : null;
 };
 
-/** `ms` overrides the lifetime (a hint that should stay readable a little longer). */
-export function toast(text: string, action?: Toast['action'], ms?: number) {
-  const t: Toast = { id: ++toastId, text, action };
+/** `ms` overrides the lifetime (a hint that should stay readable a little longer). `urgent` keeps errors visible in mini mode. */
+export function toast(text: string, action?: Toast['action'], ms?: number, urgent?: boolean) {
+  const t: Toast = { id: ++toastId, text, action, ...(urgent ? { urgent: true } : {}) };
   useUi.setState((s) => {
     // A state readout about the same thing («A/B: …», «Таймер сна: …», «Crossfeed: …») replaces the one on screen
     // instead of stacking under it — flipping a switch back and forth used to leave two contradicting toasts.

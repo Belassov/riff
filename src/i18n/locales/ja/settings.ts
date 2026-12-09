@@ -158,7 +158,6 @@ export const settings = {
       hintExclusive: 'ミキサーもリサンプリングも使いません。ほかのアプリの音は消えます。',
       ratesLabel: '対応サンプルレート',
       ratesKw: 'サンプルレート サンプリング周波数 kHz DAC 排他モード sample rate exclusive mode',
-      hintExclusiveRates: 'ミキサーもリサンプリングも使いません。ほかのアプリの音は消えます。対応周波数：{rates} kHz。',
     },
     status: {
       notOpen: 'デバイスが開かれていません',

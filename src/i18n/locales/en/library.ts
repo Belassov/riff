@@ -27,12 +27,11 @@ export const library = {
     disc: 'Disc {n}',
   },
   artistPage: {
-    label: 'Artist',
     moreTitle: 'More: play next, artist radio, add to playlist',
   },
   menu: { goToArtist: 'Go to artist', artistRadio: 'Artist radio' },
   sort: { label: 'Sort albums', button: 'Sort: {by}', artist: 'Artist', year: 'Year', added: 'Recently added', plays: 'Most played', title: 'Title' },
-  cards: { label: 'Album covers', s: 'Small', m: 'Medium', l: 'Large' },
+  cards: { s: 'Small', m: 'Medium', l: 'Large' },
   toast: { artistRadio: 'Artist radio: {artist} · {tracks}', cards: 'Album covers: {size}', sort: 'Albums: {by}' },
   empty: {
     scanning: 'Scanning library',

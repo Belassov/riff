@@ -9,7 +9,6 @@ export const common: PartialMessages<typeof En> = {
     albums: p({ other: '{n} 张专辑' }),
     artists: p({ other: '{n} 位艺人' }),
     playlists: p({ other: '{n} 个播放列表' }),
-    files: p({ other: '{n} 个文件' }),
     folders: p({ other: '{n} 个文件夹' }),
   },
   dur: {
@@ -48,7 +47,6 @@ export const common: PartialMessages<typeof En> = {
     undo: '撤销',
     retry: '重试',
     open: '打开',
-    settings: '设置',
     configure: '设置…',
     play: '播放',
     listen: '播放',
@@ -61,7 +59,6 @@ export const common: PartialMessages<typeof En> = {
     on: '开',
     off: '关',
     loading: '正在加载…',
-    none: '无',
   },
   failure: {
     save: '无法保存：{topic}',
@@ -100,7 +97,6 @@ export const common: PartialMessages<typeof En> = {
     recent: '智能播放列表 · 最新 300 首',
     mostPlayed: '智能播放列表 · 按统计',
     loved: '智能播放列表 · ♥',
-    forgotten: '智能播放列表 · 很久没听',
   },
   cmd: {
     language: '语言…',

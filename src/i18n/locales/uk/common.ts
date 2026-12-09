@@ -8,7 +8,6 @@ export const common: PartialMessages<typeof En> = {
     albums: p({ one: '{n} альбом', few: '{n} альбоми', many: '{n} альбомів', other: '{n} альбому' }),
     artists: p({ one: '{n} виконавець', few: '{n} виконавці', many: '{n} виконавців', other: '{n} виконавця' }),
     playlists: p({ one: '{n} плейлист', few: '{n} плейлисти', many: '{n} плейлистів', other: '{n} плейлиста' }),
-    files: p({ one: '{n} файл', few: '{n} файли', many: '{n} файлів', other: '{n} файла' }),
     folders: p({ one: '{n} тека', few: '{n} теки', many: '{n} тек', other: '{n} теки' }),
   },
   dur: {
@@ -47,7 +46,6 @@ export const common: PartialMessages<typeof En> = {
     undo: 'Скасувати дію',
     retry: 'Повторити',
     open: 'Відкрити',
-    settings: 'Налаштування',
     configure: 'Налаштувати…',
     play: 'Відтворити',
     listen: 'Слухати',
@@ -60,7 +58,6 @@ export const common: PartialMessages<typeof En> = {
     on: 'Увімкнено',
     off: 'Вимкнено',
     loading: 'Завантаження…',
-    none: 'Немає',
   },
   failure: {
     save: 'Не вдалося зберегти: {topic}',
@@ -99,7 +96,6 @@ export const common: PartialMessages<typeof En> = {
     recent: 'Розумний плейлист · 300 найновіших',
     mostPlayed: 'Розумний плейлист · статистика',
     loved: 'Розумний плейлист · ♥',
-    forgotten: 'Розумний плейлист · давно не грав',
   },
   cmd: {
     language: 'Мова…',

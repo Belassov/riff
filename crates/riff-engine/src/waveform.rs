@@ -383,8 +383,14 @@ fn read_full(f: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(got)
 }
 
+/// Upper bound for one ffmpeg waveform slice before killing a stalled child process.
+const FF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+
 /// Decode `[start, start+len)` (or to EOF) with ffmpeg as mono f32 at 8 kHz.
-fn ffmpeg_mono(ff: &Path, path: &Path, start: f64, len: Option<f64>) -> anyhow::Result<Vec<f32>> {
+/// Kills the child process if `cancel()` turns true or `FF_TIMEOUT` elapses.
+fn ffmpeg_mono(ff: &Path, path: &Path, start: f64, len: Option<f64>, cancel: &(dyn Fn() -> bool + Sync)) -> anyhow::Result<Vec<f32>> {
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    check(cancel)?;
     let mut c = Command::new(ff);
     c.args(["-nostdin", "-hide_banner", "-loglevel", "error"]);
     if start > 0.0 {
@@ -402,9 +408,43 @@ fn ffmpeg_mono(ff: &Path, path: &Path, start: f64, len: Option<f64>) -> anyhow::
         c.creation_flags(0x0800_0000);
     }
     let mut child = c.spawn().context("spawn ffmpeg")?;
+    let mut stdout = child.stdout.take().unwrap();
+    let child = parking_lot::Mutex::new(child);
+    let done = AtomicBool::new(false);
+    // 0 = ok, 1 = cancelled, 2 = timed out
+    let abort = AtomicU8::new(0);
     let mut bytes = Vec::new();
-    child.stdout.take().unwrap().read_to_end(&mut bytes)?;
-    let _ = child.wait();
+    let read_res = std::thread::scope(|s| {
+        let child_ref = &child;
+        let done_ref = &done;
+        let abort_ref = &abort;
+        s.spawn(move || {
+            let started = std::time::Instant::now();
+            while !done_ref.load(Ordering::Acquire) {
+                if cancel() {
+                    abort_ref.store(1, Ordering::Release);
+                    let _ = child_ref.lock().kill();
+                    break;
+                }
+                if started.elapsed() >= FF_TIMEOUT {
+                    abort_ref.store(2, Ordering::Release);
+                    let _ = child_ref.lock().kill();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
+        let r = stdout.read_to_end(&mut bytes);
+        done.store(true, Ordering::Release);
+        r
+    });
+    let _ = child.into_inner().wait();
+    match abort.load(Ordering::Acquire) {
+        1 => return Err(PeaksCancelled.into()),
+        2 => return Err(anyhow!("ffmpeg waveform timed out for {}", path.display())),
+        _ => {}
+    }
+    read_res?;
     Ok(bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect())
 }
 
@@ -420,7 +460,8 @@ fn peaks_ffmpeg(path: &Path, start: f64, end: Option<f64>, n: usize, cancel: &(d
     }
     .filter(|d| *d > 0.0);
     let Some(dur) = dur else {
-        let samples = ffmpeg_mono(ff, path, start, None)?;
+        let _slot = Slot::take();
+        let samples = ffmpeg_mono(ff, path, start, None, cancel)?;
         if samples.is_empty() {
             return Err(anyhow!("ffmpeg produced no audio"));
         }
@@ -440,7 +481,7 @@ fn peaks_ffmpeg(path: &Path, start: f64, end: Option<f64>, n: usize, cancel: &(d
                     let _slot = Slot::take(); // also caps the ffmpeg processes alive at once
                     check(cancel)?;
                     let first = (a * FF_RATE as f64).round() as u64;
-                    ffmpeg_mono(ff, path, start + a, len).map(|v| (first, v))
+                    ffmpeg_mono(ff, path, start + a, len, cancel).map(|v| (first, v))
                 })
             })
             .collect();

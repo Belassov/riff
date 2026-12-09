@@ -68,6 +68,17 @@ pub async fn set_playlist_rule(st: S<'_>, id: String, rule: String) -> R<()> {
     .await
 }
 
+#[tauri::command]
+pub async fn update_smart_playlist(st: S<'_>, id: String, name: String, rule: String) -> R<()> {
+    let s = st.inner().clone();
+    blocking(move || {
+        s.lib.update_smart_playlist(&id, &name, &rule).map_err(e)?;
+        s.emit_playlists();
+        Ok(())
+    })
+    .await
+}
+
 /// «Дублировать»: a copy of a normal / smart playlist right below it (name chosen by the UI, in its language).
 #[tauri::command]
 pub async fn duplicate_playlist(st: S<'_>, id: String, name: String) -> R<Playlist> {

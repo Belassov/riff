@@ -26,12 +26,11 @@ export const library = {
     disc: 'ディスク {n}',
   },
   artistPage: {
-    label: 'アーティスト',
     moreTitle: 'その他：次に再生、アーティストラジオ、プレイリストに追加',
   },
   menu: { goToArtist: 'アーティストを開く', artistRadio: 'アーティストラジオ' },
   sort: { label: 'アルバムを並べ替え', button: '並べ替え：{by}', artist: 'アーティスト', year: '年', added: '最近追加した順', plays: 'よく聴く順', title: 'タイトル' },
-  cards: { label: 'アルバムのジャケット', s: '小', m: '中', l: '大' },
+  cards: { s: '小', m: '中', l: '大' },
   toast: { artistRadio: 'アーティストラジオ：{artist} · {tracks}', cards: 'ジャケットのサイズ：{size}', sort: 'アルバムの並べ替え：{by}' },
   empty: {
     scanning: 'ライブラリをスキャン中',

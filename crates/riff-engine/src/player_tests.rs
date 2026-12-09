@@ -1018,7 +1018,7 @@ fn refresh_current_source_applies_new_gain_live() {
     // The user sets an album override: −6 dB at 1 kHz on top.
     let mut bands = [0f32; 10];
     bands[5] = -6.0206;
-    l.src.lock().get_mut(&1).unwrap().auto_eq = Some(AutoEq { bands_db: bands, preamp_db: 0.0 });
+    l.src.lock().get_mut(&1).unwrap().auto_eq = Some(AutoEq { bands_db: bands, preamp_db: 0.0, fixed: false });
     r.p.refresh_current_source();
     r.p.refresh_current_source(); // unchanged → no-op
     r.wait_stopped();
@@ -1847,7 +1847,7 @@ fn render_path_never_allocates() {
         let mut bands = [0f32; 10];
         bands[id as usize] = 6.0;
         bands[9 - id as usize] = -4.0;
-        m.insert(id, TrackSource { path: p, duration: 0.5, rg_track_gain: Some(3.0), auto_eq: Some(AutoEq { bands_db: bands, preamp_db: -1.0 }), ..Default::default() });
+        m.insert(id, TrackSource { path: p, duration: 0.5, rg_track_gain: Some(3.0), auto_eq: Some(AutoEq { bands_db: bands, preamp_db: -1.0, fixed: false }), ..Default::default() });
     }
     let audio = AudioSettings { replay_gain: riff_core::ReplayGainMode::Track, rg_prevent_clip: false, ..Default::default() };
     let r = player_with(m, NullConfig { speed: 1.0, ..Default::default() }, audio);

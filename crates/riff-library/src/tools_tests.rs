@@ -179,6 +179,11 @@ fn smart_playlists_store_rules_and_export_ids() {
     assert_eq!(lib.playlists().unwrap().iter().find(|x| x.id == p.id).unwrap().rule.as_deref(), Some(rule2));
     assert!(lib.set_playlist_tracks(&p.id, &[one]).is_err(), "contents are computed");
 
+    // atomic rename + rule update
+    assert!(lib.update_smart_playlist("all", "X", rule2).is_err());
+    assert!(lib.update_smart_playlist(&normal.id, "X", rule2).is_err());
+    lib.update_smart_playlist(&p.id, "Недослушанное", rule2).unwrap();
+
     // export: the UI passes the resolved ids (the plain export refuses smart rules)
     let out = tmp.path().join("smart.m3u8");
     assert!(lib.export_playlist(&p.id, &out).is_err());

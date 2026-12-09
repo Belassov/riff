@@ -87,16 +87,17 @@ pub struct AppState {
 
 struct Resolver(Arc<Library>, Arc<RwLock<AutoEqSettings>>);
 
-/// Library curve → engine curve. The engine scales every auto-EQ by the strength setting; user
-/// curves (album/track overrides) are meant to play as set, so they are pre-divided by it.
-fn engine_auto_eq(pick: AutoEqPick, strength: f32) -> riff_engine::AutoEq {
-    let (c, k): (AutoEqCurve, f32) = match pick {
-        AutoEqPick::Auto(c) => (c, 1.0),
-        AutoEqPick::User(c) => (c, if strength > 0.01 { 1.0 / strength } else { 1.0 }),
+/// Library curve → engine curve. Automatic curves are scaled by the engine's strength setting;
+/// user overrides (`AutoEqPick::User`) set `fixed: true` so they apply as authored even at strength 0.
+fn engine_auto_eq(pick: AutoEqPick, _strength: f32) -> riff_engine::AutoEq {
+    let (c, fixed): (AutoEqCurve, bool) = match pick {
+        AutoEqPick::Auto(c) => (c, false),
+        AutoEqPick::User(c) => (c, true),
     };
     riff_engine::AutoEq {
-        bands_db: std::array::from_fn(|i| c.bands_db.get(i).copied().unwrap_or(0.0) * k),
-        preamp_db: c.preamp_db * k,
+        bands_db: std::array::from_fn(|i| c.bands_db.get(i).copied().unwrap_or(0.0)),
+        preamp_db: c.preamp_db,
+        fixed,
     }
 }
 

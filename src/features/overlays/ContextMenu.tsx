@@ -272,6 +272,10 @@ export function ContextMenu() {
   // Re-evaluate on playlist/library changes while open (✓ marks, loved state).
   usePlaylists((s) => s.list); useLibrary((s) => s.version);
   if (!req) return null;
+  if (req.kind === 'addToPlaylist') {
+    const picker = addToPlaylistEntry(req.trackIds ?? []);
+    return <MenuPanel key={`addToPlaylist:${req.x}:${req.y}`} x={req.x} y={req.y} title={req.title ?? picker.label} entries={picker.sub ?? []} filter={picker.filter} root />;
+  }
   const built = req.kind === 'custom' ? { title: req.title, entries: (req.items ?? []).map(toEntry) }
     : req.kind === 'tracks' ? trackEntries(req) : req.kind === 'playlist' ? playlistEntries(req) : req.kind === 'artist' ? artistEntries(req) : albumEntries(req);
   if (!built) return null;

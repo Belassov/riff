@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use riff_core::{Track, TrackId};
+use riff_core::Track;
 use riff_spotify::{SpAlbum, SpList, SpPlaylist, SpSearch, SpStatus, Spotify};
 use tauri::{AppHandle, Emitter};
 
@@ -117,16 +117,6 @@ pub async fn spotify_list(key: String, force: bool) -> R<SpList> {
 }
 
 #[tauri::command]
-pub async fn spotify_playlist_tracks(id: String, force: bool) -> R<SpList> {
-    blocking(move |s| s.list(&format!("playlist:{id}"), force)).await
-}
-
-#[tauri::command]
-pub async fn spotify_saved_tracks(force: bool) -> R<SpList> {
-    blocking(move |s| s.list("saved", force)).await
-}
-
-#[tauri::command]
 pub async fn spotify_saved_albums(force: bool) -> R<Vec<SpAlbum>> {
     blocking(move |s| s.saved_albums(force)).await
 }
@@ -134,11 +124,6 @@ pub async fn spotify_saved_albums(force: bool) -> R<Vec<SpAlbum>> {
 #[tauri::command]
 pub async fn spotify_search(query: String) -> R<SpSearch> {
     blocking(move |s| s.search(&query)).await
-}
-
-#[tauri::command]
-pub async fn spotify_tracks(ids: Vec<TrackId>) -> R<Vec<Track>> {
-    blocking(move |s| Ok(s.tracks(&ids))).await
 }
 
 /// Every Spotify track seen so far (the UI merges them so restored queues/sessions render).

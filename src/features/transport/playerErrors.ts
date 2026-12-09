@@ -84,7 +84,7 @@ function fileToast(kind: PlayerErrorKind, s: PlayerState) {
   // A file that is gone cannot be shown in Explorer: offer the tool that lists (and cleans up) every missing file.
   const action = kind === 'fileNotFound' ? { label: t('player.errors.missingFiles'), run: openMissingFiles }
     : path && kind !== 'network' ? { label: t('player.errors.reveal'), run: () => void api.revealInExplorer(path) } : undefined;
-  toast(name ? `${what}: ${name}` : what, action);
+  toast(name ? `${what}: ${name}` : what, action, undefined, true);
 }
 
 function onFileError(kind: PlayerErrorKind, s: PlayerState) {
@@ -100,7 +100,7 @@ function onFileError(kind: PlayerErrorKind, s: PlayerState) {
     const n = burstCount - 1; burstCount = 0;
     if (n <= 0) return;
     toast(t(burstKind === 'fileNotFound' ? 'player.errors.skippedNotFound' : 'player.errors.skippedOpen', { n }),
-      burstKind === 'fileNotFound' ? { label: t('player.errors.missingFiles'), run: openMissingFiles } : undefined);
+      burstKind === 'fileNotFound' ? { label: t('player.errors.missingFiles'), run: openMissingFiles } : undefined, undefined, true);
   }, 1500);
 }
 
@@ -111,7 +111,7 @@ function onDeviceError(kind: DeviceKind, s: PlayerState) {
     const cur = usePlayer.getState();
     if (!cur.lastError || (cur.status === 'playing' && !!cur.output)) return; // recovered meanwhile
     useDeviceError.setState({ error });
-    if (useUi.getState().mini || !document.querySelector('.tr')) toast(error.text, { label: t('player.errorBar.soundSettings'), run: () => openSettings('sound') });
+    if (useUi.getState().mini || !document.querySelector('.tr')) toast(error.text, { label: t('player.errorBar.soundSettings'), run: () => openSettings('sound') }, undefined, true);
   };
   clearTimeout(deviceTimer);
   // The engine retries a lost device by itself (up to ~4 s): don't flash a bar for a hiccup.

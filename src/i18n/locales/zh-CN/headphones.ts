@@ -8,7 +8,6 @@ export const headphones: PartialMessages<typeof En> = {
   sec: { title: '耳机校正', kw: '耳机 频率响应 校正 headphones frequency response eq autoeq' },
   suggest: {
     text: '已预选配置文件。校正会将耳机调整到 Harman 目标曲线：抑制高频刺耳和低频轰头。',
-    enable: '开启校正',
   },
   noProfile: '尚未选择配置文件，请在下方查找你的耳机或导入文件。',
   enabled: { label: '耳机校正', kw: '开 关 启用 禁用 配置文件 on off enable disable profile autoeq', hint: '校正耳机的频率响应' },
@@ -57,9 +56,7 @@ export const headphones: PartialMessages<typeof En> = {
   },
   toast: {
     profile: '配置文件：{name}（{source}）',
-    loadFailed: '无法加载配置文件：{err}',
     imported: '配置文件：{name}（已导入）',
-    importFailed: '无法导入：{err}',
     off: '耳机校正已关闭',
     abOff: 'A/B：无校正',
     abOn: 'A/B：校正 {name}',

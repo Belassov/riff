@@ -159,7 +159,6 @@ export const settings: PartialMessages<typeof En> = {
       hintExclusive: 'Sin mezclador ni remuestreo; las demás aplicaciones se silencian.',
       ratesLabel: 'Frecuencias de muestreo compatibles',
       ratesKw: 'frecuencia muestreo kHz DAC modo exclusivo sample rate exclusive mode',
-      hintExclusiveRates: 'Sin mezclador ni remuestreo; las demás aplicaciones se silencian. Frecuencias: {rates} kHz.',
     },
     status: {
       notOpen: 'Dispositivo sin abrir',

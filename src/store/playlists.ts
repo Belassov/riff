@@ -116,7 +116,6 @@ export function topBy(ids: TrackId[], score: (id: TrackId) => number, k: number)
   return pick.slice(0, k).map((i) => ids[i]);
 }
 
-const DAY = 86400_000;
 /** Resolve the track ids of any playlist (auto playlists are computed from the library). */
 export function resolvePlaylistIds(p: Playlist): TrackId[] {
   if (p.kind === 'normal') return p.trackIds;
@@ -129,7 +128,6 @@ export function resolvePlaylistIds(p: Playlist): TrackId[] {
     case 'recent': return topBy(allIds, (id) => T(id).addedAt, 300);
     case 'most-played': return topBy(allIds, (id) => T(id).playCount, 200);
     case 'loved': return allIds.filter((id) => T(id).loved);
-    case 'forgotten': { const old = Date.now() - 90 * DAY; return allIds.filter((id) => { const t = T(id); return t.playCount > 2 && (t.lastPlayed ?? 0) < old; }); }
     default: {
       // user-defined smart playlist: `smart:<json>` (rule builder, src/features/smart)
       const rule = parseSmartRule(p.rule);
@@ -140,7 +138,7 @@ export function resolvePlaylistIds(p: Playlist): TrackId[] {
 
 const AUTO_KIND: Record<string, Key> = {
   all: 'common.autoKind.all', hires: 'common.autoKind.hires', recent: 'common.autoKind.recent',
-  'most-played': 'common.autoKind.mostPlayed', loved: 'common.autoKind.loved', forgotten: 'common.autoKind.forgotten',
+  'most-played': 'common.autoKind.mostPlayed', loved: 'common.autoKind.loved',
 };
 /** Header line of an auto playlist («Умный плейлист · ♥»); null for a rule without one (smart playlists). */
 export const autoKindLabel = (rule: string | null | undefined): string | null => (rule && AUTO_KIND[rule] ? t(AUTO_KIND[rule]) : null);

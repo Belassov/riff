@@ -167,6 +167,7 @@ pub struct FilterBank<const N: usize> {
 }
 
 /// The 10-band graphic EQ bank (user EQ, per-track auto-EQ).
+#[cfg(test)]
 pub type EqBank = FilterBank<10>;
 
 impl<const N: usize> Default for FilterBank<N> {

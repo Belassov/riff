@@ -1028,7 +1028,10 @@ impl Ctl {
     }
 
     fn auto_of<'a>(&self, src: &'a TrackSource) -> Option<(&'a AutoEq, f32)> {
-        src.auto_eq.as_ref().filter(|_| self.auto_on && self.auto_strength > 0.0).map(|a| (a, self.auto_strength))
+        src.auto_eq
+            .as_ref()
+            .filter(|a| self.auto_on && (a.fixed || self.auto_strength > 0.0))
+            .map(|a| (a, if a.fixed { 1.0 } else { self.auto_strength }))
     }
 
     /// Auto-EQ bank + combined headroom for `src` at the current device rate.

@@ -370,7 +370,6 @@ export function createMockBackend(): Backend {
     // Like the real backend: changing roots restarts the watcher and starts an incremental scan.
     setLibraryRoots: async (roots) => { lib.roots = roots; void scan(); },
     rescan: async () => scan(),
-    importPaths: async () => [],
     getTrackDetails: async (id) => { const t = byId.get(id)!; return { track: t, tags: { ARTIST: [t.artist], TITLE: [t.title], ALBUM: [t.album], DATE: [String(t.year ?? '')] }, fileSize: 31_457_280, modifiedAt: Date.now() }; },
     setLoved: async (id, loved) => { const t = byId.get(id)!; t.loved = loved; emit('library:patch', { tracks: [structuredClone(t)] }); },
     setCustomCovers: ok,
@@ -387,7 +386,6 @@ export function createMockBackend(): Backend {
     getAnalyzeProgress: async () => analyze,
     getAlbumAutoEq: async (albumId) => mockAlbumAutoEq(albumId, lib.albums.find((a) => a.id === albumId)?.trackIds.length ?? 0, eqOverrides.get(albumId) ?? null, autoEq.strength),
     setAlbumAutoEqOverride: async (albumId, value) => { if (value) eqOverrides.set(albumId, value); else eqOverrides.delete(albumId); },
-    setTrackAutoEqOverride: ok,
     setAutoEqSettings: async (s) => { autoEq = { ...s }; },
     recomputeAutoEq: async (fullPass) => {
       analyze = { ...analyze, running: true, phase: 'curves' }; emit('library:analyze', analyze);

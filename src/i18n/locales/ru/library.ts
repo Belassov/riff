@@ -26,12 +26,11 @@ export const library: typeof En = {
     disc: 'Диск {n}',
   },
   artistPage: {
-    label: 'Исполнитель',
     moreTitle: 'Ещё: играть следующим, радио по исполнителю, добавить в плейлист',
   },
   menu: { goToArtist: 'Перейти к исполнителю', artistRadio: 'Радио по исполнителю' },
   sort: { label: 'Сортировка альбомов', button: 'Сортировка: {by}', artist: 'Исполнитель', year: 'Год', added: 'Недавно добавленные', plays: 'Часто слушаю', title: 'Название' },
-  cards: { label: 'Обложки альбомов', s: 'Мелкие', m: 'Средние', l: 'Крупные' },
+  cards: { s: 'Мелкие', m: 'Средние', l: 'Крупные' },
   toast: { artistRadio: 'Радио: {artist} · {tracks}', cards: 'Обложки альбомов: {size}', sort: 'Альбомы: {by}' },
   empty: {
     scanning: 'Сканирую библиотеку',

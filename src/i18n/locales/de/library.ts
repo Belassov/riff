@@ -26,12 +26,11 @@ export const library = {
     disc: 'CD {n}',
   },
   artistPage: {
-    label: 'Interpret',
     moreTitle: 'Mehr: als Nächstes abspielen, Interpretenradio, zu Playlist hinzufügen',
   },
   menu: { goToArtist: 'Interpret aufrufen', artistRadio: 'Interpretenradio' },
   sort: { label: 'Alben sortieren', button: 'Sortierung: {by}', artist: 'Interpret', year: 'Jahr', added: 'Zuletzt hinzugefügt', plays: 'Am häufigsten gespielt', title: 'Titel' },
-  cards: { label: 'Albumcover', s: 'Klein', m: 'Mittel', l: 'Groß' },
+  cards: { s: 'Klein', m: 'Mittel', l: 'Groß' },
   toast: { artistRadio: 'Interpretenradio: {artist} · {tracks}', cards: 'Albumcover: {size}', sort: 'Alben: {by}' },
   empty: {
     scanning: 'Bibliothek wird eingelesen',

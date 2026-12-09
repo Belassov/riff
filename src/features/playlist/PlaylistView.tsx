@@ -32,7 +32,7 @@ import { listMeta, metaLine, usePlaylistIds } from './data';
 import { finder, getActiveList, sorter } from './trackList';
 import { TrackTable, type TableCols } from './TrackTable';
 import { useColumnFit } from './columnFit';
-import { HIDE_ALBUM, HIDE_YEAR } from './filterWhy';
+import { HIDE_ALBUM, HIDE_GENRE, HIDE_YEAR } from './filterWhy';
 import { SelSummary, useSelSummary } from './selSummary';
 import { LibraryEmpty, useLibraryIsEmpty } from '@/features/library/LibraryEmpty';
 import './playlist.css';
@@ -158,7 +158,7 @@ function PlaylistPane({ p }: { p: Playlist }) {
   const headRef = useRef<HTMLDivElement>(null);
   const onCompact = useFoldingHeader(rootRef, headRef);
   // filter hits through columns that are not on screen explain themselves (rows.tsx `Why`)
-  const hiddenCols = (cols.album ? 0 : HIDE_ALBUM) | (cols.year ? 0 : HIDE_YEAR);
+  const hiddenCols = (cols.album ? 0 : HIDE_ALBUM) | (cols.year ? 0 : HIDE_YEAR) | HIDE_GENRE;
 
   return (
     <div className="pl-view pl-fold" ref={rootRef}>

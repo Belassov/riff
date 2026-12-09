@@ -15,7 +15,7 @@ export interface MockToolsCtx {
   setPlaylists(next: Playlist[]): void;
 }
 
-type ToolMethods = Pick<Backend, 'historyStats' | 'setHistoryEnabled' | 'clearHistory' | 'findDuplicates' | 'removeMissingTracks' | 'createSmartPlaylist' | 'setPlaylistRule' | 'duplicatePlaylist' | 'freezePlaylist' | 'unfreezePlaylist'>;
+type ToolMethods = Pick<Backend, 'historyStats' | 'setHistoryEnabled' | 'clearHistory' | 'findDuplicates' | 'removeMissingTracks' | 'createSmartPlaylist' | 'setPlaylistRule' | 'updateSmartPlaylist' | 'duplicatePlaylist' | 'freezePlaylist' | 'unfreezePlaylist'>;
 
 const DAY = 86400_000;
 const isHiRes = (t: Track) => t.codec.startsWith('DSD') || ((t.bitDepth ?? 0) > 16 && t.sampleRate > 88000);
@@ -160,6 +160,11 @@ export function createMockTools(ctx: MockToolsCtx): ToolMethods & { /** A track 
       const p = ctx.getPlaylists().find((x) => x.id === id);
       if (!p || p.kind !== 'auto' || !p.rule?.startsWith('smart:')) throw new Error(`not a smart playlist: ${id}`);
       ctx.setPlaylists(ctx.getPlaylists().map((x) => (x.id === id ? { ...x, rule } : x)));
+    },
+    updateSmartPlaylist: async (id, name, rule) => {
+      const p = ctx.getPlaylists().find((x) => x.id === id);
+      if (!p || p.kind !== 'auto' || !p.rule?.startsWith('smart:')) throw new Error(`not a smart playlist: ${id}`);
+      ctx.setPlaylists(ctx.getPlaylists().map((x) => (x.id === id ? { ...x, name, rule } : x)));
     },
     duplicatePlaylist: async (id, name) => {
       const list = ctx.getPlaylists(); const at = list.findIndex((x) => x.id === id); const src = list[at];

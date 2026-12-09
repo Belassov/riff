@@ -158,7 +158,6 @@ export const settings = {
       hintExclusive: 'Sans mélangeur ni rééchantillonnage\u00A0; les autres applications sont coupées.',
       ratesLabel: 'Fréquences d’échantillonnage prises en charge',
       ratesKw: 'fréquence échantillonnage kHz DAC mode exclusif sample rate exclusive mode',
-      hintExclusiveRates: 'Sans mélangeur ni rééchantillonnage\u00A0; les autres applications sont coupées. Fréquences\u00A0: {rates} kHz.',
     },
     status: {
       notOpen: 'Périphérique non ouvert',

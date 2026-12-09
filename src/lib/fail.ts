@@ -7,5 +7,5 @@ export function reportFailure(topic: Key, error: unknown, retry?: () => void | P
   toast(t(`common.failure.${kind}`, { topic: t(topic) }), retry && {
     label: t('common.action.retry'),
     run: () => { void Promise.resolve().then(retry).catch((err) => reportFailure(topic, err, retry, kind)); },
-  });
+  }, undefined, true);
 }
