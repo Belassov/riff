@@ -12,7 +12,7 @@ export function ZoomRow() {
   const zoom = useSettings((s) => s.uiZoom);
   const available = useZoom((s) => s.available);
   return (
-    <section className="drawer-sec" style={{ gap: 10 }}>
+    <section className="drawer-sec" data-drawer-target="zoom">
       <div className="label">{t('overlays.zoom.title')}</div>
       <Segment label={t('overlays.zoom.label')} value={String(clampZoom(zoom))} options={OPTIONS} onChange={(v) => setZoom(Number(v))} disabled={available !== true} />
       <div className="drawer-note">

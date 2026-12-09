@@ -14,6 +14,7 @@ export const headphones: PartialMessages<typeof En> = {
   strength: { label: '校正强度', kw: '强度 百分比 strength percent amount' },
   bass: { label: '保留低频', kw: '低频 低音 bass low frequencies', hint: '100% 将保持耳机原有的低频' },
   crossfeed: {
+    title: '交叉馈送 (Crossfeed)',
     secKw: '串扰 立体声 声场 耳机 crossfeed bs2b stereo soundstage headphones',
     rowKw: '关 轻 中 强 off light medium strong',
     hint: '就像听音箱一样：每只耳朵会听到一点另一声道的声音。响度和声场中央不会改变。',
@@ -24,6 +25,8 @@ export const headphones: PartialMessages<typeof En> = {
     filters: '滤波器',
   },
   ab: {
+    rowLabel: 'A/B 对比',
+    rowKw: 'ab 对比 旁路 无校正',
     unknown: '无法确认 A/B 对比状态',
     title: '对比开启与关闭校正的效果 (Ctrl B)。按住可临时对比',
     unavailable: '开启校正后才能使用 A/B 对比',
@@ -32,6 +35,8 @@ export const headphones: PartialMessages<typeof En> = {
     hint: '单击切换，按住可临时对比 · {key}',
   },
   graph: {
+    rowLabel: '频响曲线图',
+    rowKw: '频响 曲线 图表 哈曼 目标',
     aria: '频率响应：耳机、目标和校正',
     headphones: '耳机',
     target: '目标',

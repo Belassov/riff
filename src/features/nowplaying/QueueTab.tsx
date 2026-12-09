@@ -15,7 +15,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useShallow } from 'zustand/react/shallow';
 import { api } from '@/api';
 import { UP_NEXT_QUEUE_MAX, type QueueGap, type QueueKey, type TrackId } from '@/api/types';
-import { openAlbum } from '@/actions';
+import { enqueue, openAlbum, openArtist, playNext, toggleLoved } from '@/actions';
 import { runCommand } from '@/commands/registry';
 import { Icon } from '@/components/Icon';
 import { useT } from '@/i18n';
@@ -194,17 +194,26 @@ export function QueueTab({ queue }: { queue: TrackId[] }) {
     const trk = getTrack(id);
     // Keyboard-opened menus have no pointer position: anchor them to the row.
     const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : (() => { const r = listRef.current!.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + i * QROW_H + QROW_H - 6) }; })();
+    const local = !!trk && trk.id >= 0;
     useUi.setState({ menu: {
       kind: 'custom', ...at, title: trk ? artistTitle(trk) : t('player.queue.title'),
       items: [
         { label: t('player.queue.playNow'), hint: 'Enter', run: () => void playQueueItem(key) },
         ...(i > 0 ? [{ label: t('player.queue.toFront'), run: () => void moveQueueItem(key, 'front') }] : []),
-        { label: t('player.queue.remove'), hint: 'Del', run: () => void removeQueueItem(key) },
-        ...(trk && trk.albumId > 0 ? [{ label: t('player.queue.goAlbum'), run: () => openAlbum(trk.albumId) }] : []),
-        ...(trk ? [{ label: t('player.queue.properties'), run: () => useUi.setState({ detailsTrackId: trk.id, overlay: 'details' }) }] : []),
+        { label: t('player.queue.remove'), hint: 'Del', tone: 'accent', run: () => void removeQueueItem(key) },
+        ...(trk ? [
+          { t: 'sep' as const },
+          ...(local ? [{ addToPlaylist: [trk.id] }] : []),
+          ...(trk.albumId > 0 ? [{ label: t('player.queue.goAlbum'), run: () => openAlbum(trk.albumId) }] : []),
+          ...(local && trk.artist.trim() ? [{ label: t('playlist.menu.goToArtist'), run: () => { openArtist(trk.artist); } }] : []),
+          ...(local ? [{ label: trk.loved ? t('overlays.menu.unlove') : t('overlays.menu.love'), mark: trk.loved ? '♥' : undefined, run: () => void toggleLoved(trk.id) }] : []),
+          { label: t('player.queue.properties'), run: () => useUi.setState({ detailsTrackId: trk.id, overlay: 'details' }) },
+          ...(local && trk.path ? [{ label: t('overlays.menu.reveal'), run: () => void api.revealInExplorer(trk.path) }] : []),
+        ] : []),
+        { t: 'sep' },
         { label: t('player.queue.saveAsPlaylist'), run: () => runCommand('queue.saveAsPlaylist') },
         ...(canShuffleQueue(queue) ? [{ label: t('player.queue.shuffle'), run: () => runCommand('queue.shuffle') }] : []),
-        { label: t('player.queue.clear'), run: () => void clearQueue() },
+        { label: t('player.queue.clear'), tone: 'accent', run: () => void clearQueue() },
       ],
     } });
   };
@@ -286,8 +295,29 @@ const UpNextRow = memo(function UpNextRow({ trackId, index }: { trackId: TrackId
   const t = useT();
   const trk = useLibrary((s) => s.tracks.get(trackId));
   const play = () => void api.playUpNext(index, trackId);
+  const onMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const local = !!trk && trk.id >= 0;
+    useUi.setState({ menu: {
+      kind: 'custom', x: e.clientX, y: e.clientY, title: trk ? artistTitle(trk) : t('player.mini.next'),
+      items: [
+        { label: t('player.queue.playNow'), run: play },
+        { label: t('overlays.menu.playNext'), run: () => void playNext([trackId]) },
+        { label: t('overlays.menu.enqueue'), run: () => void enqueue([trackId]) },
+        ...(local ? [{ addToPlaylist: [trackId] }] : []),
+        ...(trk ? [
+          { t: 'sep' as const },
+          ...(trk.albumId > 0 ? [{ label: t('player.queue.goAlbum'), run: () => openAlbum(trk.albumId) }] : []),
+          ...(local && trk.artist.trim() ? [{ label: t('playlist.menu.goToArtist'), run: () => { openArtist(trk.artist); } }] : []),
+          ...(local ? [{ label: trk.loved ? t('overlays.menu.unlove') : t('overlays.menu.love'), mark: trk.loved ? '♥' : undefined, run: () => void toggleLoved(trk.id) }] : []),
+          { label: t('player.queue.properties'), run: () => useUi.setState({ detailsTrackId: trk.id, overlay: 'details' }) },
+          ...(local && trk.path ? [{ label: t('overlays.menu.reveal'), run: () => void api.revealInExplorer(trk.path) }] : []),
+        ] : []),
+      ],
+    } });
+  };
   return (
-    <div className="np-nrow" data-upnext={index} onDoubleClick={play} title={t('player.queue.upNextTip')}>
+    <div className="np-nrow" data-upnext={index} onDoubleClick={play} onContextMenu={onMenu} title={t('player.queue.upNextTip')}>
       <div className="ellipsis"><Unplayable id={trackId} missing={trk?.missing} />{trk ? artistTitle(trk) : '—'}</div>
       <span className="mono">{trk ? formatTime(trk.duration) : ''}</span>
     </div>

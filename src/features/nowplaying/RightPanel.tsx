@@ -2,7 +2,7 @@
  * Right panel «Сейчас играет» (DESIGN_BRIEF §3.6): cover · title / artist — album / tech line ·
  * spectrum + stereo VU (72 px) · queue count and duration / equalizer tabs · tab content (scroll).
  */
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { goToPlaying, openAlbum, openArtist } from '@/actions';
 import { LoveButton } from '@/features/transport/LoveButton';
@@ -13,7 +13,7 @@ import { formatTech } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
-import { openOverlay } from '@/store/ui';
+import { openOverlay, useUi } from '@/store/ui';
 import { openNpFull } from '@/features/nowplaying-full/store';
 import { EqTab } from './EqTab';
 import { QueueTab } from './QueueTab';
@@ -78,6 +78,8 @@ const NowPlayingInfo = memo(function NowPlayingInfo() {
   const coverSize = useSettings((s) => s.panels.cover === 'big' ? Math.floor((s.rightWidth - 32) / 16) * 16 : 96);
   const trackId = usePlayer((s) => s.trackId);
   const t = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
+  const clickTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(clickTimer.current), []);
   if (!t) {
     return (
       <div className="np-info" data-cover={cover}>
@@ -89,10 +91,23 @@ const NowPlayingInfo = memo(function NowPlayingInfo() {
       </div>
     );
   }
+  const onCoverClick = () => {
+    clearTimeout(clickTimer.current);
+    clickTimer.current = setTimeout(() => { clickTimer.current = undefined; goToPlaying(); }, 220);
+  };
+  const onCoverDbl = () => {
+    clearTimeout(clickTimer.current);
+    clickTimer.current = undefined;
+    openNpFull();
+  };
+  const onTrackMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    useUi.setState({ menu: { kind: 'tracks', trackIds: [t.id], x: e.clientX, y: e.clientY } });
+  };
   return (
-    <div className="np-info" data-cover={cover}>
+    <div className="np-info" data-cover={cover} onContextMenu={onTrackMenu}>
       {cover !== 'off' && (
-        <button key={t.coverKey ?? `ph:${t.albumId}`} className="np-cover" title={tt('player.transport.coverTip')} onClick={goToPlaying} onDoubleClick={openNpFull}>
+        <button key={t.coverKey ?? `ph:${t.albumId}`} className="np-cover" title={tt('player.transport.coverTip')} onClick={onCoverClick} onDoubleClick={onCoverDbl}>
           <Cover fluid coverKey={t.coverKey} size={coverSize} artist={t.artist} album={t.album} year={t.year} />
         </button>
       )}

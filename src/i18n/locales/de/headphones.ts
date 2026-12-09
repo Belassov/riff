@@ -13,6 +13,7 @@ export const headphones = {
   strength: { label: 'Stärke der Korrektur', kw: 'stärke prozent intensität strength percent amount' },
   bass: { label: 'Bass beibehalten', kw: 'bass tiefe frequenzen low frequencies', hint: '100 % lässt den Bass der Kopfhörer unverändert' },
   crossfeed: {
+    title: 'Crossfeed',
     secKw: 'crossfeed bs2b stereo bühne kopfhörer soundstage headphones',
     rowKw: 'aus leicht mittel stark off light medium strong',
     hint: 'Wie bei Lautsprechern: Jedes Ohr hört etwas vom anderen Kanal. Lautstärke und Bühnenmitte ändern sich nicht.',
@@ -23,6 +24,8 @@ export const headphones = {
     filters: 'Filter',
   },
   ab: {
+    rowLabel: 'A/B-Vergleich',
+    rowKw: 'ab bypass vergleich ohne korrektur',
     unknown: 'Der A/B-Status konnte nicht bestätigt werden',
     title: 'Mit und ohne Korrektur vergleichen (Strg B). Gedrückt halten, um zu vergleichen',
     unavailable: 'A/B ist verfügbar, wenn die Korrektur eingeschaltet ist',
@@ -31,6 +34,8 @@ export const headphones = {
     hint: 'Klicken zum Umschalten, gedrückt halten zum Vergleichen · {key}',
   },
   graph: {
+    rowLabel: 'Frequenzgang-Diagramm',
+    rowKw: 'diagramm kurve frequenzgang harman ziel',
     aria: 'Frequenzgang: Kopfhörer, Ziel und Korrektur',
     headphones: 'Kopfhörer',
     target: 'Ziel',

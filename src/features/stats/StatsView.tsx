@@ -13,6 +13,7 @@ import { api } from '@/api';
 import type { HistoryStats, StatsEntry, StatsRange } from '@/api/types';
 import { openAlbum, playTracks } from '@/actions';
 import { Cover } from '@/components/Cover';
+import { Icon } from '@/components/Icon';
 import { Segment } from '@/features/overlays/shared';
 import { fmtDate, fmtNum, t, useT } from '@/i18n';
 import { tn } from '@/i18n/nodes';
@@ -90,7 +91,12 @@ export function StatsView() {
     <div className="st" data-loading={loading || undefined}>
       <div className="st-head">
         <div className="st-head-l">
-          <span className="label">{t('stats.label')}</span>
+          <div className="st-head-top">
+            <button className="btn btn-sm st-back" onClick={() => useSettings.getState().set({ view: 'playlist' })} title={t('common.action.back')}>
+              <Icon name="chevronLeft" size={14} />{t('header.tabs.playlists')}
+            </button>
+            <span className="label">{t('stats.label')}</span>
+          </div>
           <h1 className="h1 st-h1">{t('stats.title')}</h1>
           <div className="st-meta">{since ? t('stats.since', { date: since }) : t('stats.historyTitle')}</div>
         </div>
@@ -242,6 +248,7 @@ const TopList = memo(function TopList({ kind, title, items, approx }: { kind: Ki
             onContextMenu={(ev) => {
               if (kind === 'track' && e.trackId != null) { ev.preventDefault(); useUi.setState({ menu: { kind: 'tracks', trackIds: [e.trackId], x: ev.clientX, y: ev.clientY } }); }
               else if (kind === 'album' && e.albumId != null && useLibrary.getState().albums.has(e.albumId)) { ev.preventDefault(); useUi.setState({ menu: { kind: 'album', albumId: e.albumId, x: ev.clientX, y: ev.clientY } }); }
+              else if (kind === 'artist' && useLibrary.getState().artists.some((a) => a.name === e.title)) { ev.preventDefault(); useUi.setState({ menu: { kind: 'artist', artist: e.title, x: ev.clientX, y: ev.clientY } }); }
             }}>
             <span className="st-rank mono">{i + 1}</span>
             <Cover className="st-cover" coverKey={e.coverKey} size={36} album={kind === 'artist' ? '' : kind === 'album' ? e.title : e.subtitle} artist={kind === 'artist' ? e.title : e.subtitle} />
@@ -340,7 +347,8 @@ const Fresh = memo(function Fresh({ stats }: { stats: HistoryStats }) {
           {stats.newAlbumList.length > 0 && (
             <div className="st-fresh">
               {stats.newAlbumList.map((e) => (
-                <button key={e.albumId ?? e.title} className="st-fresh-item" title={`${e.title} — ${e.subtitle}`} onClick={() => openEntry('album', e, [])}>
+                <button key={e.albumId ?? e.title} className="st-fresh-item" title={`${e.title} — ${e.subtitle}`} onClick={() => openEntry('album', e, [])}
+                  onContextMenu={(ev) => { if (e.albumId != null && useLibrary.getState().albums.has(e.albumId)) { ev.preventDefault(); useUi.setState({ menu: { kind: 'album', albumId: e.albumId, x: ev.clientX, y: ev.clientY } }); } }}>
                   <Cover className="st-fresh-cover" coverKey={e.coverKey} size={96} album={e.title} artist={e.subtitle} fluid />
                   <span className="st-title ellipsis">{e.title}</span>
                   <span className="st-subtitle ellipsis">{e.subtitle}</span>

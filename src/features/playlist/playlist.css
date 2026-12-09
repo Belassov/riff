@@ -14,7 +14,7 @@
 .pl-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .pl-actions .btn:disabled{opacity:.5;cursor:default;filter:none}
 .pl-shuffle{padding:0 12px}
-.pl-goto{width:36px;padding:0;justify-content:center}
+.pl-goto,.pl-more{width:36px;padding:0;justify-content:center}
 .pl-found{color:var(--tx)}
 .pl-filter{width:216px}
 /* «подсветка» toggle inside the filter field (mark matches instead of hiding the rest) */
@@ -26,7 +26,10 @@
 
 /* ---- chips (<760px) ---- */
 .pl-chips{display:flex;gap:6px;overflow-x:auto;padding:10px 16px;border-bottom:1px solid var(--line);flex:none;scrollbar-width:thin;scrollbar-color:var(--mu) var(--bg)}
-.pl-chip{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;height:30px;padding:0 12px;border:1px solid var(--line2);background:transparent;color:var(--tx);border-radius:var(--r);font-size:12.5px;font-weight:600;white-space:nowrap;transition:background-color var(--dur-2) var(--ease-out),color var(--dur-2) var(--ease-out),transform var(--dur-1) var(--ease-out)}
+.pl-chip{flex:none;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;height:30px;padding:0 12px;border:1px solid var(--line2);background:transparent;color:var(--tx);border-radius:var(--r);font-size:12.5px;font-weight:600;white-space:nowrap;transition:background-color var(--dur-2) var(--ease-out),color var(--dur-2) var(--ease-out),transform var(--dur-1) var(--ease-out)}
+.pl-chip .bars{color:var(--acc-fg)}
+.pl-chip.on .bars{color:inherit}
+.pl-chip-add{width:30px;padding:0;justify-content:center}
 .pl-chip:active{transform:scale(.97)}
 .pl-chip.on{background:var(--acc);color:var(--acc-ink)}
 .pl-chip.on:focus-visible{outline-color:var(--acc-ink);outline-offset:-4px}
@@ -131,7 +134,7 @@
   .pl-h1{margin:0;font-size:20px;line-height:24px;display:block;white-space:nowrap;text-overflow:ellipsis}
   .pl-actions{flex:none;flex-wrap:nowrap;gap:6px}
   .pl-actions .btn{height:32px}
-  .pl-play,.pl-shuffle,.pl-goto{width:32px;padding:0;justify-content:center;gap:0}
+  .pl-play,.pl-shuffle,.pl-goto,.pl-more{width:32px;padding:0;justify-content:center;gap:0}
   .pl-play>span,.pl-shuffle>span{display:none}
   /* the filter folds to its icon; it opens while focused or while it holds text */
   .pl-filter{width:32px;height:32px;padding:0 8px;overflow:hidden;cursor:pointer;transition:width var(--dur-2) var(--ease-out)}
@@ -149,7 +152,7 @@
 .pl-head[data-compact] .pl-h1{margin:0;font-size:20px;line-height:24px;display:block;white-space:nowrap;text-overflow:ellipsis}
 .pl-head[data-compact] .pl-actions{flex:none;flex-wrap:nowrap;gap:6px}
 .pl-head[data-compact] .pl-actions .btn{height:32px}
-.pl-head[data-compact] :is(.pl-play,.pl-shuffle,.pl-goto){width:32px;min-width:0;padding:0;justify-content:center;gap:0}
+.pl-head[data-compact] :is(.pl-play,.pl-shuffle,.pl-goto,.pl-more){width:32px;min-width:0;padding:0;justify-content:center;gap:0}
 .pl-head[data-compact] :is(.pl-play,.pl-shuffle)>span{display:none}
 .pl-head[data-compact] .pl-filter{width:32px;height:32px;padding:0 8px;overflow:hidden;cursor:pointer;transition:width var(--dur-2) var(--ease-out)}
 .pl-head[data-compact] .pl-filter:focus-within,.pl-head[data-compact] .pl-filter:has(input:not(:placeholder-shown)){width:168px;cursor:text}

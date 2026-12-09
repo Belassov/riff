@@ -24,7 +24,7 @@ async function toggle(key: Flag, name: FlagName) {
 }
 
 const flag = (id: string, key: Flag, name: FlagName): Command => ({
-  id, title: () => t('settings.cmd.flagToggle', { name: t(nameKey(name)) }), group: 'app', keywords: () => t(kwKey(name)), run: () => toggle(key, name),
+  id, title: () => t('settings.cmd.flagToggle', { name: t(nameKey(name)) }), group: 'app', noHotkeys: true, keywords: () => t(kwKey(name)), run: () => toggle(key, name),
 });
 
 /** Settings → System → Language: open the tab and put the focus on the picker once the modal has mounted. */
@@ -46,6 +46,10 @@ registerCommands([
     run: async () => { await flushSettings(); return api.quitApp(); },
   },
   { id: 'view.settingsSystem', title: () => t('settings.cmd.openSystem'), group: 'app', keywords: () => t('settings.cmd.openSystemKw'), run: () => openSettings('system') },
+  {
+    id: 'app.openDataFolder', title: () => t('settings.about.openData'), group: 'app', keywords: () => t('settings.about.dataKw'),
+    run: () => void api.openDataFolder().catch((e) => toast(t('settings.about.openDataFailed', { err: String(e) }))),
+  },
   { id: 'app.language', title: () => t('common.cmd.language'), group: 'app', keywords: () => t('common.cmd.languageKw'), run: openLanguage },
   flag('system.closeToTray', 'closeToTray', 'closeToTray'),
   flag('system.minimizeToTray', 'minimizeToTray', 'minimizeToTray'),

@@ -13,7 +13,7 @@
  * everything that is not a row plus the sections / tabs left without rows. So a setting is findable as soon as it
  * is wrapped in a `Row` — see AGENTS.md «Where settings live».
  */
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Icon } from '@/components/Icon';
 import { lower, useT } from '@/i18n';
 
@@ -47,12 +47,27 @@ export function Row({ id, label, kw = '', children }: { id: string; label: strin
 
 /** Blocks the user opened stay open while the app runs (tab switches, reopening the modal). */
 const opened = new Set<string>();
+const advListeners = new Map<string, Set<() => void>>();
+
+/** Programmatically expand an `Adv` block (e.g. deep-link from settings search into Appearance → Advanced). */
+export function openAdv(id: string) {
+  opened.add(id);
+  advListeners.get(id)?.forEach((fn) => fn());
+}
 
 /** Collapsed «Дополнительно» block: rarely needed rows. Always open while searching. */
 export function Adv({ id, title, defaultOpen = false, children }: { id: string; title?: string; defaultOpen?: boolean; children: ReactNode }) {
   const t = useT();
   const q = useContext(SearchCtx);
   const [open, setOpen] = useState(() => defaultOpen || opened.has(id));
+  useEffect(() => {
+    const fn = () => setOpen(true);
+    let set = advListeners.get(id);
+    if (!set) advListeners.set(id, set = new Set());
+    set.add(fn);
+    if (opened.has(id)) setOpen(true);
+    return () => { set.delete(fn); if (!set.size) advListeners.delete(id); };
+  }, [id]);
   const shown = open || !!q;
   return (
     <div className="set-adv">

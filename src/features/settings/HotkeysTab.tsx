@@ -7,6 +7,7 @@ import { Icon } from '@/components/Icon';
 import { lower, t as tt, useT } from '@/i18n';
 import { allCommands, comboFromEvent, commandGroupLabel, commandSearchText, commandTitle, getCommand, keysFor, normalizeCombo, prettyCombo, type Command } from '@/commands/registry';
 import { Segment } from '@/features/overlays/shared';
+import { openSettings } from '@/features/overlays/settingsNav';
 import { useSettings } from '@/store/settings';
 import { GLOBAL_ACTIONS, useSystem } from '@/store/system';
 import { askConfirm, toast } from '@/store/ui';
@@ -26,9 +27,11 @@ export function HotkeysTab() {
   const [filter, setFilter] = useState('');
   const [show, setShow] = useState<'bound' | 'all'>('bound');
 
-  const cmds = allCommands();
+  const all = allCommands();
   const owners = new Map<string, string[]>();
-  for (const c of cmds) for (const k of keysFor(c)) owners.set(k, [...(owners.get(k) ?? []), c.id]);
+  for (const c of all) for (const k of keysFor(c)) owners.set(k, [...(owners.get(k) ?? []), c.id]);
+  // Commands shown in the rebinding list: hide flat enum options, one-time system flags and raw arrows unless customized.
+  const cmds = all.filter((c) => !c.noHotkeys || !!hotkeys[c.id]);
   // Active OS-level global hotkeys also claim their combo (prefixed `global:` in `owners`).
   if (sys?.globalHotkeys) {
     for (const a of GLOBAL_ACTIONS) {
@@ -111,7 +114,10 @@ export function HotkeysTab() {
           toast(t('settings.hotkeys.resetDone'), { label: t('settings.hotkeys.resetUndo'), run: () => useSettings.getState().set({ hotkeys: before }) });
         }}><Icon name="undo" size={14} />{t('settings.hotkeys.reset')}</button>
       </div>
-      <div className="set-hint">{t('settings.hotkeys.hint')}{!fq && show === 'bound' && hidden > 0 ? ` ${t('settings.hotkeys.hintMore', { n: hidden })}` : ''}</div>
+      <div className="set-hk-hint-row">
+        <span className="set-hint">{t('settings.hotkeys.hint')}{!fq && show === 'bound' && hidden > 0 ? ` ${t('settings.hotkeys.hintMore', { n: hidden })}` : ''}</span>
+        <button type="button" className="set-inline-link" onClick={() => openSettings('system')}>{t('settings.hotkeys.globalLink')}</button>
+      </div>
       {conflicts.length > 0 && (
         <div className="set-warn"><Icon name="warning" size={14} />
           <span>{t('settings.hotkeys.conflicts', { list: conflicts.map(([k, ids]) => t('settings.hotkeys.conflictItem', { key: prettyKey(k), cmds: ids.map((id) => t('settings.hotkeys.quoted', { t: ownerTitle(id) })).join(t('settings.hotkeys.and')) })).join('; ') })}</span>

@@ -13,6 +13,7 @@ export const headphones = {
   strength: { label: '補正の強さ', kw: '強さ パーセント strength percent amount' },
   bass: { label: '低音を維持', kw: '低音 低域 bass low frequencies', hint: '100% ではヘッドホン本来の低音をそのまま残します' },
   crossfeed: {
+    title: 'クロスフィード (Crossfeed)',
     secKw: 'crossfeed bs2b stereo soundstage headphones',
     rowKw: 'オフ 弱 中 強 off light medium strong',
     hint: 'スピーカーで聴くときのように、片方の耳にもう一方のチャンネルがわずかに届きます。音量とステレオの中央は変わりません。',
@@ -23,6 +24,8 @@ export const headphones = {
     filters: 'フィルター',
   },
   ab: {
+    rowLabel: 'A/B比較',
+    rowKw: 'ab 比較 バイパス 補正なし',
     unknown: 'A/B 比較の状態を確認できませんでした',
     title: '補正の有無を比較 (Ctrl B)。押している間だけ比較することもできます',
     unavailable: 'A/B 比較は補正がオンのときに利用できます',
@@ -31,6 +34,8 @@ export const headphones = {
     hint: 'クリックで切り替え、押している間だけ比較 · {key}',
   },
   graph: {
+    rowLabel: '周波数特性グラフ',
+    rowKw: 'グラフ 特性 カーブ ハーマン ターゲット',
     aria: '周波数特性：ヘッドホン、ターゲット、補正',
     headphones: 'ヘッドホン',
     target: 'ターゲット',

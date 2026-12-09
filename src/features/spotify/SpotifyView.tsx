@@ -5,20 +5,25 @@
  * search results, account. Logged out → connect screen.
  */
 import { useT, type Key } from '@/i18n';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { api } from '@/api';
-import { playTracks } from '@/actions';
+import { goToPlaying, playTracks, togglePlay } from '@/actions';
 import type { TrackId } from '@/api/types';
 import { Cover } from '@/components/Cover';
 import { FailureNotice } from '@/components/FailureNotice';
 import { Icon } from '@/components/Icon';
 import { useLayout } from '@/hooks/useLayout';
-import { computeOrder, nextSort, NO_SORT, type SortKey, type SortState } from '@/lib/search';
+import { computeOrder, filterOrder, nextSort, NO_SORT, type SortKey, type SortState } from '@/lib/search';
 import { useRowHeight } from '@/lib/theme';
 import { getTrack, useLibrary } from '@/store/library';
+import { usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
+import { useUi } from '@/store/ui';
 import { loadAlbums, loadList, loadPlaylists, spSourceId, useSpotify } from '@/store/spotify';
 import { listMeta, metaLine } from '@/features/playlist/data';
+import { useColumnFit } from '@/features/playlist/columnFit';
+import { getActiveList } from '@/features/playlist/trackList';
 import { TrackTable, type TableCols } from '@/features/playlist/TrackTable';
 import { listTitle, nameList, openSpotifyList, playSpotifyList } from './actions';
 import { SpotifyAccount, SpotifyConnect } from './SpotifyAccount';
@@ -39,41 +44,37 @@ export function SpotifyView() {
   return <ListPane key={key} listKey={key} />;
 }
 
-function useDebounced<T>(value: T, ms: number): T {
+function useDebounced<T>(value: T, ms: number): [T, (v: T) => void] {
   const [v, setV] = useState(value);
   useEffect(() => { if (Object.is(v, value)) return; const t = setTimeout(() => setV(value), ms); return () => clearTimeout(t); }, [value, ms, v]);
-  return v;
+  return [v, setV];
 }
 
-function useWidthFlags(ref: React.RefObject<HTMLElement | null>) {
-  const [f, setF] = useState({ album: true, year: true });
-  useLayoutEffect(() => {
-    const el = ref.current; if (!el) return;
-    const apply = (w: number) => setF((o) => (o.album === w >= 720 && o.year === w >= 560 ? o : { album: w >= 720, year: w >= 560 }));
-    apply(el.clientWidth);
-    const ro = new ResizeObserver(([e]) => apply(e.contentRect.width));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref]);
-  return f;
+function focusTable() {
+  const L = getActiveList(); if (!L) return;
+  L.el()?.focus();
+  if (L.cursorIndex() < 0 && L.hasRows()) L.selectIndex(0);
 }
 
 const KIND_LABEL = { saved: 'spotify.kind.saved', playlist: 'spotify.kind.playlist', album: 'spotify.kind.album', artist: 'spotify.kind.artist', search: 'spotify.list.search' } satisfies Record<string, Key>;
 
 /** Table + filter/sort state shared by list and search pages. */
-function useTable(key: string, ids: TrackId[], rootRef: React.RefObject<HTMLElement | null>) {
+function useTable(key: string, ids: TrackId[]) {
   const version = useLibrary((s) => s.version);
   const [text, setText] = useState('');
-  const query = useDebounced(text, 80);
+  const [query, setQuery] = useDebounced(text, 80);
   const [sort, setSort] = useState<SortState>(NO_SORT);
-  const order = useMemo(() => computeOrder(ids, query, sort, getTrack), [ids, query, sort, version]);
-  const wf = useWidthFlags(rootRef);
+  const highlight = useSettings((s) => s.filterHighlight);
+  const order = useMemo(() => computeOrder(ids, highlight ? '' : query, sort, getTrack), [ids, query, sort, version, highlight]);
+  const hits = useMemo(() => (highlight && query.trim() ? new Set(filterOrder(ids, query, getTrack)) : null), [highlight, ids, query, version]);
+  const wf = useColumnFit();
   const colSettings = useSettings((s) => s.columns);
   const rowH = useRowHeight();
   const cols: TableCols = useMemo(() => ({ no: colSettings.no, album: colSettings.album && wf.album, year: colSettings.year && wf.year }), [colSettings, wf]);
   const sortRef = useRef(sort); sortRef.current = sort;
   const onSort = useCallback((k: SortKey) => setSort(nextSort(sortRef.current, k)), []);
-  const clearFilter = useCallback(() => setText(''), []);
+  const clearFilter = useCallback(() => { setText(''); setQuery(''); }, [setQuery]);
+  const commitFilter = useCallback(() => { flushSync(() => setQuery(text)); focusTable(); }, [setQuery, text]);
   const visible = () => order.map((k) => ids[k]);
   const play = (shuffle: boolean) => {
     const v = visible(); if (!v.length) return;
@@ -82,9 +83,9 @@ function useTable(key: string, ids: TrackId[], rootRef: React.RefObject<HTMLElem
   };
   const table = (
     <TrackTable playlistId={spSourceId(key)} playlistName={listTitle(key)} normal={false} ids={ids} order={order}
-      sort={sort} onSort={onSort} cols={cols} rowH={rowH} query={query} onClearFilter={clearFilter} onOpenLibrary={() => openSpotifyList('saved')} />
+      sort={sort} onSort={onSort} cols={cols} rowH={rowH} query={highlight ? '' : query} hits={hits} onClearFilter={clearFilter} onOpenLibrary={() => openSpotifyList('saved')} />
   );
-  return { text, setText, query, order, table, play };
+  return { text, setText, query, hits, highlight, order, table, play, clearFilter, commitFilter };
 }
 
 function playTracksFrom(ids: TrackId[], index: number, key: string) {
@@ -93,18 +94,17 @@ function playTracksFrom(ids: TrackId[], index: number, key: string) {
 
 function ListPane({ listKey }: { listKey: string }) {
   const t = useT();
-  const rootRef = useRef<HTMLDivElement>(null);
   const st = useSpotify((s) => s.lists[listKey]);
   const ids = st?.ids ?? EMPTY;
   useEffect(() => { if (!useSpotify.getState().lists[listKey]) void loadList(listKey); }, [listKey]);
-  const tb = useTable(listKey, ids, rootRef);
+  const tb = useTable(listKey, ids);
   const kind = listKey.split(':')[0];
   const title = useSpotify(() => listTitle(listKey));
   const sub = useSpotify((s) => s.titles[listKey]?.sub);
   return (
-    <div className="pl-view sp-view" ref={rootRef}>
-      <Header label={kind in KIND_LABEL ? t(KIND_LABEL[kind as keyof typeof KIND_LABEL]) : 'Spotify'} title={title} ids={ids} shown={tb.query ? tb.order.length : -1} sub={sub}
-        onPlay={() => tb.play(false)} onShuffle={() => tb.play(true)} filter={tb.text} setFilter={tb.setText}
+    <div className="pl-view sp-view">
+      <Header sourceId={spSourceId(listKey)} label={kind in KIND_LABEL ? t(KIND_LABEL[kind as keyof typeof KIND_LABEL]) : 'Spotify'} title={title} ids={ids} shown={tb.query ? (tb.hits ? tb.hits.size : tb.order.length) : -1} sub={sub}
+        highlight={tb.highlight} onPlay={() => tb.play(false)} onShuffle={() => tb.play(true)} filter={tb.text} setFilter={tb.setText} onClear={tb.clearFilter} onCommit={tb.commitFilter}
         onRefresh={() => void loadList(listKey, true)} busy={!!st?.loading || !!st?.refreshing} />
       <SpotifyChipsGate active={listKey} />
       {!ids.length ? (
@@ -123,15 +123,18 @@ function ListPane({ listKey }: { listKey: string }) {
 }
 
 interface HeaderProps {
-  label: string; title: string; sub?: string; ids: TrackId[]; shown: number; busy?: boolean;
+  sourceId: string; label: string; title: string; sub?: string; ids: TrackId[]; shown: number; busy?: boolean; highlight: boolean;
   onPlay: () => void; onShuffle: () => void; onRefresh?: () => void;
-  filter: string; setFilter: (s: string) => void;
+  filter: string; setFilter: (s: string) => void; onClear: () => void; onCommit: () => void;
 }
 
-function Header({ label, title, sub, ids, shown, busy, onPlay, onShuffle, onRefresh, filter, setFilter }: HeaderProps) {
+function Header({ sourceId, label, title, sub, ids, shown, busy, highlight, onPlay, onShuffle, onRefresh, filter, setFilter, onClear, onCommit }: HeaderProps) {
   const t = useT();
   const version = useLibrary((s) => s.version);
   const meta = useMemo(() => metaLine(listMeta(ids)), [ids, version, t]);
+  const hasTrack = usePlayer((s) => s.trackId != null);
+  const mine = usePlayer((s) => (s.trackId != null && s.context?.sourceId === sourceId ? (s.status === 'playing' ? 2 : 1) : 0));
+  const playLabel = mine === 2 ? t('playlist.header.pause') : mine === 1 ? t('playlist.header.resume') : t('common.action.listen');
   return (
     <div className="pl-head">
       <div className="pl-head-l">
@@ -140,20 +143,30 @@ function Header({ label, title, sub, ids, shown, busy, onPlay, onShuffle, onRefr
         <div className="pl-meta">{sub ? `${sub} · ` : ''}{shown >= 0 ? <span className="pl-found">{t('spotify.view.found', { shown, total: ids.length })} · </span> : null}{meta}</div>
       </div>
       <div className="pl-actions">
-        <button className="btn btn-primary" onClick={onPlay} disabled={!ids.length}><Icon name="playSmall" size={14} />{t('common.action.listen')}</button>
-        <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title={t('spotify.view.shufflePlay')}><Icon name="shuffle" size={15} />{t('spotify.view.shuffle')}</button>
+        <button className="btn btn-primary pl-play" onClick={mine ? () => void togglePlay() : onPlay} disabled={!ids.length}
+          data-state={mine === 2 ? 'playing' : mine === 1 ? 'paused' : undefined}
+          title={mine === 2 ? t('playlist.header.playingTitle') : mine === 1 ? t('playlist.header.pausedTitle') : playLabel}
+          onContextMenu={mine ? (e) => { e.preventDefault(); useUi.setState({ menu: { kind: 'custom', x: e.clientX, y: e.clientY, items: [{ label: t('playlist.header.fromStart'), run: onPlay }] } }); } : undefined}>
+          <Icon name={mine === 2 ? 'pause' : 'playSmall'} size={14} /><span>{playLabel}</span>
+        </button>
+        <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title={t('spotify.view.shufflePlay')}><Icon name="shuffle" size={15} /><span>{t('spotify.view.shuffle')}</span></button>
+        {hasTrack && <button className="btn pl-goto" onClick={goToPlaying} title={t('playlist.header.goto')} aria-label={t('playlist.header.gotoAria')}><Icon name="target" size={15} /></button>}
         {onRefresh && (
-          <button className={`btn pl-goto ${busy ? 'sp-busy' : ''}`} onClick={onRefresh} title={t('spotify.view.refresh')} aria-label={t('spotify.view.refresh')}><Icon name="undo" size={14} /></button>
+          <button className={`btn pl-goto ${busy ? 'sp-busy' : ''}`} onClick={onRefresh} title={t('spotify.view.refresh')} aria-label={t('spotify.view.refresh')}><Icon name="refresh" size={14} /></button>
         )}
         <label className="field pl-filter">
           <Icon name="filter" size={14} />
           <input value={filter} placeholder={t('spotify.view.filter')} spellCheck={false} data-pl-filter
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && filter) { e.preventDefault(); setFilter(''); }
-              else if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); (document.querySelector('.tt-scroll') as HTMLElement | null)?.focus(); }
+              if (e.key === 'Escape' && filter) { e.preventDefault(); e.stopPropagation(); onClear(); }
+              else if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); onCommit(); }
             }} />
-          {filter && <button className="pl-filter-x" title={t('common.action.reset')} onClick={() => setFilter('')}><Icon name="close" size={13} /></button>}
+          <button className={highlight ? 'pl-filter-hl on' : 'pl-filter-hl'} aria-pressed={highlight} tabIndex={-1}
+            title={highlight ? t('playlist.header.highlightOnTitle') : t('playlist.header.highlightOffTitle')}
+            aria-label={t('playlist.header.highlightAria')}
+            onClick={(e) => { e.preventDefault(); useSettings.getState().set({ filterHighlight: !highlight }); }}><Icon name="marker" size={13} /></button>
+          {filter && <button className="pl-filter-x" title={t('common.action.reset')} onClick={onClear}><Icon name="close" size={13} /></button>}
         </label>
       </div>
     </div>
@@ -202,7 +215,7 @@ function AlbumsPane() {
           <div className="pl-meta">{albums.length ? t('common.count.albums', { n: albums.length }) : loading ? t('common.state.loading') : failed ? null : t('spotify.view.noAlbums')}</div>
         </div>
         <div className="pl-actions">
-          <button className={`btn pl-goto ${loading ? 'sp-busy' : ''}`} onClick={() => void loadAlbums(true)} title={t('spotify.view.refresh')} aria-label={t('spotify.view.refresh')}><Icon name="undo" size={14} /></button>
+          <button className={`btn pl-goto ${loading ? 'sp-busy' : ''}`} onClick={() => void loadAlbums(true)} title={t('spotify.view.refresh')} aria-label={t('spotify.view.refresh')}><Icon name="refresh" size={14} /></button>
         </div>
       </div>
       <SpotifyChipsGate active="albums" />
@@ -234,15 +247,14 @@ const AlbumCard = memo(function AlbumCard({ id, name, artist, year, coverKey }: 
 
 function SearchPane() {
   const t = useT();
-  const rootRef = useRef<HTMLDivElement>(null);
   const s = useSpotify((x) => x.search);
   const ids = s.result?.trackIds ?? EMPTY;
-  const tb = useTable('search', ids, rootRef);
+  const tb = useTable('search', ids);
   const r = s.result;
   return (
-    <div className="pl-view sp-view" ref={rootRef}>
-      <Header label={t('spotify.list.search')} title={s.query || t('spotify.sidebar.search')} ids={ids} shown={tb.query ? tb.order.length : -1}
-        onPlay={() => tb.play(false)} onShuffle={() => tb.play(true)} filter={tb.text} setFilter={tb.setText} />
+    <div className="pl-view sp-view">
+      <Header sourceId={spSourceId('search')} label={t('spotify.list.search')} title={s.query || t('spotify.sidebar.search')} ids={ids} shown={tb.query ? (tb.hits ? tb.hits.size : tb.order.length) : -1}
+        highlight={tb.highlight} onPlay={() => tb.play(false)} onShuffle={() => tb.play(true)} filter={tb.text} setFilter={tb.setText} onClear={tb.clearFilter} onCommit={tb.commitFilter} />
       {r && (r.artists.length + r.albums.length + r.playlists.length > 0) && (
         <div className="sp-strip">
           {r.artists.map((a) => <StripItem key={`ar${a.id}`} k={`artist:${a.id}`} kind="artist" name={a.name} sub={t('spotify.view.artist')} coverKey={a.coverKey} />)}

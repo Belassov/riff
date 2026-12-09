@@ -122,16 +122,17 @@ function trackEntries(req: MenuRequest): { title: string; entries: Entry[] } {
     // Spotify tracks (negative ids): playback + queue only — no local file, tags or local playlists.
     return { title, entries: [
       { t: 'item', label: t('common.action.play'), hint: 'Enter', run: () => void playSelection(req, ids) },
-      { t: 'item', label: t('overlays.menu.playNext'), run: () => void A.playNext(ids) },
-      { t: 'item', label: t('overlays.menu.enqueue'), hint: '+', run: () => void A.enqueue(ids) },
+      { t: 'item', label: t('overlays.menu.playNext'), hint: 'Shift Q', run: () => void A.playNext(ids) },
+      { t: 'item', label: t('overlays.menu.enqueue'), hint: 'Q', run: () => void A.enqueue(ids) },
     ] };
   }
   const entries: Entry[] = [
     { t: 'item', label: t('common.action.play'), hint: 'Enter', run: () => void playSelection(req, ids) },
     { t: 'item', label: t('overlays.menu.playNext'), hint: 'Shift Q', run: () => void A.playNext(ids) },
     { t: 'item', label: t('overlays.menu.enqueue'), hint: 'Q', run: () => void A.enqueue(ids) },
-    // «Радио по треку»: a mix of similar tracks starting with this one (features/listening)
-    ...(ids.length === 1 ? [{ t: 'item', label: t('overlays.menu.radio'), run: () => void playRadio(ids[0]) } as Entry] : []),
+    ...(ids.length === 1 && first ? [{ t: 'item', label: t('playlist.menu.stopAfter'), mark: stopsAfter(first.id) ? '✓' : undefined, run: () => void toggleStopAfter(first.id) } as Entry] : []),
+    // «Радио по треку»: a mix of similar tracks seeded by the selection (single or multi-select)
+    ...(ids.length >= 1 ? [{ t: 'item', label: t('overlays.menu.radio'), run: () => void playRadio(ids) } as Entry] : []),
     addToPlaylistEntry(ids),
   ];
   if (from && from.kind === 'normal' && req.fromIndices?.length) {
@@ -143,10 +144,7 @@ function trackEntries(req: MenuRequest): { title: string; entries: Entry[] } {
   if (first && tracks.every((x) => x.artist === first.artist) && first.artist.trim()) {
     entries.push({ t: 'item', label: t('playlist.menu.goToArtist'), run: () => { A.openArtist(first.artist); } });
   }
-  if (ids.length === 1 && first) {
-    entries.push({ t: 'item', label: t('playlist.menu.stopAfter'), mark: stopsAfter(first.id) ? '✓' : undefined, run: () => void toggleStopAfter(first.id) });
-  }
-  entries.push({ t: 'item', label: allLoved ? t('overlays.menu.unlove') : t('overlays.menu.love'), mark: allLoved ? '♥' : undefined, run: () => void setLovedAll(ids, !allLoved) });
+  entries.push({ t: 'item', label: allLoved ? t('overlays.menu.unlove') : t('overlays.menu.love'), mark: allLoved ? '♥' : undefined, hint: 'L', run: () => void setLovedAll(ids, !allLoved) });
   entries.push({ t: 'item', label: t('playlist.menu.copy'), sub: [
     { t: 'item', label: t('playlist.menu.copyNames'), hint: 'Ctrl C', run: () => void copyTracks(ids, 'names') },
     { t: 'item', label: tracks.length === 1 ? t('playlist.menu.copyPath') : t('playlist.menu.copyPaths'), hint: 'Ctrl Shift C', run: () => void copyTracks(ids, 'paths') },
@@ -185,17 +183,18 @@ function playlistEntries(req: MenuRequest): { title: string; entries: Entry[] } 
     { t: 'item', label: t('overlays.menu.playNext'), run: () => void A.playNext(resolvePlaylistIds(p)), disabled: !n },
     { t: 'item', label: t('overlays.menu.enqueue'), run: () => void A.enqueue(resolvePlaylistIds(p)), disabled: !n },
   ];
+  const eqPresetEntry: Entry = {
+    t: 'item', label: t('overlays.menu.eqPreset'), hint: p.eqPreset, sub: [
+      { t: 'item', label: t('overlays.menu.noPreset'), mark: !p.eqPreset ? '✓' : undefined, run: () => void bindEq(p, null) },
+      { t: 'sep' },
+      ...Object.keys(EQ_PRESETS).map((k) => ({ t: 'item', label: k, mark: p.eqPreset === k ? '✓' : undefined, run: () => void bindEq(p, k) }) as Entry),
+    ],
+  };
   if (p.kind === 'normal') {
     entries.push(
       { t: 'item', label: t('common.action.rename'), hint: 'F2', run: () => void A.renamePlaylist(p.id) },
       { t: 'item', label: t('sidebar.menu.duplicate'), run: () => void PA.duplicatePlaylist(p.id) },
-      {
-        t: 'item', label: t('overlays.menu.eqPreset'), hint: p.eqPreset, sub: [
-          { t: 'item', label: t('overlays.menu.noPreset'), mark: !p.eqPreset ? '✓' : undefined, run: () => void bindEq(p, null) },
-          { t: 'sep' },
-          ...Object.keys(EQ_PRESETS).map((k) => ({ t: 'item', label: k, mark: p.eqPreset === k ? '✓' : undefined, run: () => void bindEq(p, k) }) as Entry),
-        ],
-      },
+      eqPresetEntry,
       { t: 'item', label: t('overlays.menu.export'), run: () => void exportPlaylist(p) },
       { t: 'sep' },
       { t: 'item', label: t('common.action.delete'), tone: 'accent', run: () => void A.deletePlaylist(p.id) },
@@ -207,15 +206,16 @@ function playlistEntries(req: MenuRequest): { title: string; entries: Entry[] } 
       { t: 'item', label: t('common.action.rename'), hint: 'F2', run: () => void A.renamePlaylist(p.id) },
       { t: 'item', label: t('sidebar.menu.duplicate'), run: () => void PA.duplicatePlaylist(p.id) },
       { t: 'item', label: t('sidebar.menu.freeze'), run: () => void PA.freezePlaylist(p.id) },
+      eqPresetEntry,
       { t: 'item', label: t('overlays.menu.export'), run: () => void exportPlaylist(p) },
       { t: 'sep' },
       { t: 'item', label: t('common.action.delete'), tone: 'accent', run: () => void A.deletePlaylist(p.id) },
     );
   } else {
-    // built-in smart playlists («Все треки», «Любимые» …): nothing to edit, but they export like any other
-    // and can be kept as they are today (a dated normal playlist)
+    // built-in smart playlists («Все треки», «Любимые» …): nothing to edit, but they export and bind EQ like any other
     entries.push(
       { t: 'item', label: t('sidebar.menu.snapshot'), run: () => void PA.snapshotPlaylist(p.id), disabled: !n },
+      eqPresetEntry,
       { t: 'item', label: t('overlays.menu.export'), run: () => void exportPlaylist(p) },
     );
   }
@@ -232,7 +232,7 @@ function albumEntries(req: MenuRequest): { title: string; entries: Entry[] } | n
       { t: 'item', label: t('common.action.listen'), run: () => void A.playTracks(ids, 0, `album:${a.id}`, a.title) },
       { t: 'item', label: t('overlays.menu.shuffle'), run: () => void LA.playShuffled(ids, `album:${a.id}`, a.title), disabled: !ids.length },
       { t: 'item', label: t('overlays.menu.playNext'), run: () => void A.playNext(ids) },
-      { t: 'item', label: t('overlays.menu.enqueue'), hint: '+', run: () => void A.enqueue(ids) },
+      { t: 'item', label: t('overlays.menu.enqueue'), run: () => void A.enqueue(ids) },
       addToPlaylistEntry(ids),
       { t: 'sep' },
       { t: 'item', label: t('library.menu.goToArtist'), run: () => { A.openArtist(a.artist); } },
@@ -264,7 +264,7 @@ function artistEntries(req: MenuRequest): { title: string; entries: Entry[] } | 
 }
 
 /** 'custom' menus: plain `{ label, run }` objects are items; submenus map recursively. */
-const toEntry = (it: MenuItem): Entry => ({ ...it, t: it.t ?? 'item', sub: it.sub?.map(toEntry) });
+const toEntry = (it: MenuItem): Entry => (it.addToPlaylist ? addToPlaylistEntry(it.addToPlaylist) : { ...it, t: it.t ?? 'item', sub: it.sub?.map(toEntry) });
 
 export function ContextMenu() {
   useT(); // re-render on a language switch
@@ -442,7 +442,8 @@ export function MenuPanel({ x, y, title, entries: given, filter, root, onClose =
         onClick={() => choose(i, false)}
       >
         <span className="ellipsis">{e.label}</span>
-        {e.mark ? <span className="cm-mark mono">{e.mark}</span> : e.hint ? <span className="cm-hint mono">{e.hint}</span> : null}
+        {e.mark && <span className="cm-mark mono">{e.mark}</span>}
+        {e.hint && <span className="cm-hint mono">{e.hint}</span>}
         {hasSub(e) && <Icon name="chevronRight" size={13} style={{ color: 'var(--mu)', marginLeft: e.hint || e.mark ? -4 : 0 }} />}
       </button>
     );

@@ -40,7 +40,7 @@ export function SpotifySidebar() {
         <span className="label">Spotify</span>
         {loggedIn && (
           <button className="sb-add" title={t('spotify.sidebar.refresh')} onClick={() => void loadPlaylists(true)} disabled={loading}>
-            <Icon name="undo" size={13} />
+            <Icon name="refresh" size={14} />
           </button>
         )}
       </div>

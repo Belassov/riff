@@ -24,6 +24,10 @@ export interface Command {
   global?: boolean;
   /** Hide from palette (e.g. arrow navigation). */
   hidden?: boolean;
+  /** Hide from Settings → Keyboard shortcuts ("All") unless the user customized a binding (flat enum / system switches / raw arrows). */
+  noHotkeys?: boolean;
+  /** Flat enum command represented by a 2-step picker in Ctrl+K (still searchable on direct leaf queries and callable via runCommand). */
+  paletteSub?: boolean;
   /** Extra search words for the palette (current language; the English title + keywords are searched as well). */
   keywords?: Text;
   /** Return false to disable (greyed / not run). */

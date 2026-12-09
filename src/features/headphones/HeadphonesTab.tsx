@@ -44,8 +44,14 @@ export function HeadphonesTab() {
             <ProfileCard profile={p} />
           </Row>
         ) : <div className="set-hint">{t('headphones.noProfile')}</div>}
-        <AbRow />
-        {p && <ResponseGraph profile={p} strength={s.strength} bassStrength={s.bassStrength} />}
+        <Row id="hp.ab" label={t('headphones.ab.rowLabel')} kw={t('headphones.ab.rowKw')}>
+          <AbRow />
+        </Row>
+        {p && (
+          <Row id="hp.graph" label={t('headphones.graph.rowLabel')} kw={t('headphones.graph.rowKw')}>
+            <ResponseGraph profile={p} strength={s.strength} bassStrength={s.bassStrength} dim={!s.enabled} />
+          </Row>
+        )}
         <Adv id="hp.strength">
           <Row id="hp.strength" label={t('headphones.strength.label')} kw={t('headphones.strength.kw')}>
             <Line label={t('headphones.strength.label')} dim={!s.enabled}>
@@ -62,10 +68,10 @@ export function HeadphonesTab() {
         </Adv>
       </Sec>
 
-      <Sec title="Crossfeed" kw={t('headphones.crossfeed.secKw')}>
-        <Row id="hp.crossfeed" label="Crossfeed" kw={t('headphones.crossfeed.rowKw')}>
+      <Sec title={t('headphones.crossfeed.title')} kw={t('headphones.crossfeed.secKw')}>
+        <Row id="hp.crossfeed" label={t('headphones.crossfeed.title')} kw={t('headphones.crossfeed.rowKw')}>
           <Choice hint={t('headphones.crossfeed.hint')}>
-            <Segment label="Crossfeed" value={s.crossfeed ?? 'off'} options={crossfeedOptions()} onChange={(crossfeed) => st.update({ crossfeed })} />
+            <Segment label={t('headphones.crossfeed.title')} value={s.crossfeed ?? 'off'} options={crossfeedOptions()} onChange={(crossfeed) => st.update({ crossfeed })} />
           </Choice>
         </Row>
       </Sec>
@@ -146,7 +152,7 @@ const yOf = (db: number) => PT + ((DB - Math.max(-DB, Math.min(DB, db))) / (2 * 
 const path = (fs: number[], vs: number[]) => fs.map((f, i) => `${i ? 'L' : 'M'}${xOf(f).toFixed(1)},${yOf(vs[i]).toFixed(1)}`).join('');
 const GRID_F: Array<[number, string]> = [[20, '20'], [50, '50'], [100, '100'], [200, '200'], [500, '500'], [1000, '1k'], [2000, '2k'], [5000, '5k'], [10000, '10k'], [20000, '20k']];
 
-const ResponseGraph = memo(function ResponseGraph({ profile, strength, bassStrength }: { profile: HeadphoneProfile; strength: number; bassStrength: number }) {
+const ResponseGraph = memo(function ResponseGraph({ profile, strength, bassStrength, dim }: { profile: HeadphoneProfile; strength: number; bassStrength: number; dim: boolean }) {
   const t = useT();
   const d = useMemo(() => {
     const fs = logFreqs(220);
@@ -159,7 +165,7 @@ const ResponseGraph = memo(function ResponseGraph({ profile, strength, bassStren
     return { corr: path(fs, corr), raw: path(fs, raw), target: path(fs, target), after: path(fs, raw.map((v, i) => v + corr[i])) };
   }, [profile, strength, bassStrength]);
   return (
-    <div className="hp-graph">
+    <div className={`hp-graph${dim ? ' hp-dim' : ''}`}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('headphones.graph.aria')}>
         {[-15, -10, -5, 0, 5, 10, 15].map((db) => (
           <g key={db}>
@@ -252,8 +258,10 @@ function SearchSection() {
       <div className="set-hk-top hp-search">
         <div className="field" style={{ flex: 1, height: 34 }}>
           <Icon name="search" size={14} />
-          <input value={q} onChange={(e) => changeQuery(e.target.value)} placeholder={t('headphones.search.placeholder')} aria-label={t('headphones.search.aria')} spellCheck={false} />
-          {busy && <span className="hp-spin mono muted">…</span>}
+          <input value={q} onChange={(e) => changeQuery(e.target.value)} placeholder={t('headphones.search.placeholder')} aria-label={t('headphones.search.aria')} spellCheck={false}
+            onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.preventDefault(); e.stopPropagation(); changeQuery(''); } }} />
+          {busy ? <span className="hp-spin mono muted">…</span>
+            : q && <button type="button" className="pl-filter-x" title={t('settings.modal.clear')} aria-label={t('settings.modal.clearAria')} onClick={() => changeQuery('')}><Icon name="close" size={13} /></button>}
         </div>
         <button className="btn btn-sm" disabled={loadingId != null} onClick={() => void doImport()} title={t('headphones.search.importTitle')}><Icon name="folder" size={14} />{t('headphones.search.import')}</button>
       </div>

@@ -25,7 +25,7 @@ export type SettingsTab = 'sound' | 'headphones' | 'library' | 'system' | 'hotke
 const TAB_KEYS = { sound: 'settings.tabs.sound', headphones: 'settings.tabs.headphones', library: 'settings.tabs.library', system: 'settings.tabs.system', hotkeys: 'settings.tabs.hotkeys', about: 'settings.tabs.about' } as const;
 const TABS: SettingsTab[] = ['sound', 'headphones', 'library', 'system', 'hotkeys', 'about'];
 /** Tabs whose rows the search filters (the hotkeys tab has its own command filter). */
-const SEARCHED: SettingsTab[] = ['sound', 'headphones', 'library', 'system'];
+const SEARCHED: SettingsTab[] = ['sound', 'headphones', 'library', 'system', 'about'];
 const CONTENT: Record<SettingsTab, () => ReactNode> = {
   sound: () => <SoundTab />, headphones: () => <HeadphonesTab />, library: () => <LibraryTab />,
   system: () => <SystemTab />, hotkeys: () => <HotkeysTab />, about: () => <AboutTab />,
@@ -54,9 +54,14 @@ export function SettingsModal() {
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [tab, tokens]);
   return (
     <OverlayFrame align="center" width={720} className={`set ${tokens ? 'searching' : ''}`} label={t('settings.modal.title')}>
-      {/* Ctrl+F inside the modal = the settings search (never the playlist filter underneath). */}
+      {/* Ctrl+F inside the modal = the settings search (or the hotkeys search when that tab is open). */}
       <div className="set-frame" onKeyDown={(e) => {
-        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyF') { e.preventDefault(); e.stopPropagation(); searchRef.current?.focus(); searchRef.current?.select(); }
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyF') {
+          e.preventDefault(); e.stopPropagation();
+          const hk = !tokens && tab === 'hotkeys' ? bodyRef.current?.querySelector<HTMLInputElement>('[data-hk-search]') : null;
+          const target = hk ?? searchRef.current;
+          target?.focus(); target?.select();
+        }
       }}>
         <div className="ov-head set-head">
           <div className="ov-title display">{t('settings.modal.title')}</div>

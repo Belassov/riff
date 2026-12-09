@@ -21,7 +21,7 @@ registerCommands([
   },
   { id: 'eq.reset', title: () => t('player.np.cmd.eqReset'), group: 'sound', keywords: () => t('player.np.cmd.eqResetKw'), run: () => withEq(resetEq) },
   ...Object.keys(EQ_PRESETS).map((name): Command => ({
-    id: `eq.preset.${name}`, title: () => t('player.np.cmd.eqPreset', { name }), group: 'sound', keywords: () => t('player.np.cmd.eqPresetKw'),
+    id: `eq.preset.${name}`, title: () => t('player.np.cmd.eqPreset', { name }), group: 'sound', noHotkeys: true, paletteSub: true, keywords: () => t('player.np.cmd.eqPresetKw'),
     run: () => withEq(() => { useEq.getState().applyPreset(name); toast(t('player.np.eqToast', { name })); }),
   })),
   { id: 'view.rightQueue', title: () => t('player.np.cmd.rightQueue'), group: 'view', keywords: () => t('player.np.cmd.rightQueueKw'), run: () => useSettings.getState().set({ rightTab: 'queue' }) },

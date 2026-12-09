@@ -14,6 +14,7 @@ export const headphones = {
   strength: { label: 'Correction strength', kw: 'strength percent amount' },
   bass: { label: 'Keep bass', kw: 'bass low frequencies', hint: '100% leaves the headphones’ bass as it is' },
   crossfeed: {
+    title: 'Crossfeed',
     secKw: 'crossfeed bs2b stereo soundstage headphones',
     rowKw: 'off light medium strong',
     hint: 'Like with speakers: each ear hears a little of the other channel. Loudness and the center of the stage do not change.',
@@ -24,6 +25,8 @@ export const headphones = {
     filters: 'Filters',
   },
   ab: {
+    rowLabel: 'Compare A/B',
+    rowKw: 'ab bypass compare without correction',
     unknown: 'A/B state could not be confirmed',
     title: 'Compare with and without correction (Ctrl B). Hold to compare while pressed',
     unavailable: 'A/B is available when correction is on',
@@ -32,6 +35,8 @@ export const headphones = {
     hint: 'Click to switch, hold to compare while pressed · {key}',
   },
   graph: {
+    rowLabel: 'Frequency response graph',
+    rowKw: 'graph curve response harman target',
     aria: 'Frequency response: headphones, target and correction',
     headphones: 'Headphones',
     target: 'Target',

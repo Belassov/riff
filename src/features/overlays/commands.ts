@@ -22,7 +22,7 @@ registerCommands([
   ...PANEL_COVERS.map((cover): Command => {
     const title = () => t('overlays.cmd.panelCover', { size: lower(t(`overlays.layout.coverSize.${cover}`)) });
     return {
-      id: `view.panelCover.${cover}`, title, group: 'view', keywords: () => t('settings.elsewhere.panelCover.kw'),
+      id: `view.panelCover.${cover}`, title, group: 'view', noHotkeys: true, paletteSub: true, keywords: () => t('settings.elsewhere.panelCover.kw'),
       run: () => {
         const s = useSettings.getState();
         s.set({ panels: { ...s.panels, cover } });
@@ -33,7 +33,7 @@ registerCommands([
   ...MINI_VARIANTS.map((miniVariant): Command => {
     const title = () => t('overlays.cmd.miniVariant', { variant: lower(t(`overlays.layout.miniVariant.${miniVariant}`)) });
     return {
-      id: `view.miniVariant.${miniVariant}`, title, group: 'view', keywords: () => t('settings.elsewhere.miniVariant.kw'),
+      id: `view.miniVariant.${miniVariant}`, title, group: 'view', noHotkeys: true, paletteSub: true, keywords: () => t('settings.elsewhere.miniVariant.kw'),
       run: () => {
         useSettings.getState().set({ miniVariant });
         if (!useUi.getState().mini) toast(title(), configureAppearance());

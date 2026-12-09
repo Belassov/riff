@@ -4,9 +4,9 @@ import { enqueue, playTracks } from '@/actions';
 import { registerCommands, type Command } from '@/commands/registry';
 import { useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
-import { useUi } from '@/store/ui';
+import { openAlbumEq, useUi } from '@/store/ui';
 import { ALBUM_SORTS, CARD_SIZES, setAlbumSort, setCardSize } from './albumSort';
-import { enqueueArtist, playArtist, playArtistRadio } from './libActions';
+import { enqueueArtist, playArtist, playArtistRadio, playShuffled } from './libActions';
 
 const inLibrary = () => useSettings.getState().view === 'library';
 const openAlbum = () => { const id = useUi.getState().library.albumId; return id != null ? useLibrary.getState().albums.get(id) : undefined; };
@@ -42,9 +42,19 @@ registerCommands([
     run: () => { const a = openAlbum(); if (a) void playTracks(a.trackIds, 0, `album:${a.id}`, a.title); },
   },
   {
+    id: 'library.shuffleAlbum', title: () => t('library.cmd.shuffleAlbum'), group: 'library',
+    enabled: () => inLibrary() && !!openAlbum(),
+    run: () => { const a = openAlbum(); if (a) void playShuffled(a.trackIds, `album:${a.id}`, a.title); },
+  },
+  {
     id: 'library.enqueueAlbum', title: () => t('library.cmd.enqueueAlbum'), group: 'library',
     enabled: () => inLibrary() && !!openAlbum(),
     run: () => { const a = openAlbum(); if (a) void enqueue(a.trackIds); },
+  },
+  {
+    id: 'library.albumAutoEq', title: () => t('library.cmd.albumAutoEq'), group: 'sound', keywords: () => t('overlays.cmd.albumAutoEqKw'),
+    enabled: () => inLibrary() && !!openAlbum(),
+    run: () => { const a = openAlbum(); if (a) openAlbumEq(a.id); },
   },
   // the open artist page (the grid of one artist, no album open)
   {
@@ -65,11 +75,11 @@ registerCommands([
   },
   // album grid order / card size (the size's home is «Оформление»)
   ...ALBUM_SORTS.map(([k, l]): Command => ({
-    id: `library.sort.${k}`, title: () => t('library.cmd.sortAlbums', { by: t(l) }), group: 'library', keywords: () => t('library.cmd.sortAlbumsKw'),
+    id: `library.sort.${k}`, title: () => t('library.cmd.sortAlbums', { by: t(l) }), group: 'library', noHotkeys: true, paletteSub: true, keywords: () => t('library.cmd.sortAlbumsKw'),
     run: () => setAlbumSort(k),
   })),
   ...CARD_SIZES.map(([k, l]): Command => ({
-    id: `library.cards.${k}`, title: () => t('library.cmd.cardSize', { size: t(l) }), group: 'library', keywords: () => t('library.cmd.cardSizeKw'),
+    id: `library.cards.${k}`, title: () => t('library.cmd.cardSize', { size: t(l) }), group: 'library', noHotkeys: true, paletteSub: true, keywords: () => t('library.cmd.cardSizeKw'),
     run: () => setCardSize(k),
   })),
 ]);

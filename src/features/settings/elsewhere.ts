@@ -5,11 +5,12 @@
  */
 import { runCommand } from '@/commands/registry';
 import { t, type Key } from '@/i18n';
-import { openOverlay } from '@/store/ui';
+import { openLayout } from '@/features/overlays/settingsNav';
+import { closeOverlay, openOverlay } from '@/store/ui';
 
 export interface ElsewhereSetting { id: string; label: string; kw: string; where: string; open: () => void }
 
-const drawer = () => openOverlay('layout');
+const drawer = (target: string, adv = false) => () => openLayout(target, adv);
 const eq = () => openOverlay('eq');
 
 /** The list, built when asked (the texts follow the UI language). Ids stay English. */
@@ -19,23 +20,22 @@ export const elsewhere = (): ElsewhereSetting[] => {
   });
   const A = 'settings.elsewhere.whereAppearance' as const, ADV = 'settings.elsewhere.whereAppearanceAdv' as const, EQ = 'settings.elsewhere.whereEq' as const;
   return [
-    item('ui.style', 'style', A, drawer),
-    item('ui.density', 'density', A, drawer),
-    item('ui.columns', 'columns', A, drawer),
-    item('ui.albumCards', 'albumCards', A, drawer),
-    item('ui.followPlayback', 'followPlayback', A, drawer),
-    item('ui.panels', 'panels', A, drawer),
-    item('ui.panelCover', 'panelCover', A, drawer),
-    item('ui.zoom', 'zoom', A, drawer),
-    item('ui.animations', 'animations', ADV, drawer),
-    item('ui.wavePulse', 'wavePulse', ADV, drawer),
-    item('ui.miniVariant', 'miniVariant', ADV, drawer),
-    item('ui.accentFromCover', 'accentFromCover', ADV, drawer),
-    item('ui.customCovers', 'customCovers', ADV, drawer),
-    item('ui.npFull', 'npFull', ADV, drawer),
-    item('ui.timeRemaining', 'timeRemaining', ADV, drawer),
+    item('ui.style', 'style', A, drawer('style')),
+    item('ui.density', 'density', A, drawer('density')),
+    item('ui.columns', 'columns', A, drawer('columns')),
+    item('ui.resetColWidths', 'resetColWidths', A, drawer('columns')),
+    item('ui.albumCards', 'albumCards', A, drawer('albumCards')),
+    item('ui.panels', 'panels', A, drawer('panels')),
+    item('ui.panelCover', 'panelCover', A, drawer('panelCover')),
+    item('ui.miniVariant', 'miniVariant', A, drawer('miniVariant')),
+    item('ui.zoom', 'zoom', A, drawer('zoom')),
+    item('ui.animations', 'animations', ADV, drawer('animations', true)),
+    item('ui.wavePulse', 'wavePulse', ADV, drawer('wavePulse', true)),
+    item('ui.accentFromCover', 'accentFromCover', ADV, drawer('accentFromCover', true)),
+    item('ui.customCovers', 'customCovers', ADV, drawer('customCovers', true)),
+    item('ui.timeRemaining', 'timeRemaining', ADV, drawer('timeRemaining', true)),
+    item('ui.npFull', 'npFull', 'settings.elsewhere.whereFullscreen', () => { closeOverlay(); runCommand('view.nowPlaying'); }),
     item('eq.autoEq', 'autoEq', EQ, eq),
     item('eq.presets', 'presets', EQ, eq),
-    item('app.whatsNew', 'whatsNew', 'settings.elsewhere.whereAbout', () => runCommand('app.whatsNew')),
   ];
 };

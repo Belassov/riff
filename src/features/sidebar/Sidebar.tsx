@@ -6,9 +6,9 @@
  * space below the list or on «+» make a new playlist of them (name asked, like «Новый плейлист…»);
  * playlists themselves can be dragged to reorder («Все треки» stays first).
  */
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { PlaylistId, TrackId } from '@/api/types';
+import type { Playlist, PlaylistId, TrackId } from '@/api/types';
 import { addToPlaylist, createPlaylist, openPlaylist, playPlaylist } from '@/actions';
 import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
@@ -16,6 +16,7 @@ import { Icon } from '@/components/Icon';
 import { useT } from '@/i18n';
 import { beginDrag, useDropTarget } from '@/lib/dnd';
 import { coverSlot, initials, tracksGen, tracksWord } from '@/lib/format';
+import { normalize } from '@/lib/searchIndex';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { savePlaylistOrder, usePlaylists } from '@/store/playlists';
@@ -24,16 +25,28 @@ import { useUi } from '@/store/ui';
 import { firstAlbums, usePlaylistIds } from '@/features/playlist/data';
 import { moveIndices } from '@/features/playlist/selection';
 import { Bars } from '@/features/playlist/rows';
+import { isSmartRule } from '@/features/smart/evaluate';
 import { createSmartFromTemplate } from '@/features/smart/quick';
 import './sidebar.css';
 
 const FIXED_FIRST = 'all';
+const groupOf = (p: Playlist) => (p.kind === 'normal' ? 2 : isSmartRule(p.rule) ? 1 : 0);
 
 export function Sidebar() {
   const t = useT();
   // First run (empty library): the built-in smart playlists would be a column of «0 треков» — they appear with the music.
   const libraryEmpty = useLibrary((s) => s.loaded && s.tracks.size === 0);
-  const ids = usePlaylists(useShallow((s) => s.list.filter((p) => !libraryEmpty || p.kind === 'normal').map((p) => p.id)));
+  const allList = usePlaylists(useShallow((s) => s.list.filter((p) => !libraryEmpty || p.kind === 'normal')));
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterText, setFilterText] = useState('');
+  const filterRef = useRef<HTMLInputElement>(null);
+  const showSearch = allList.length > 12 || filterOpen;
+  useEffect(() => { if (filterOpen) filterRef.current?.focus(); }, [filterOpen]);
+  const visible = useMemo(() => {
+    const q = normalize(filterText.trim());
+    return q ? allList.filter((p) => normalize(p.name).includes(q)) : allList;
+  }, [allList, filterText]);
+  const ids = useMemo(() => visible.map((p) => p.id), [visible]);
   const listRef = useRef<HTMLDivElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
   const insert = useRef(-1);
@@ -106,22 +119,38 @@ export function Sidebar() {
     <div className="sb">
       <div className="sb-head">
         <span className="label">{t('sidebar.title')}</span>
-        <button className="sb-add" ref={addRef} title={t('sidebar.addTitle')} aria-haspopup="menu"
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            useUi.setState({ menu: { kind: 'custom', x: r.left, y: r.bottom + 4, title: t('sidebar.createMenu'), items: [
-              { label: t('sidebar.newPlaylist'), hint: 'Ctrl N', run: () => void createPlaylist() },
-              { label: t('sidebar.newSmart'), run: () => runCommand('playlist.newSmart') },
-              { t: 'sep' },
-              { label: t('smart.tpl.recentName'), run: () => void createSmartFromTemplate('recent-played') },
-            ] } });
-          }}><Icon name="plus" size={14} /></button>
+        <div className="sb-head-acts">
+          {showSearch && (
+            <button className={`sb-add ${filterOpen ? 'on' : ''}`} title={t('playlist.menu.filterPlaceholder')} aria-label={t('playlist.menu.filterPlaceholder')} aria-pressed={filterOpen}
+              onClick={() => { if (filterOpen) { setFilterText(''); setFilterOpen(false); } else setFilterOpen(true); }}><Icon name="search" size={13} /></button>
+          )}
+          <button className="sb-add" ref={addRef} title={t('sidebar.addTitle')} aria-haspopup="menu"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              useUi.setState({ menu: { kind: 'custom', x: r.left, y: r.bottom + 4, title: t('sidebar.createMenu'), items: [
+                { label: t('sidebar.newPlaylist'), hint: 'Ctrl N', run: () => void createPlaylist() },
+                { label: t('sidebar.newSmart'), run: () => runCommand('playlist.newSmart') },
+                { t: 'sep' },
+                { label: t('smart.tpl.recentName'), run: () => void createSmartFromTemplate('recent-played') },
+              ] } });
+            }}><Icon name="plus" size={14} /></button>
+        </div>
       </div>
+      {filterOpen && (
+        <label className="field sb-filter">
+          <Icon name="filter" size={13} />
+          <input ref={filterRef} value={filterText} placeholder={t('playlist.menu.filterPlaceholder')} spellCheck={false}
+            onChange={(e) => setFilterText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setFilterText(''); setFilterOpen(false); } }} />
+          {filterText && <button type="button" className="pl-filter-x" title={t('playlist.header.clear')} onClick={() => setFilterText('')}><Icon name="close" size={12} /></button>}
+        </label>
+      )}
       <div className="sb-list" ref={listRef} data-dnd-scroll role="listbox" aria-label={t('sidebar.listAria')}
         onFocus={(e) => { focusedPid.current = pidOf(e.target) ?? null; }}
         // a DOM move blurs inside the same commit, before the next frame: only a blur that lasts means «gone elsewhere»
         onBlur={() => requestAnimationFrame(() => { if (!listRef.current?.contains(document.activeElement)) focusedPid.current = null; })}
         onPointerDown={(e) => {
+          if (filterText.trim()) return;
           const id = pidOf(e.target); if (!id || id === FIXED_FIRST) return;
           const name = usePlaylists.getState().byId(id)?.name ?? '';
           beginDrag(e, { kind: 'playlist', playlistId: id }, { label: name });
@@ -134,7 +163,13 @@ export function Sidebar() {
           useUi.setState({ menu: { kind: 'playlist', playlistId: id, x: e.clientX, y: e.clientY } });
         }}>
         <div className="sb-ind" ref={indRef} aria-hidden />
-        {ids.map((id) => <SidebarItem key={id} id={id} />)}
+        {visible.map((p, i) => (
+          <Fragment key={p.id}>
+            {i > 0 && !filterText.trim() && groupOf(p) !== groupOf(visible[i - 1]) && <div className="sb-sep" aria-hidden />}
+            <SidebarItem id={p.id} />
+          </Fragment>
+        ))}
+        {filterText.trim() && !visible.length && <div className="sb-empty">{t('playlist.menu.noPlaylistMatch')}</div>}
         {libraryEmpty && !ids.length && <div className="sb-empty">{t('sidebar.empty')}</div>}
         <NewFromDrop />
         <div className="sb-line" ref={lineRef} />

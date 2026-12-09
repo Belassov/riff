@@ -16,7 +16,7 @@ registerCommands([
   },
   { id: 'player.autoContinue', title: () => t('listening.cmd.autoContinue'), group: 'playback', keywords: () => t('listening.cmd.autoContinueKw'), run: toggleAutoContinue },
   ...MODES.map((mode): Command => ({
-    id: `player.shuffleMode.${mode}`, title: () => t('listening.cmd.shuffleMode', { mode: lower(shuffleModeLabel(mode)) }), group: 'playback', keywords: () => t('listening.cmd.shuffleModeKw'),
+    id: `player.shuffleMode.${mode}`, title: () => t('listening.cmd.shuffleMode', { mode: lower(shuffleModeLabel(mode)) }), group: 'playback', noHotkeys: true, paletteSub: true, keywords: () => t('listening.cmd.shuffleModeKw'),
     run: () => setShuffleMode(mode),
   })),
   {
@@ -28,7 +28,7 @@ registerCommands([
     enabled: () => currentTrackId() != null, run: addCurrentToPlaylist,
   },
   ...LEVELS.map((level): Command => ({
-    id: `headphones.crossfeed.${level}`, title: () => t('listening.cmd.crossfeed', { level: lower(crossfeedLabel(level)) }), group: 'sound', keywords: () => t('listening.cmd.crossfeedKw'),
+    id: `headphones.crossfeed.${level}`, title: () => t('listening.cmd.crossfeed', { level: lower(crossfeedLabel(level)) }), group: 'sound', noHotkeys: true, paletteSub: true, keywords: () => t('listening.cmd.crossfeedKw'),
     run: () => setCrossfeed(level),
   })),
 ]);

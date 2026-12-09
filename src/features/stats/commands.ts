@@ -5,7 +5,7 @@ import { useSettings } from '@/store/settings';
 import { clearHistory, openStats, setHistoryEnabled } from './actions';
 
 registerCommands([
-  { id: 'view.stats', title: () => t('stats.cmd.open'), group: 'navigation', keywords: () => t('stats.cmd.openKw'), run: openStats },
+  { id: 'view.stats', title: () => t('stats.cmd.open'), group: 'navigation', keys: ['Ctrl+4'], keywords: () => t('stats.cmd.openKw'), run: openStats },
   {
     id: 'history.toggle', title: () => t('stats.cmd.toggle'), group: 'library', keywords: () => t('stats.cmd.toggleKw'),
     run: () => setHistoryEnabled(!useSettings.getState().historyEnabled),

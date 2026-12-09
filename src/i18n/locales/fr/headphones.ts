@@ -13,6 +13,7 @@ export const headphones = {
   strength: { label: 'Intensité de la correction', kw: 'intensité pourcentage strength percent amount' },
   bass: { label: 'Garder les basses', kw: 'basses graves bass low frequencies', hint: '100 % laisse les basses du casque telles quelles' },
   crossfeed: {
+    title: 'Crossfeed',
     secKw: 'crossfeed bs2b stéréo scène sonore casque soundstage headphones',
     rowKw: 'off light medium strong désactivé léger moyen fort',
     hint: 'Comme avec des enceintes\u00A0: chaque oreille entend un peu de l’autre canal. Le volume et le centre de la scène ne changent pas.',
@@ -23,6 +24,8 @@ export const headphones = {
     filters: 'Filtres',
   },
   ab: {
+    rowLabel: 'Comparer A/B',
+    rowKw: 'ab bypass comparer sans correction',
     unknown: 'Impossible de confirmer l’état A/B',
     title: 'Comparer avec et sans correction (Ctrl B). Maintiens pour comparer tant que tu appuies',
     unavailable: 'A/B est disponible quand la correction est activée',
@@ -31,6 +34,8 @@ export const headphones = {
     hint: 'Clique pour basculer, maintiens pour comparer tant que tu appuies\u00A0· {key}',
   },
   graph: {
+    rowLabel: 'Courbe de réponse en fréquence',
+    rowKw: 'graphique courbe réponse harman cible',
     aria: 'Réponse en fréquence\u00A0: casque, cible et correction',
     headphones: 'Casque',
     target: 'Cible',

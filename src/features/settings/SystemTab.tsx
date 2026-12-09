@@ -10,6 +10,7 @@ import { Icon } from '@/components/Icon';
 import { FailureNotice } from '@/components/FailureNotice';
 import { comboFromEvent, prettyCombo } from '@/commands/registry';
 import { ToggleRow } from '@/features/overlays/shared';
+import { openSettings } from '@/features/overlays/settingsNav';
 import { LanguageSelect } from '@/components/LanguageSelect';
 import { t as tt, useT } from '@/i18n';
 import { tn } from '@/i18n/nodes';
@@ -56,16 +57,13 @@ export function SystemTab() {
         <div className="set-warn"><Icon name="warning" size={14} /><span>{t('settings.system.testInstance')}</span></div>
       )}
 
-      <Sec title={t('settings.system.window.sec')} kw={t('settings.system.window.secKw')}>
+      <Sec title={t('settings.system.window.sec')} kw={`${t('settings.system.window.secKw')} ${t('settings.system.taskbar.secKw')}`}>
         <Row id="sys.closeToTray" label={t('settings.system.closeToTray.label')} kw={t('settings.system.closeToTray.kw')}>
           <ToggleRow label={t('settings.system.closeToTray.label')} hint={t('settings.system.closeToTray.hint')} on={s.closeToTray} onChange={(closeToTray) => set({ closeToTray })} />
         </Row>
         <Row id="sys.minimizeToTray" label={t('settings.system.minimizeToTray.label')} kw={t('settings.system.minimizeToTray.kw')}>
           <ToggleRow label={t('settings.system.minimizeToTray.label')} hint={t('settings.system.minimizeToTray.hint')} on={s.minimizeToTray} onChange={(minimizeToTray) => set({ minimizeToTray })} />
         </Row>
-      </Sec>
-
-      <Sec title={t('settings.system.taskbar.sec')} kw={t('settings.system.taskbar.secKw')}>
         <Row id="sys.taskbarProgress" label={t('settings.system.taskbarProgress.label')} kw={t('settings.system.taskbarProgress.kw')}>
           <ToggleRow label={t('settings.system.taskbarProgress.label')} hint={t('settings.system.taskbarProgress.hint')} on={s.taskbarProgress} onChange={(taskbarProgress) => set({ taskbarProgress })} />
         </Row>
@@ -73,14 +71,11 @@ export function SystemTab() {
 
       <GlobalKeys s={s} errors={status?.hotkeyErrors ?? {}} set={set} />
 
-      <Sec title={t('settings.system.notifications.sec')} kw={t('settings.system.notifications.secKw')}>
+      <Sec title={t('settings.system.notifications.sec')} kw={`${t('settings.system.notifications.secKw')} ${t('settings.system.startup.secKw')}`}>
         <Row id="sys.trackNotifications" label={t('settings.system.trackNotifications.label')} kw={t('settings.system.trackNotifications.kw')}>
           <ToggleRow label={t('settings.system.trackNotifications.label')} hint={t('settings.system.trackNotifications.hint')} on={s.trackNotifications} onChange={(trackNotifications) => set({ trackNotifications })} />
           {s.trackNotifications && <Problem text={status?.notificationError && t('settings.system.trackNotifications.failed', { err: status.notificationError })} />}
         </Row>
-      </Sec>
-
-      <Sec title={t('settings.system.startup.sec')} kw={t('settings.system.startup.secKw')}>
         <Row id="sys.autostart" label={t('settings.system.autostart.label')} kw={t('settings.system.autostart.kw')}>
           <ToggleRow label={t('settings.system.autostart.label')} hint={t('settings.system.autostart.hint')} on={s.autostart} onChange={(autostart) => set({ autostart })} />
           <Problem text={status?.autostartError && t('settings.system.autostart.failed', { err: status.autostartError })} />
@@ -133,17 +128,33 @@ function GlobalKeys({ s, errors, set }: { s: SystemSettings; errors: Partial<Rec
                     {combo !== a.def && (
                       <button className="icon-btn" style={{ width: 26, height: 26 }} title={t('settings.system.globalKeys.restoreDefault')} aria-label={t('settings.system.globalKeys.restoreAria', { title })} onClick={() => assign(a.id, a.def)}><Icon name="undo" size={13} /></button>
                     )}
-                    <button className={`set-key mono ${capturing ? 'cap' : ''} ${err ? 'conflict' : ''} ${combo ? '' : 'empty'}`}
-                      aria-label={t('settings.system.globalKeys.rowAria', { title, combo: combo ? prettyCombo(combo) : t('settings.system.globalKeys.unassigned') })}
-                      onClick={() => setCap(capturing ? null : a.id)} onBlur={() => capturing && setCap(null)} title={err ?? t('settings.system.globalKeys.rebind')}>
-                      {capturing ? t('settings.system.globalKeys.press') : combo ? prettyCombo(combo) : '+'}
-                    </button>
+                    <span className="set-key-wrap sys-key-wrap">
+                      <button className={`set-key mono ${capturing ? 'cap' : ''} ${err ? 'conflict' : ''} ${combo ? '' : 'empty'}`}
+                        aria-label={t('settings.system.globalKeys.rowAria', { title, combo: combo ? prettyCombo(combo) : t('settings.system.globalKeys.unassigned') })}
+                        onClick={() => setCap(capturing ? null : a.id)} onBlur={() => capturing && setCap(null)}
+                        onContextMenu={(e) => { if (combo) { e.preventDefault(); assign(a.id, ''); } }}
+                        title={err ?? t('settings.system.globalKeys.rebind')}>
+                        {capturing ? t('settings.system.globalKeys.press') : combo ? prettyCombo(combo) : '+'}
+                      </button>
+                      {combo && !capturing && (
+                        <button type="button" className="set-key-x" title={t('common.action.remove')} aria-label={t('common.action.remove')}
+                          onClick={(e) => { e.stopPropagation(); assign(a.id, ''); }}><Icon name="close" size={11} /></button>
+                      )}
+                    </span>
                   </div>
                   <Problem text={err} />
                 </div>
               );
             })}
-            <div className="set-hint">{t('settings.system.globalKeys.hint2')}</div>
+            <div className="set-hk-hint-row">
+              <span className="set-hint">{t('settings.system.globalKeys.hint2')}</span>
+              <button type="button" className="set-inline-link" onClick={() => openSettings('hotkeys')}>{t('settings.system.globalKeys.inAppLink')}</button>
+            </div>
+          </div>
+        )}
+        {!s.globalHotkeys && (
+          <div className="set-hk-hint-row">
+            <button type="button" className="set-inline-link" onClick={() => openSettings('hotkeys')}>{t('settings.system.globalKeys.inAppLink')}</button>
           </div>
         )}
       </Row>

@@ -13,6 +13,7 @@ export const headphones = {
   strength: { label: 'Intensidade da correção', kw: 'intensidade porcentagem quantidade strength' },
   bass: { label: 'Manter graves', kw: 'graves baixas frequências bass', hint: '100 % deixa os graves dos fones como estão' },
   crossfeed: {
+    title: 'Crossfeed',
     secKw: 'crossfeed bs2b estéreo palco sonoro fones headphones',
     rowKw: 'desativado leve médio forte off light medium strong',
     hint: 'Como em caixas de som: cada ouvido escuta um pouco do outro canal. O volume e o centro do palco não mudam.',
@@ -23,6 +24,8 @@ export const headphones = {
     filters: 'Filtros',
   },
   ab: {
+    rowLabel: 'Comparar A/B',
+    rowKw: 'ab bypass comparar sem correção',
     unknown: 'Não foi possível confirmar o estado da comparação A/B',
     title: 'Comparar com e sem correção (Ctrl B). Mantenha pressionado para comparar enquanto segura',
     unavailable: 'O A/B está disponível quando a correção está ativada',
@@ -31,6 +34,8 @@ export const headphones = {
     hint: 'Clique para alternar, segure para comparar enquanto pressiona · {key}',
   },
   graph: {
+    rowLabel: 'Gráfico de resposta em frequência',
+    rowKw: 'gráfico curva resposta harman alvo',
     aria: 'Resposta de frequência: fones, alvo e correção',
     headphones: 'Fones',
     target: 'Alvo',

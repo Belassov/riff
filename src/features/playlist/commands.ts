@@ -8,7 +8,8 @@ import { registerCommands } from '@/commands/registry';
 import { t } from '@/i18n';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
-import { openOverlay, toast, useUi } from '@/store/ui';
+import { openSettings } from '@/features/overlays/settingsNav';
+import { toast, useUi } from '@/store/ui';
 import type { SortKey } from '@/lib/search';
 import { finder, getActiveList, listFocusedStrict, listHasFocus, sorter } from './trackList';
 import { copyTracks } from './trackActions';
@@ -67,16 +68,16 @@ registerCommands([
     id: 'playlist.removeSelected', title: () => t('playlist.cmd.removeSelected'), group: 'playlist', keys: ['Delete'], hidden: true,
     enabled: () => noLayer() && listHasFocus() && !!getActiveList()?.canRemove(), run: () => L().removeSelected(),
   },
-  { id: 'list.down', title: () => t('playlist.cmd.down'), group: 'playlist', keys: ['ArrowDown'], hidden: true, enabled: listOk, run: () => L().move(1, false) },
-  { id: 'list.up', title: () => t('playlist.cmd.up'), group: 'playlist', keys: ['ArrowUp'], hidden: true, enabled: listOk, run: () => L().move(-1, false) },
-  { id: 'list.extendDown', title: () => t('playlist.cmd.extendDown'), group: 'playlist', keys: ['Shift+ArrowDown'], hidden: true, enabled: listOk, run: () => L().move(1, true) },
-  { id: 'list.extendUp', title: () => t('playlist.cmd.extendUp'), group: 'playlist', keys: ['Shift+ArrowUp'], hidden: true, enabled: listOk, run: () => L().move(-1, true) },
-  { id: 'list.home', title: () => t('playlist.cmd.home'), group: 'playlist', keys: ['Home'], hidden: true, enabled: listOk, run: () => L().moveEdge(false, false) },
-  { id: 'list.end', title: () => t('playlist.cmd.end'), group: 'playlist', keys: ['End'], hidden: true, enabled: listOk, run: () => L().moveEdge(true, false) },
-  { id: 'list.extendHome', title: () => t('playlist.cmd.extendHome'), group: 'playlist', keys: ['Shift+Home'], hidden: true, enabled: listOk, run: () => L().moveEdge(false, true) },
-  { id: 'list.extendEnd', title: () => t('playlist.cmd.extendEnd'), group: 'playlist', keys: ['Shift+End'], hidden: true, enabled: listOk, run: () => L().moveEdge(true, true) },
-  { id: 'list.pageDown', title: () => t('playlist.cmd.pageDown'), group: 'playlist', keys: ['PageDown'], hidden: true, enabled: listOk, run: () => L().page(1, false) },
-  { id: 'list.pageUp', title: () => t('playlist.cmd.pageUp'), group: 'playlist', keys: ['PageUp'], hidden: true, enabled: listOk, run: () => L().page(-1, false) },
+  { id: 'list.down', title: () => t('playlist.cmd.down'), group: 'playlist', keys: ['ArrowDown'], hidden: true, noHotkeys: true, enabled: listOk, run: () => L().move(1, false) },
+  { id: 'list.up', title: () => t('playlist.cmd.up'), group: 'playlist', keys: ['ArrowUp'], hidden: true, noHotkeys: true, enabled: listOk, run: () => L().move(-1, false) },
+  { id: 'list.extendDown', title: () => t('playlist.cmd.extendDown'), group: 'playlist', keys: ['Shift+ArrowDown'], hidden: true, noHotkeys: true, enabled: listOk, run: () => L().move(1, true) },
+  { id: 'list.extendUp', title: () => t('playlist.cmd.extendUp'), group: 'playlist', keys: ['Shift+ArrowUp'], hidden: true, noHotkeys: true, enabled: listOk, run: () => L().move(-1, true) },
+  { id: 'list.home', title: () => t('playlist.cmd.home'), group: 'playlist', keys: ['Home'], hidden: true, noHotkeys: true, enabled: listOk, run: () => L().moveEdge(false, false) },
+  { id: 'list.end', title: () => t('playlist.cmd.end'), group: 'playlist', keys: ['End'], hidden: true, noHotkeys: true, enabled: listOk, run: () => L().moveEdge(true, false) },
+  { id: 'list.extendHome', title: () => t('playlist.cmd.extendHome'), group: 'playlist', keys: ['Shift+Home'], hidden: true, noHotkeys: true, enabled: listOk, run: () => L().moveEdge(false, true) },
+  { id: 'list.extendEnd', title: () => t('playlist.cmd.extendEnd'), group: 'playlist', keys: ['Shift+End'], hidden: true, noHotkeys: true, enabled: listOk, run: () => L().moveEdge(true, true) },
+  { id: 'list.pageDown', title: () => t('playlist.cmd.pageDown'), group: 'playlist', keys: ['PageDown'], hidden: true, noHotkeys: true, enabled: listOk, run: () => L().page(1, false) },
+  { id: 'list.pageUp', title: () => t('playlist.cmd.pageUp'), group: 'playlist', keys: ['PageUp'], hidden: true, noHotkeys: true, enabled: listOk, run: () => L().page(-1, false) },
   // Menu key / Shift+F10 while the keyboard is "nowhere" (focus on the page body — the arrows already drive the list then).
   // With the focus inside the list its own handler opens the same menu first.
   { id: 'list.menu', title: () => t('playlist.cmd.menu'), group: 'playlist', keys: ['ContextMenu', 'Shift+F10'], hidden: true, enabled: listOk, run: () => { L().menuAtCursor(); } },
@@ -93,13 +94,13 @@ registerCommands([
     id: 'playlist.followPlayback', title: () => t('playlist.cmd.followPlayback'), group: 'playlist', keywords: () => t('playlist.cmd.followPlaybackKw'),
     run: () => {
       const s = useSettings.getState(); const on = !s.followPlayback; s.set({ followPlayback: on });
-      toast(on ? t('playlist.cmd.followOnToast') : t('playlist.cmd.followOffToast'), { label: t('common.action.configure'), run: () => openOverlay('layout') });
+      toast(on ? t('playlist.cmd.followOnToast') : t('playlist.cmd.followOffToast'), { label: t('common.action.configure'), run: () => openSettings('sound') });
     },
   },
 
   // ---- sorting (the table header is mouse-only; these are its keyboard / palette twins) ----
   ...SORTS.map(([key, by, kw]) => ({
-    id: `playlist.sort.${key}`, title: () => t('playlist.cmd.sortBy', { by: by() }), group: 'playlist' as const, keywords: () => t('playlist.cmd.sortKw', { kw: kw() }),
+    id: `playlist.sort.${key}`, title: () => t('playlist.cmd.sortBy', { by: by() }), group: 'playlist' as const, noHotkeys: true, paletteSub: true, keywords: () => t('playlist.cmd.sortKw', { kw: kw() }),
     enabled: () => inPlaylistView() && !!sorter.current,
     run: () => {
       const s = sorter.current?.(key); if (!s) return;
@@ -107,7 +108,7 @@ registerCommands([
     },
   })),
   {
-    id: 'playlist.sort.none', title: () => t('playlist.cmd.sortNone'), group: 'playlist', keywords: () => t('playlist.cmd.sortNoneKw'),
+    id: 'playlist.sort.none', title: () => t('playlist.cmd.sortNone'), group: 'playlist', noHotkeys: true, paletteSub: true, keywords: () => t('playlist.cmd.sortNoneKw'),
     enabled: () => inPlaylistView() && !!sorter.current, run: () => { sorter.current?.(null); toast(t('playlist.cmd.sortNoneToast')); },
   },
 ]);

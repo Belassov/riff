@@ -64,11 +64,14 @@ registerCommands([
   { id: 'view.toggleMode', title: () => t('app.cmd.toggleMode'), group: 'view', keys: ['Ctrl+Shift+T'], run: () => useSettings.getState().set({ mode: useSettings.getState().mode === 'dark' ? 'light' : 'dark' }) },
   // «Стиль: <Name>» for every registered theme (ids stay view.styleKinetic / view.styleRiso … for saved hotkeys).
   ...STYLES.map((st) => ({
-    id: `view.style${st.name}`, title: () => t('app.cmd.style', { name: st.name }), group: 'view' as const, keywords: () => t('app.cmd.styleKw', { desc: st.description }), run: () => setStyle(st.id),
+    id: `view.style${st.name}`, title: () => t('app.cmd.style', { name: st.name }), group: 'view' as const, noHotkeys: true, paletteSub: true, keywords: () => t('app.cmd.styleKw', { desc: st.description }), run: () => setStyle(st.id),
   })),
   { id: 'view.density', title: () => t('app.cmd.density'), group: 'view', run: () => useSettings.getState().set({ density: useSettings.getState().density === 'compact' ? 'medium' : 'compact' }) },
+  { id: 'view.toggleSidebar', title: () => t('overlays.layout.panelSidebar'), group: 'view', keywords: () => t('settings.elsewhere.panels.kw'), run: () => { const s = useSettings.getState(); s.set({ panels: { ...s.panels, sidebar: !s.panels.sidebar } }); } },
+  { id: 'view.toggleRight', title: () => t('overlays.layout.panelRight'), group: 'view', keywords: () => t('settings.elsewhere.panels.kw'), run: () => { const s = useSettings.getState(); s.set({ panels: { ...s.panels, right: !s.panels.right } }); } },
+  { id: 'view.toggleViz', title: () => t('overlays.layout.panelViz'), group: 'view', keywords: () => t('settings.elsewhere.panels.kw'), run: () => { const s = useSettings.getState(); s.set({ panels: { ...s.panels, viz: !s.panels.viz } }); } },
   {
-    id: 'app.escape', title: () => t('app.cmd.escape'), group: 'app', keys: ['Escape'], global: true, hidden: true,
+    id: 'app.escape', title: () => t('app.cmd.escape'), group: 'app', keys: ['Escape'], global: true, hidden: true, noHotkeys: true,
     run: () => {
       const u = useUi.getState();
       if (u.menu) useUi.setState({ menu: null });

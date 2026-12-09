@@ -52,6 +52,8 @@ import './npfull.css';
 const IDLE_MS = 3000;
 const STATUS = { playing: 'player.status.playing', paused: 'player.status.paused', stopped: 'player.status.stopped' } as const satisfies Record<string, Key>;
 const BG_LABEL = { live: 'player.npfull.bgLive', cover: 'player.npfull.bgCover', theme: 'player.npfull.bgTheme' } as const satisfies Record<string, Key>;
+const REACT_ORDER = ['off', 'soft', 'strong'] as const;
+const REACT_LABEL = { off: 'common.state.off', soft: 'overlays.layout.soft', strong: 'overlays.layout.strong' } as const satisfies Record<(typeof REACT_ORDER)[number], Key>;
 const NOTE = { again: 'player.npfull.again', stopAfter: 'player.npfull.stopAfter' } as const satisfies Record<NextNote, Key>;
 
 export function NowPlayingFull() {
@@ -62,6 +64,7 @@ export function NowPlayingFull() {
   const trk = useLibrary((s) => (trackId != null ? s.tracks.get(trackId) : undefined));
   const coverBg = useSettings((s) => s.npCoverBg);
   const liveBg = useSettings((s) => s.npBgLive);
+  const bgReact = useSettings((s) => s.npBgReact);
   const clock = useSettings((s) => s.npClock);
   const narrow = useWindowWidth() < 700;
   // WebGL unavailable / context failed → the still blurred cover instead (for this view's lifetime).
@@ -137,6 +140,11 @@ export function NowPlayingFull() {
         <div className="npf-tools npf-fade">
           <button className={`icon-btn ${coverBg ? 'on' : ''}`} aria-pressed={coverBg} title={t('player.npfull.bgTip', { mode: t(BG_LABEL[bg]) })}
             onClick={() => set(bg === 'live' ? { npBgLive: false } : bg === 'cover' ? { npCoverBg: false } : { npCoverBg: true, npBgLive: true })}><Icon name="image" /></button>
+          {bg === 'live' && !glFailed && (
+            <button className={`icon-btn ${bgReact !== 'off' ? 'on' : ''}`} aria-pressed={bgReact !== 'off'}
+              title={t('player.npfull.reactTip', { mode: t(REACT_LABEL[bgReact]) })}
+              onClick={() => set({ npBgReact: REACT_ORDER[(REACT_ORDER.indexOf(bgReact) + 1) % REACT_ORDER.length] })}><Icon name="wave" /></button>
+          )}
           <button className={`icon-btn ${clock ? 'on' : ''}`} aria-pressed={clock} title={clock ? t('player.npfull.clockOn') : t('player.npfull.clockOff')} onClick={() => set({ npClock: !clock })}><Icon name="clock" /></button>
           <button className="icon-btn" title={t('player.npfull.collapseTip')} aria-label={t('player.npfull.collapse')} onClick={closeNpFull}><Icon name="shrink" /></button>
         </div>

@@ -145,13 +145,14 @@ export function LibraryTab() {
       <LibraryToolsSection />
 
       <Sec title={t('settings.library.stats.sec')} kw={t('settings.library.stats.secKw')}>
-        <div className="set-stats">
-          <Stat n={n(stats.tracks)} l={t('settings.library.stats.tracks', { n: stats.tracks })} />
-          <Stat n={n(stats.albums)} l={t('settings.library.stats.albums', { n: stats.albums })} />
-          <Stat n={n(stats.artists)} l={t('settings.library.stats.artists', { n: stats.artists })} />
-          <Stat n={days ? t('settings.library.stats.daysHours', { d: days, h: Math.floor((stats.dur % 86400) / 3600) }) : formatTotal(stats.dur)} l={t('settings.library.stats.totalDuration')} />
-        </div>
-        <div className="set-hint mono">{t('settings.library.stats.lossless', { pct: t('common.unit.percent', { v: stats.tracks ? Math.round((stats.lossless / stats.tracks) * 100) : 0 }), tracks: tracksWord(stats.hires) })}</div>
+        <Row id="library.stats" label={t('settings.library.stats.sec')} kw={t('settings.library.stats.secKw')}>
+          <div className="set-lib-summary mono">
+            <div>
+              {n(stats.tracks)} {t('settings.library.stats.tracks', { n: stats.tracks })} · {n(stats.albums)} {t('settings.library.stats.albums', { n: stats.albums })} · {n(stats.artists)} {t('settings.library.stats.artists', { n: stats.artists })} · {days ? t('settings.library.stats.daysHours', { d: days, h: Math.floor((stats.dur % 86400) / 3600) }) : formatTotal(stats.dur)}
+            </div>
+            <div className="set-hint mono">{t('settings.library.stats.lossless', { pct: t('common.unit.percent', { v: stats.tracks ? Math.round((stats.lossless / stats.tracks) * 100) : 0 }), tracks: tracksWord(stats.hires) })}</div>
+          </div>
+        </Row>
       </Sec>
 
       <section className="set-sec">
@@ -186,8 +187,4 @@ export function LibraryTab() {
       </section>
     </>
   );
-}
-
-function Stat({ n: value, l }: { n: string; l: string }) {
-  return <div className="set-stat"><div className="set-stat-n mono">{value}</div><div className="set-stat-l">{l}</div></div>;
 }

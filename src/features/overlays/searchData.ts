@@ -14,6 +14,7 @@ export interface GenreEntry { name: string; ids: number[] }
 let genreCache: { version: number; index: SearchIndex<GenreEntry> } | null = null;
 let plCache: { list: Playlist[]; index: SearchIndex<Playlist> } | null = null;
 let cmdCache: { n: number; lang: string; index: SearchIndex<Command> } | null = null;
+let subCmdCache: { n: number; lang: string; index: SearchIndex<Command> } | null = null;
 
 export function libraryIndexes() {
   const s = useLibrary.getState();
@@ -47,11 +48,19 @@ export function playlistIndex() {
 }
 
 export function commandIndex() {
-  const cmds = allCommands().filter((c) => !c.hidden);
+  const cmds = allCommands().filter((c) => !c.hidden && !c.paletteSub);
   // Current language + English (title, keywords): an English word finds a command in every UI language.
   const lang = getLang();
   if (!cmdCache || cmdCache.n !== cmds.length || cmdCache.lang !== lang) cmdCache = { n: cmds.length, lang, index: new SearchIndex(cmds, (c) => { const s = commandSearchText(c); return [s.title, s.keywords, s.group, s.english]; }, [1, 0.7, 0.4, 0.6]) };
   return cmdCache.index;
+}
+
+/** Flat enum commands backed by a 2-step picker — surfaced only on specific leaf queries (e.g. «Мини-плеер: карточка»). */
+export function subCommandIndex() {
+  const cmds = allCommands().filter((c) => !c.hidden && !!c.paletteSub);
+  const lang = getLang();
+  if (!subCmdCache || subCmdCache.n !== cmds.length || subCmdCache.lang !== lang) subCmdCache = { n: cmds.length, lang, index: new SearchIndex(cmds, (c) => { const s = commandSearchText(c); return [s.title, s.english]; }, [1, 0.6]) };
+  return subCmdCache.index;
 }
 
 /** Build indexes in idle time (call after library load and on every library change). */

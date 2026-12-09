@@ -14,6 +14,7 @@ export const headphones: PartialMessages<typeof En> = {
   strength: { label: 'Intensidad de la corrección', kw: 'intensidad porcentaje cantidad strength percent amount' },
   bass: { label: 'Conservar graves', kw: 'graves bajas frecuencias bass low frequencies', hint: 'Al 100 % se deja el bajo de los auriculares tal cual' },
   crossfeed: {
+    title: 'Crossfeed',
     secKw: 'crossfeed bs2b estéreo escena sonora auriculares stereo soundstage headphones',
     rowKw: 'no ligero medio fuerte off light medium strong',
     hint: 'Como con altavoces: cada oído oye un poco del otro canal. El volumen y el centro de la escena no cambian.',
@@ -24,6 +25,8 @@ export const headphones: PartialMessages<typeof En> = {
     filters: 'Filtros',
   },
   ab: {
+    rowLabel: 'Comparar A/B',
+    rowKw: 'ab bypass comparar sin corrección',
     unknown: 'No se pudo confirmar el estado de A/B',
     title: 'Comparar con y sin corrección (Ctrl B). Mantén pulsado para comparar mientras tanto',
     unavailable: 'A/B está disponible cuando la corrección está activada',
@@ -32,6 +35,8 @@ export const headphones: PartialMessages<typeof En> = {
     hint: 'Haz clic para cambiar, mantén pulsado para comparar mientras tanto · {key}',
   },
   graph: {
+    rowLabel: 'Gráfico de respuesta en frecuencia',
+    rowKw: 'gráfico curva respuesta harman objetivo',
     aria: 'Respuesta en frecuencia: auriculares, objetivo y corrección',
     headphones: 'Auriculares',
     target: 'Objetivo',

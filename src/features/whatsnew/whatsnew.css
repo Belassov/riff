@@ -3,6 +3,9 @@
 .wn-head{flex:none;display:flex;align-items:center;gap:8px;height:46px;padding:0 6px 0 14px;border-bottom:1px solid var(--line)}
 .wn-ico{color:var(--acc-fg)}
 .wn-title{font-size:17px;line-height:1;white-space:nowrap}
+.wn-nav{display:inline-flex;align-items:center;gap:2px;font-size:11px;color:var(--mu)}
+.wn-nav-btn{width:22px;height:22px}
+.wn-ver{padding:0 2px;color:var(--tx)}
 .wn-date{margin-left:auto;font-size:10.5px;color:var(--mu);white-space:nowrap}
 .wn-x{width:30px;height:30px}
 .wn-list{flex:1;min-height:0;overflow-y:auto;margin:0;padding:4px 0;list-style:none}
@@ -19,3 +22,6 @@
 .wn-ok{flex:none;padding:0 14px}
 @media (max-width:560px){.wn{right:8px;left:8px;width:auto;bottom:86px}}
 @media (max-height:520px){.wn{max-height:calc(100vh - 100px)}}
+/* Keep toasts clear of the corner card while «Что нового» is open. */
+body:has(.wn) .toasts:not(.mini-urgent){right:428px}
+@media (max-width:820px){body:has(.wn) .toasts:not(.mini-urgent){right:12px;bottom:auto;top:64px}}

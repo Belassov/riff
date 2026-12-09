@@ -43,6 +43,8 @@ const ICONS = {
   target: { body: <><circle cx="12" cy="12" r="7.5" /><circle cx="12" cy="12" r="2.5" fill="currentColor" strokeWidth={0} /></> },
   timer: { body: <><circle cx="12" cy="13" r="7.5" /><path d="M12 9v4l2.5 2M9.5 2.5h5" /></> },
   undo: { d: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11' },
+  refresh: { d: 'M20 11a8 8 0 0 0-14.5-4.7L3 9M3 4.5V9h4.5M4 13a8 8 0 0 0 14.5 4.7L21 15M21 19.5V15h-4.5' },
+  wave: { d: 'M3 12h3l2.2-6 3.6 12 2.4-7 1.8 3H21' },
   clock: { body: <><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></> },
   image: { body: <><rect x="3.5" y="5" width="17" height="14" rx="1.5" /><path d="M3.5 16l4.5-4.5 4 4 3-3 5.5 5.5" /><circle cx="9" cy="9.5" r="1.4" fill="currentColor" strokeWidth={0} /></> },
   marker: { d: 'M4 20h7M13.5 5.5l5 5M8 16l-1.5-1.5 9-9a1.5 1.5 0 0 1 2 0l1 1a1.5 1.5 0 0 1 0 2l-9 9z' },

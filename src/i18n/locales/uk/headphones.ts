@@ -13,6 +13,7 @@ export const headphones: PartialMessages<typeof En> = {
   strength: { label: 'Сила корекції', kw: 'сила відсоток strength percent amount' },
   bass: { label: 'Зберегти бас', kw: 'бас низькі частоти bass low frequencies', hint: '100 % залишає бас навушників як є' },
   crossfeed: {
+    title: 'Кросфід (Crossfeed)',
     secKw: 'crossfeed bs2b стерео сцена навушники stereo soundstage headphones',
     rowKw: 'вимк легкий середній сильний off light medium strong',
     hint: 'Як із колонками: кожне вухо чує трохи іншого каналу. Гучність і центр сцени не змінюються.',
@@ -28,6 +29,8 @@ export const headphones: PartialMessages<typeof En> = {
     filters: 'Фільтри',
   },
   ab: {
+    rowLabel: 'Порівняння A/B',
+    rowKw: 'ab порівняти без корекції байпас',
     unknown: 'Не вдалося підтвердити стан A/B',
     title: 'Порівняти зі скоригованим і нескоригованим звуком (Ctrl B). Утримуйте, щоб порівнювати, доки натиснуто',
     unavailable: 'A/B доступне, коли корекцію ввімкнено',
@@ -36,6 +39,8 @@ export const headphones: PartialMessages<typeof En> = {
     hint: 'Клацніть, щоб перемкнути, утримуйте для порівняння · {key}',
   },
   graph: {
+    rowLabel: 'Графік АЧХ',
+    rowKw: 'графік ачх крива харман ціль',
     aria: 'Частотна характеристика: навушники, ціль і корекція',
     headphones: 'Навушники',
     target: 'Ціль',

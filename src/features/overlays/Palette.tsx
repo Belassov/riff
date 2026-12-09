@@ -12,11 +12,17 @@ import { t as tr, useT, type Key } from '@/i18n';
 import { formatBadge, formatTime, tracksWord } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
+import { matchesTokens, queryTokens } from '@/lib/search';
 import { normalize } from '@/lib/searchIndex';
 import { matchRanges } from '@/lib/searchHighlight';
+import { useAudio } from '@/store/audio';
+import { useEq } from '@/store/eq';
+import { useHeadphones } from '@/store/headphones';
 import { useSettings } from '@/store/settings';
 import { closeOverlay, useUi } from '@/store/ui';
-import { commandIndex, genreIndex, libraryIndexes, playlistIndex } from './searchData';
+import { useSleep } from '@/features/transport/sleep';
+import { commandIndex, genreIndex, libraryIndexes, playlistIndex, subCommandIndex } from './searchData';
+import { getPicker, pickerIndex, type PalettePicker } from './palettePickers';
 import { loadSpotifyPalette } from '@/features/spotify/activation';
 import type { SpotifyPaletteResults } from '@/features/spotify/palette';
 import { isSmartRule } from '@/features/smart/evaluate';
@@ -133,7 +139,34 @@ function commandItem(c: Command): Item {
   };
 }
 
-function buildGroups(query: string, spotifyItems: Item[]): Group[] {
+function pickerItem(p: PalettePicker, enterPicker: (p: PalettePicker) => void): Item {
+  return {
+    key: `pk:${p.id}`,
+    primary: p.title(),
+    secondary: commandGroupLabel(p.group),
+    right: '›',
+    thumb: { kind: 'icon', icon: p.icon },
+    run: () => enterPicker(p),
+  };
+}
+
+function buildPickerItems(picker: PalettePicker, query: string): Item[] {
+  const toks = queryTokens(query);
+  const opts = picker.options();
+  const filtered = toks.length
+    ? opts.filter((o) => matchesTokens(normalize(`${o.label} ${o.secondary ?? ''}`), toks))
+    : opts;
+  return filtered.map((o) => ({
+    key: `opt:${o.key}`,
+    primary: o.label,
+    secondary: o.secondary ?? '',
+    right: o.active ? '✓' : '',
+    thumb: { kind: 'icon', icon: picker.icon },
+    run: () => { if (!o.keepOpen) close(); void o.run(); },
+  }));
+}
+
+function buildGroups(query: string, spotifyItems: Item[], enterPicker: (p: PalettePicker) => void): Group[] {
   const lib = useLibrary.getState();
   const q = query.trim();
   if (!q) {
@@ -221,9 +254,17 @@ function buildGroups(query: string, spotifyItems: Item[]): Group[] {
   }));
   // Near-ties keep the registry order (views and core actions are registered first): «экв» → «Эквалайзер и Авто-EQ»
   // (opens it) before «Эквалайзер вкл/выкл», which only won by being one letter shorter.
-  const commandHits = commandIndex().search(q, 5).filter((h) => h.item.enabled?.() ?? true)
-    .sort((a, b) => Math.round(b.score / 2) - Math.round(a.score / 2) || a.index - b.index);
-  const commands = commandHits.map((h) => h.item).map(commandItem);
+  // Two-step pickers merge into the same Commands list; specific leaf queries («Мини-плеер: карточка») also resolve directly.
+  const tokens = nq.split(' ').length || 1;
+  const cmdCandidates: Array<{ score: number; order: number; item: Item }> = [
+    ...commandIndex().search(q, 5).filter((h) => h.item.enabled?.() ?? true)
+      .map((h) => ({ score: h.score, order: h.index, item: commandItem(h.item) })),
+    ...pickerIndex().search(q, 4).filter((h) => h.item.enabled?.() ?? true)
+      .map((h) => ({ score: h.score, order: 1000 + h.index, item: pickerItem(h.item, enterPicker) })),
+    ...subCommandIndex().search(q, 3).filter((h) => (h.item.enabled?.() ?? true) && (q.includes(':') || h.score / tokens >= 84))
+      .map((h) => ({ score: h.score, order: 2000 + h.index, item: commandItem(h.item) })),
+  ].sort((a, b) => Math.round(b.score / 2) - Math.round(a.score / 2) || a.order - b.order).slice(0, 6);
+  const commands = cmdCandidates.map((h) => h.item);
   const groups = [
     { id: 'tracks' as const, items: tracks }, { id: 'albums' as const, items: albums }, { id: 'artists' as const, items: artists }, { id: 'genres' as const, items: genres },
     { id: 'playlists' as const, items: playlists }, { id: 'spotify' as const, items: spotifyItems }, { id: 'commands' as const, items: commands },
@@ -234,11 +275,10 @@ function buildGroups(query: string, spotifyItems: Item[]): Group[] {
   else if (exact < 0) {
     // A command whose title starts (or has a word starting) with the query beats weaker music hits — «экв» + Enter
     // must open the equalizer, not a track that only matched through the swapped keyboard layout or scattered letters.
-    const tokens = nq.split(' ').length || 1;
     const top = (hits: Array<{ score: number }>) => (hits[0]?.score ?? 0) / tokens;
     const music = Math.max(top(trackHits), top(albumHits), top(artistHits), top(playlistHits));
     const ci = groups.findIndex((g) => g.id === 'commands');
-    if (ci > 0 && top(commandHits) >= 76 && top(commandHits) > music + 8) groups.unshift(...groups.splice(ci, 1));
+    if (ci > 0 && top(cmdCandidates) >= 76 && top(cmdCandidates) > music + 8) groups.unshift(...groups.splice(ci, 1));
   }
   return groups;
 }
@@ -246,16 +286,53 @@ function buildGroups(query: string, spotifyItems: Item[]): Group[] {
 export function Palette() {
   const t = useT();
   const [q, setQ] = useState('');
+  const [pickerId, setPickerId] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const version = useLibrary((s) => s.version);
   const plList = usePlaylists((s) => s.list);
   const spotifyOn = useSettings((s) => s.spotifyEnabled);
+  const audioDevices = useAudio((s) => s.devices);
+  const audioDeviceList = useAudio((s) => s.deviceList);
+  const audioSettings = useAudio((s) => s.s);
+  const hpSettings = useHeadphones((s) => s.s);
+  const eqState = useEq((s) => s.eq);
+  const sleepEnds = useSleep((s) => s.endsAt);
   const [spotifyResults, setSpotifyResults] = useState<SpotifyPaletteResults | null>(null);
-  const groups = useMemo(() => buildGroups(q, spotifyOn && spotifyResults?.query === q ? spotifyResults.items : []), [q, version, plList, spotifyOn, spotifyResults, t]);
-  const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
-  const sel = Math.min(active, Math.max(0, flat.length - 1));
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const keyNav = useRef(false);
+
+  const picker = pickerId ? getPicker(pickerId) : undefined;
+
+  const enterPicker = (p: PalettePicker) => {
+    p.onOpen?.();
+    setPickerId(p.id);
+    setQ('');
+    const opts = p.options();
+    const curIdx = opts.findIndex((o) => o.active);
+    setActive(curIdx >= 0 ? curIdx : 0);
+    listRef.current?.scrollTo(0, 0);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const exitPicker = () => {
+    setPickerId(null);
+    setQ('');
+    setActive(0);
+    listRef.current?.scrollTo(0, 0);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const pickerItems = useMemo(
+    () => (picker ? buildPickerItems(picker, q) : null),
+    [picker, q, audioDevices, audioDeviceList, audioSettings, hpSettings, eqState, sleepEnds, t],
+  );
+  const groups = useMemo(
+    () => (pickerItems ? [] : buildGroups(q, spotifyOn && spotifyResults?.query === q ? spotifyResults.items : [], enterPicker)),
+    [pickerItems, q, version, plList, spotifyOn, spotifyResults, t],
+  );
+  const flat = useMemo(() => pickerItems ?? groups.flatMap((g) => g.items), [pickerItems, groups]);
+  const sel = Math.min(active, Math.max(0, flat.length - 1));
 
   useEffect(() => {
     if (!keyNav.current) return;
@@ -264,6 +341,11 @@ export function Palette() {
   }, [sel]);
 
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (picker && ((e.key === 'Backspace' && !q) || e.key === 'Escape')) {
+      e.preventDefault(); e.stopPropagation();
+      exitPicker();
+      return;
+    }
     const n = flat.length;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault(); e.stopPropagation();
@@ -286,12 +368,18 @@ export function Palette() {
   let i = 0;
   return (
     <OverlayFrame align="top" width={640} className="pal" label={t('overlays.palette.label')}>
-      {spotifyOn && <Suspense fallback={null}><SpotifyPaletteSource query={q} onResults={setSpotifyResults} /></Suspense>}
+      {spotifyOn && !picker && <Suspense fallback={null}><SpotifyPaletteSource query={q} onResults={setSpotifyResults} /></Suspense>}
       <div className="pal-head">
-        <Icon name="search" size={18} style={{ color: 'var(--mu)' }} />
+        <Icon name={picker ? picker.icon : 'search'} size={18} style={{ color: 'var(--mu)' }} />
+        {picker && (
+          <button type="button" className="pal-pill" onClick={exitPicker} title={t('overlays.palette.pickerBack')}>
+            <Icon name="chevronLeft" size={12} />
+            <span>{picker.title()}</span>
+          </button>
+        )}
         <input
-          data-autofocus className="pal-input" value={q} spellCheck={false} autoComplete="off"
-          placeholder={t('overlays.palette.placeholder')}
+          ref={inputRef} data-autofocus className="pal-input" value={q} spellCheck={false} autoComplete="off"
+          placeholder={picker ? t('overlays.palette.pickerPlaceholder') : t('overlays.palette.placeholder')}
           onChange={(e) => { setQ(e.target.value); setActive(0); listRef.current?.scrollTo(0, 0); }}
           onKeyDown={onKey}
           aria-controls="pal-list" aria-activedescendant={flat[sel] ? `pal-${sel}` : undefined}
@@ -299,7 +387,12 @@ export function Palette() {
         <span className="kbd">Esc</span>
       </div>
       <div className="pal-list" id="pal-list" role="listbox" ref={listRef}>
-        {groups.map((g) => (
+        {pickerItems ? (
+          pickerItems.map((it) => {
+            const idx = i++;
+            return <Row key={it.key} item={it} query={q} idx={idx} active={idx === sel} onHover={setActive} />;
+          })
+        ) : groups.map((g) => (
           <div key={g.id} role="group" aria-label={t(GROUP_LABEL[g.id])}>
             <div className="pal-group label">{t(GROUP_LABEL[g.id])}</div>
             {g.items.map((it) => {
@@ -310,11 +403,15 @@ export function Palette() {
         ))}
         {q.trim() && !flat.length && <div className="pal-empty">
           {t('overlays.palette.empty', { q: q.trim() })}
-          <div className="pal-empty-hint">{t('overlays.palette.emptyHint')}</div>
+          {!picker && <div className="pal-empty-hint">{t('overlays.palette.emptyHint')}</div>}
         </div>}
       </div>
       <div className="pal-foot mono">
-        <span>{t('overlays.palette.footNav')}</span><span>{t('overlays.palette.footOpen')}</span><span>{t('overlays.palette.footPlay')}</span><span>{t('overlays.palette.footQueue')}</span><span>{t('overlays.palette.footClose')}</span>
+        {picker ? (
+          <><span>{t('overlays.palette.footNav')}</span><span>{t('overlays.palette.footPick')}</span><span>{t('overlays.palette.footBack')}</span></>
+        ) : (
+          <><span>{t('overlays.palette.footNav')}</span><span>{t('overlays.palette.footOpen')}</span><span>{t('overlays.palette.footPlay')}</span><span>{t('overlays.palette.footQueue')}</span><span>{t('overlays.palette.footClose')}</span></>
+        )}
       </div>
     </OverlayFrame>
   );

@@ -17,6 +17,7 @@ import { openNpFull } from '@/features/nowplaying-full/store';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { useSettings } from '@/store/settings';
+import { useUi } from '@/store/ui';
 import { PlayControls } from './Controls';
 import { sleepLeftText, useSleep } from './sleep';
 import { openSleepMenu, openTimeMenu } from './timeMenu';
@@ -39,12 +40,28 @@ export function Transport() {
   const noLocal = useLibrary((s) => s.loaded && s.tracks.size === 0);
   const spotifyOn = useSettings((s) => s.spotifyEnabled);
   const idle = noLocal && trackId == null && !spotifyOn;
+  const coverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(coverTimer.current), []);
+  const onCoverClick = () => {
+    clearTimeout(coverTimer.current);
+    coverTimer.current = setTimeout(() => { coverTimer.current = undefined; goToPlaying(); }, 220);
+  };
+  const onCoverDbl = () => {
+    clearTimeout(coverTimer.current);
+    coverTimer.current = undefined;
+    openNpFull();
+  };
+  const onTrackMenu = (e: React.MouseEvent) => {
+    if (!track) return;
+    e.preventDefault();
+    useUi.setState({ menu: { kind: 'tracks', trackIds: [track.id], x: e.clientX, y: e.clientY } });
+  };
   return (
     <footer className="tr" inert={idle || undefined} data-idle={idle || undefined}>
       <PlayerErrorBar />
       <PlayControls shuffleRepeat={L.showShuffleRepeat} disabled={idle} />
       {L.transportCover && L.width > 600 && track && (
-        <button key={track.coverKey ?? `ph:${track.albumId}`} className="tr-cover" title={t('player.transport.coverTip')} onClick={goToPlaying} onDoubleClick={openNpFull}>
+        <button key={track.coverKey ?? `ph:${track.albumId}`} className="tr-cover" title={t('player.transport.coverTip')} onClick={onCoverClick} onDoubleClick={onCoverDbl} onContextMenu={onTrackMenu}>
           <Cover coverKey={track.coverKey} size={46} artist={track.artist} album={track.album} year={track.year} />
         </button>
       )}
@@ -52,7 +69,7 @@ export function Transport() {
         <div className="tr-line">
           {track ? (
             // title → go to the playing row; artist → the library's artist page (round 6 #2)
-            <div key={track.id} className="tr-title">
+            <div key={track.id} className="tr-title" onContextMenu={onTrackMenu}>
               <button className="tr-name np-link" title={t('player.transport.titleTip')} onClick={goToPlaying}>{track.title}</button>
               {track.artist && <>
                 <span className="muted tr-sep">{SEP}</span>

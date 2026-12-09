@@ -15,6 +15,8 @@ export interface MenuItem {
   disabled?: boolean;
   run?: () => void;
   sub?: MenuItem[];
+  /** Expands to the filterable recent-first «Add to playlist» submenu for these tracks. */
+  addToPlaylist?: TrackId[];
   /** Part of a scrolling block (long lists, max 240 px): consecutive `scroll` items share one scroller. */
   scroll?: boolean;
 }

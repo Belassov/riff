@@ -23,7 +23,7 @@ describe('settings search', () => {
 });
 
 describe('settings map (AGENTS.md «Where settings live»)', () => {
-  const TABS = ['features/settings/SoundTab.tsx', 'features/settings/LibraryTab.tsx', 'features/settings/SystemTab.tsx', 'features/headphones/HeadphonesTab.tsx', 'features/duplicates/LibraryTools.tsx'];
+  const TABS = ['features/settings/SoundTab.tsx', 'features/settings/LibraryTab.tsx', 'features/settings/SystemTab.tsx', 'features/settings/AboutTab.tsx', 'features/headphones/HeadphonesTab.tsx', 'features/duplicates/LibraryTools.tsx'];
   const rowIds = (src: string) => [...src.matchAll(/<Row id="([^"]+)"/g)].map((m) => m[1]);
 
   it('row ids are unique across the settings tabs — one home per setting', () => {

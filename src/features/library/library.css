@@ -2,7 +2,8 @@
 .lib{flex:1;min-height:0;min-width:0;display:flex}
 
 /* artists column */
-.lib-artists{width:220px;flex:none;border-right:1px solid var(--line);overflow-y:auto;padding:0 8px;position:relative;overscroll-behavior:contain}
+.lib-artists{width:220px;flex:none;border-right:1px solid var(--line);overflow-y:auto;padding:0 8px;position:relative;overscroll-behavior:contain;outline:none}
+.lib-artists:focus-visible{box-shadow:inset 0 0 0 2px var(--acc-fg)}
 .lib-artists-l{position:absolute;top:14px;left:16px;line-height:14px}
 .lib-artists>div:last-child{position:relative}
 .lib-artist{position:absolute;top:0;left:0;right:0;height:32px;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 8px;border-radius:var(--r);color:var(--tx);text-align:left;font-size:13.5px;font-weight:600;transition:background-color var(--dur-2) var(--ease-out),color var(--dur-2) var(--ease-out),box-shadow var(--dur-1) var(--ease-out)}

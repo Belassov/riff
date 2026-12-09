@@ -23,3 +23,21 @@ export function onSettingsTab(fn: (tab: SettingsTab) => void) {
   showTab = fn;
   return () => { if (showTab === fn) showTab = null; };
 }
+
+export interface LayoutTarget { id: string; adv?: boolean }
+let pendingLayout: LayoutTarget | null = null;
+let showLayout: ((target: LayoutTarget) => void) | null = null;
+
+/** Open the «Оформление» drawer and scroll/highlight a specific control (deep-link from Settings search). */
+export function openLayout(id?: string, adv?: boolean) {
+  if (id) {
+    pendingLayout = { id, adv };
+    showLayout?.(pendingLayout);
+  }
+  openOverlay('layout');
+}
+export function consumeLayoutTarget(): LayoutTarget | null { const t = pendingLayout; pendingLayout = null; return t; }
+export function onLayoutTarget(fn: (target: LayoutTarget) => void) {
+  showLayout = fn;
+  return () => { if (showLayout === fn) showLayout = null; };
+}

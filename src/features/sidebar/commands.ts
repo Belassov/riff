@@ -72,10 +72,10 @@ registerCommands([
     enabled: () => sidebarFocused() && editable(targetId()),
     run: () => { const id = targetId(); if (id) void deletePlaylist(id); },
   },
-  { id: 'sidebar.next', title: () => t('sidebar.cmd.next'), group: 'playlist', keys: ['ArrowDown'], hidden: true, enabled: () => noLayer() && sidebarFocused(), run: () => step(1) },
-  { id: 'sidebar.prev', title: () => t('sidebar.cmd.prev'), group: 'playlist', keys: ['ArrowUp'], hidden: true, enabled: () => noLayer() && sidebarFocused(), run: () => step(-1) },
+  { id: 'sidebar.next', title: () => t('sidebar.cmd.next'), group: 'playlist', keys: ['ArrowDown'], hidden: true, noHotkeys: true, enabled: () => noLayer() && sidebarFocused(), run: () => step(1) },
+  { id: 'sidebar.prev', title: () => t('sidebar.cmd.prev'), group: 'playlist', keys: ['ArrowUp'], hidden: true, noHotkeys: true, enabled: () => noLayer() && sidebarFocused(), run: () => step(-1) },
   {
-    id: 'sidebar.toTable', title: () => t('sidebar.cmd.toTable'), group: 'playlist', keys: ['Enter'], hidden: true,
+    id: 'sidebar.toTable', title: () => t('sidebar.cmd.toTable'), group: 'playlist', keys: ['Enter'], hidden: true, noHotkeys: true,
     enabled: () => noLayer() && sidebarFocused() && useSettings.getState().view === 'playlist',
     run: () => document.querySelector<HTMLElement>('.tt-scroll')?.focus(),
   },

@@ -43,18 +43,24 @@ export function SoundTab() {
   const rates = dev?.exclusiveRates ?? [];
   const rgOff = audio.replayGain === 'off';
   const shuffle = audio.shuffleMode ?? 'random';
+  const followPlayback = useSettings((x) => x.followPlayback);
   return (
     <>
       <Sec title={t('settings.sound.output.sec')} kw={t('settings.sound.output.secKw')}>
         <Row id="audio.device" label={t('settings.sound.output.device.label')} kw={t('settings.sound.output.device.kw')}>
-          <div className="field set-select">
-            <Icon name="volHigh" size={15} />
-            <select value={audio.deviceId ?? ''} onChange={(e) => update({ deviceId: e.target.value || null })} aria-label={t('settings.sound.output.device.label')}>
-              <option value="">{def ? t('settings.sound.output.defaultNamed', { name: def.name }) : t('settings.sound.output.defaultName')}</option>
-              {audio.deviceId && !devices?.some((d) => d.id === audio.deviceId) && <option value={audio.deviceId}>{audio.deviceId}</option>}
-              {devices?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-            <Icon name="chevronDown" size={14} />
+          <div className="set-dev-row">
+            <div className="field set-select">
+              <Icon name="volHigh" size={15} />
+              <select value={audio.deviceId ?? ''} onChange={(e) => update({ deviceId: e.target.value || null })} aria-label={t('settings.sound.output.device.label')}>
+                <option value="">{def ? t('settings.sound.output.defaultNamed', { name: def.name }) : t('settings.sound.output.defaultName')}</option>
+                {audio.deviceId && !devices?.some((d) => d.id === audio.deviceId) && <option value={audio.deviceId}>{audio.deviceId}</option>}
+                {devices?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+              <Icon name="chevronDown" size={14} />
+            </div>
+            <button type="button" className="icon-btn set-dev-refresh" disabled={deviceList === 'loading'}
+              title={t('settings.sound.output.refreshDevices')} aria-label={t('settings.sound.output.refreshDevices')}
+              onClick={() => void useAudio.getState().loadDevices()}><Icon name="refresh" size={15} /></button>
           </div>
           {deviceList === 'loading' && <div className="set-hint" role="status">{t('common.state.loading')}</div>}
           {deviceList === 'error' && <FailureNotice text={t('common.failure.load', { topic: t('settings.failureTopics.devices') })} retry={() => void useAudio.getState().loadDevices()} />}
@@ -81,6 +87,7 @@ export function SoundTab() {
           <Choice hint={t('settings.sound.rg.hint')}>
             <Segment label={t('settings.sound.rg.label')} value={audio.replayGain} options={rgOptions()} onChange={(replayGain) => update({ replayGain })} />
           </Choice>
+          <RgNow audio={audio} />
         </Row>
         <Adv id="sound.rg">
           <Row id="audio.rgPreamp" label={t('settings.sound.rg.preamp.label')} kw={t('settings.sound.rg.preamp.kw')}>
@@ -98,7 +105,6 @@ export function SoundTab() {
           <Row id="audio.rgPreventClip" label={t('settings.sound.rg.preventClip.label')} kw={t('settings.sound.rg.preventClip.kw')}>
             <ToggleRow label={t('settings.sound.rg.preventClip.label')} hint={t('settings.sound.rg.preventClip.hint')} on={audio.rgPreventClip} onChange={(rgPreventClip) => update({ rgPreventClip })} disabled={rgOff} />
           </Row>
-          <RgNow audio={audio} />
         </Adv>
       </Sec>
 
@@ -124,12 +130,15 @@ export function SoundTab() {
           <ToggleRow label={t('settings.sound.playback.autoContinue.label')} hint={t('settings.sound.playback.autoContinue.hint')}
             on={!!audio.autoContinue} onChange={(autoContinue) => update({ autoContinue })} />
         </Row>
+        <Row id="ui.followPlayback" label={t('playlist.follow.label')} kw={t('settings.elsewhere.followPlayback.kw')}>
+          <ToggleRow label={t('playlist.follow.label')} hint={t('playlist.follow.hint')} on={followPlayback} onChange={(v) => useSettings.getState().set({ followPlayback: v })} />
+        </Row>
         <SleepRow />
       </Sec>
 
-      <Sec title={t('settings.sound.eq.sec')}>
+      <section className="set-sec set-sec-compact">
         <EqLink />
-      </Sec>
+      </section>
     </>
   );
 }
@@ -141,11 +150,17 @@ function SleepRow() {
   const on = useSleep((s) => s.endsAt != null);
   const [, tick] = useState(0);
   useEffect(() => { if (!on) return; const id = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(id); }, [on]);
-  const options: Array<[string, string]> = [['0', t('settings.sound.rg.off')], ...SLEEP_PRESETS.map((m) => [String(m), String(m)] as [string, string])];
+  const presetMatch = on && minutes != null && SLEEP_PRESETS.includes(minutes);
+  const options: Array<[string, string]> = [
+    ['0', t('settings.sound.rg.off')],
+    ...SLEEP_PRESETS.map((m) => [String(m), String(m)] as [string, string]),
+    ...(on && !presetMatch ? [['active', sleepLeftText()] as [string, string]] : []),
+  ];
   return (
     <Row id="sleep" label={t('settings.sound.playback.sleep.label')} kw={t('settings.sound.playback.sleep.kw')}>
       <Choice label={t('settings.sound.playback.sleep.choice')} hint={on ? t('settings.sound.playback.sleep.hintOn', { left: sleepLeftText() }) : t('settings.sound.playback.sleep.hintOff')}>
-        <Segment label={t('settings.sound.playback.sleep.label')} value={on ? String(minutes ?? '') : '0'} options={options} onChange={(v) => (v === '0' ? cancelSleep() : startSleep(Number(v)))} />
+        <Segment label={t('settings.sound.playback.sleep.label')} value={on ? (presetMatch ? String(minutes) : 'active') : '0'} options={options}
+          onChange={(v) => { if (v === 'active') return; if (v === '0') cancelSleep(); else startSleep(Number(v)); }} />
       </Choice>
     </Row>
   );

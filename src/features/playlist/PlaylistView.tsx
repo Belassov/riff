@@ -14,8 +14,11 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { flushSync } from 'react-dom';
 import { api } from '@/api';
 import type { Playlist, TrackId } from '@/api/types';
-import { addToPlaylist, goToPlaying, openPlaylist, playPlaylist, playTracks, startIndex, togglePlay } from '@/actions';
+import { addToPlaylist, createPlaylist, goToPlaying, openPlaylist, playPlaylist, playTracks, startIndex, togglePlay } from '@/actions';
+import { runCommand } from '@/commands/registry';
 import { Icon } from '@/components/Icon';
+import { Bars } from './rows';
+import { createSmartFromTemplate } from '@/features/smart/quick';
 import { useLayout } from '@/hooks/useLayout';
 import { t, useT } from '@/i18n';
 import { useDropTarget } from '@/lib/dnd';
@@ -234,6 +237,10 @@ function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, o
         </button>
         <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title={t('playlist.header.shuffleTitle')}><Icon name="shuffle" size={15} /><span>{t('playlist.header.shuffle')}</span></button>
         {hasTrack && <button className="btn pl-goto" onClick={goToPlaying} title={t('playlist.header.goto')} aria-label={t('playlist.header.gotoAria')}><Icon name="target" size={15} /></button>}
+        <button className="btn pl-more" aria-haspopup="menu" title={t('playlist.row.more')} aria-label={t('playlist.row.more')}
+          onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); useUi.setState({ menu: { kind: 'playlist', playlistId: p.id, x: Math.round(r.left), y: Math.round(r.bottom + 4) } }); }}>
+          <Icon name="more" size={16} />
+        </button>
         <label className="field pl-filter">
           <Icon name="filter" size={14} />
           <input value={filter} placeholder={t('playlist.header.filterPlaceholder')} spellCheck={false} data-pl-filter
@@ -260,6 +267,7 @@ function ChipsGate({ activeId }: { activeId: string }) {
 }
 
 const Chips = memo(function Chips({ activeId }: { activeId: string }) {
+  const t = useT();
   const list = usePlaylists((s) => s.list);
   const strip = useRef<HTMLDivElement>(null);
   const reveal = useCallback(() => strip.current?.querySelector('.pl-chip.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }), []);
@@ -277,16 +285,37 @@ const Chips = memo(function Chips({ activeId }: { activeId: string }) {
       if (!e.currentTarget.contains(e.relatedTarget)) reveal();
     }}>
       {list.map((x) => <Chip key={x.id} id={x.id} name={x.name} normal={x.kind === 'normal'} active={x.id === activeId} />)}
+      <button className="pl-chip pl-chip-add" title={t('sidebar.addTitle')} aria-label={t('sidebar.addTitle')} aria-haspopup="menu"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          useUi.setState({ menu: { kind: 'custom', x: Math.round(r.left), y: Math.round(r.bottom + 4), title: t('sidebar.createMenu'), items: [
+            { label: t('sidebar.newPlaylist'), hint: 'Ctrl N', run: () => void createPlaylist() },
+            { label: t('sidebar.newSmart'), run: () => runCommand('playlist.newSmart') },
+            { t: 'sep' },
+            { label: t('smart.tpl.recentName'), run: () => void createSmartFromTemplate('recent-played') },
+            { t: 'sep' },
+            { label: t('sidebar.stats'), hint: 'Ctrl 4', run: () => runCommand('view.stats') },
+          ] } });
+        }}><Icon name="plus" size={13} /></button>
     </div>
   );
 });
 
 function Chip({ id, name, normal, active }: { id: string; name: string; normal: boolean; active: boolean }) {
   const t = useT();
+  const playing = usePlayer((s) => (s.context?.sourceId === id && s.status !== 'stopped' ? (s.status === 'playing' ? 2 : 1) : 0));
   const ref = useRef<HTMLButtonElement>(null);
   useDropTarget(ref, {
     accepts: (d) => normal && d.kind === 'tracks',
     onDrop: (d) => { if (d.kind === 'tracks') void addToPlaylist(id, d.trackIds); },
   });
-  return <button ref={ref} className={active ? 'pl-chip on' : 'pl-chip'} aria-current={active ? 'page' : undefined} onClick={() => openPlaylist(id)} onDoubleClick={() => void playPlaylist(id)} title={t('playlist.header.chipTitle')}>{name}</button>;
+  return (
+    <button ref={ref} className={active ? 'pl-chip on' : 'pl-chip'} aria-current={active ? 'page' : undefined}
+      onClick={() => openPlaylist(id)} onDoubleClick={() => void playPlaylist(id)}
+      onContextMenu={(e) => { e.preventDefault(); useUi.setState({ menu: { kind: 'playlist', playlistId: id, x: e.clientX, y: e.clientY } }); }}
+      title={t('playlist.header.chipTitle')}>
+      {playing ? <Bars paused={playing === 1} /> : null}
+      <span className="ellipsis">{name}</span>
+    </button>
+  );
 }

@@ -5,6 +5,8 @@
 .st-results[data-stale]{opacity:.55}
 
 .st-head{display:flex;flex-direction:column;align-items:flex-start;gap:12px;flex:none}
+.st-head-top{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.st-back{gap:4px;padding:0 10px 0 6px}
 .st-h1{margin:6px 0 4px}
 .st-meta{font-size:13px;color:var(--mu)}
 .st-range{flex:none;min-width:min(360px,100%);max-width:100%}

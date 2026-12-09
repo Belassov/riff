@@ -20,16 +20,20 @@ import { crossfeedLabel, shuffleModeLabel } from './labels';
 /** Tracks in a radio mix (the seed + similar ones). */
 export const RADIO_TRACKS = 50;
 
-/** «Радио по треку»: the seed, then tracks that sound like it — played as its own context. */
-export async function playRadio(trackId: TrackId) {
-  const seed = getTrack(trackId);
-  if (!seed || trackId < 0) { toast(t('listening.toast.radioNeedsLibrary')); return; }
+/** «Радио по треку»: one or more seed tracks, then tracks that sound like them — played as its own context. */
+export async function playRadio(input: TrackId | TrackId[]) {
+  const raw = Array.isArray(input) ? input : [input];
+  const seeds = [...new Set(raw)].filter((id) => id > 0 && !!getTrack(id));
+  const first = seeds.length ? getTrack(seeds[0]) : undefined;
+  if (!first) { toast(t('listening.toast.radioNeedsLibrary')); return; }
   let similar: TrackId[] = [];
-  try { similar = await api.similarTracks([trackId], RADIO_TRACKS - 1); } catch (e) { toast(t('listening.toast.radioFailed', { err: String(e) })); return; }
+  const want = Math.max(10, RADIO_TRACKS - seeds.length);
+  try { similar = await api.similarTracks(seeds, want); } catch (e) { toast(t('listening.toast.radioFailed', { err: String(e) })); return; }
   if (!similar.length) { toast(t('listening.toast.radioNoSimilar')); return; }
+  const mix = [...seeds, ...similar];
   // An ordered mix (closest first); with shuffle on the engine shuffles it like any other context.
-  await api.playContext({ sourceId: `radio:${trackId}`, sourceName: t('listening.radio.sourceName', { title: seed.title }), trackIds: [trackId, ...similar], index: 0 });
-  toast(t('listening.toast.radioStarted', { artist: seed.artist, title: seed.title, tracks: tracksWord(similar.length + 1) }), { label: t('listening.radio.toPlaylist'), run: () => void createPlaylist([trackId, ...similar]) });
+  await api.playContext({ sourceId: `radio:${seeds[0]}`, sourceName: t('listening.radio.sourceName', { title: first.title }), trackIds: mix, index: 0 });
+  toast(t('listening.toast.radioStarted', { artist: first.artist, title: first.title, tracks: tracksWord(mix.length) }), { label: t('listening.radio.toPlaylist'), run: () => void createPlaylist(mix) });
 }
 
 /** The track a palette command means: the one playing (or paused). */
