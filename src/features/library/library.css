@@ -135,12 +135,16 @@
 
 /* short windows: the grid header gives its room to the albums */
 @media (max-height:560px){
-  .lib-main{padding-top:10px}
-  .lib-head{padding-bottom:10px;align-items:center}
+  .lib-main{padding:8px 14px 20px}
+  .lib-head{padding-bottom:8px;gap:8px;align-items:center}
+  .lib-top-bar{gap:6px;margin-bottom:2px}
+  .lib-modes{padding:1px}
+  .lib-mode{height:22px;padding:0 7px;font-size:11px}
   .lib-head .label:not(.lib-artist-pick){display:none}
-  .lib-h1{margin:0;font-size:20px}
+  .lib-h1{margin:0;font-size:18px;line-height:1.15}
   .lib-head .lib-meta{display:none}
-  .lib-back{margin-bottom:10px}
+  .lib-tools .btn,.lib-tools .lib-filter{height:28px}
+  .lib-back{margin-bottom:8px}
   .alb-cover{width:96px;height:96px}
   .alb-head{margin-bottom:12px;gap:14px}
   .alb-head .h1{font-size:22px}

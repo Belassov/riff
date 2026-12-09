@@ -122,7 +122,7 @@ export function Sidebar() {
         <span className="label">{t('sidebar.title')}</span>
         <div className="sb-head-acts">
           {showSearch && (
-            <button className={`sb-add ${filterOpen ? 'on' : ''}`} title={t('playlist.menu.filterPlaceholder')} aria-label={t('playlist.menu.filterPlaceholder')} aria-pressed={filterOpen}
+            <button className={`sb-search-btn ${filterOpen ? 'on' : ''}`} title={t('playlist.menu.filterPlaceholder')} aria-label={t('playlist.menu.filterPlaceholder')} aria-pressed={filterOpen}
               onClick={() => { if (filterOpen) { setFilterText(''); setFilterOpen(false); } else setFilterOpen(true); }}><Icon name="search" size={13} /></button>
           )}
           <button className="sb-add" ref={addRef} title={t('sidebar.addTitle')} aria-haspopup="menu"

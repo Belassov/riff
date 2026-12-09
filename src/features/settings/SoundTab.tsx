@@ -33,6 +33,7 @@ export function SoundTab() {
   const devices = useAudio((x) => x.devices);
   const loadFailed = useAudio((x) => x.loadFailed);
   const deviceList = useAudio((x) => x.deviceList);
+  const followPlayback = useSettings((x) => x.followPlayback);
   useEffect(() => { const st = useAudio.getState(); void st.load(); void st.loadDevices(); }, []);
   if (!audio) return <div className="muted set-loading">{loadFailed
     ? <FailureNotice text={t('common.failure.load', { topic: t('settings.failureTopics.audio') })} retry={() => void useAudio.getState().load()} />
@@ -43,7 +44,6 @@ export function SoundTab() {
   const rates = dev?.exclusiveRates ?? [];
   const rgOff = audio.replayGain === 'off';
   const shuffle = audio.shuffleMode ?? 'random';
-  const followPlayback = useSettings((x) => x.followPlayback);
   return (
     <>
       <Sec title={t('settings.sound.output.sec')} kw={t('settings.sound.output.secKw')}>

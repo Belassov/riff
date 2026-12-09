@@ -11,7 +11,7 @@ test('headphone correction: toggle and Ctrl+B (A/B) flip bit-perfect', async ({ 
     const { api, useSettings, usePlaylists, useEq, actions } = window.__riffTest;
     useSettings.getState().set({ autoEqMode: 'off', view: 'playlist' }); // the copied live settings may open the library view (no .tt-scroll)
     useEq.getState().set({ enabled: false });
-    await api.setAudioSettings({ ...(await api.getAudioSettings()), replayGain: 'off' });
+    await api.setAudioSettings({ ...(await api.getAudioSettings()), mode: 'exclusive', replayGain: 'off' });
     await api.setVolume(1);
     await api.setMuted(false);
     const pl = usePlaylists.getState().list.find((p) => p.kind === 'normal' && p.trackIds.length >= 3);

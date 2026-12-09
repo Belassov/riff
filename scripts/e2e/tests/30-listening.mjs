@@ -13,7 +13,7 @@ test('crossfeed: Выкл → Сильный → Выкл flips bit-perfect and 
     const { api, useSettings, usePlaylists, useEq, useHeadphones, actions } = window.__riffTest;
     useSettings.getState().set({ autoEqMode: 'off' });
     useEq.getState().set({ enabled: false });
-    await api.setAudioSettings({ ...(await api.getAudioSettings()), replayGain: 'off', shuffleMode: 'random', autoContinue: false });
+    await api.setAudioSettings({ ...(await api.getAudioSettings()), mode: 'exclusive', replayGain: 'off', shuffleMode: 'random', autoContinue: false });
     // the copied live session may have shuffle / repeat on: with repeat «all» a context never runs out (no auto-continue)
     await api.setShuffle(false);
     await api.setRepeat('off');
