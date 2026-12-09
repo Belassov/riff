@@ -6,7 +6,7 @@ export const smart = {
   name: 'Name',
   namePlaceholder: 'For example: Unheard',
   templates: 'Templates',
-  tpl: { unheard: 'Unheard: 0 plays', unheardName: 'Unheard', hires: 'Hi-Res', lovedYear: 'Loved this year', recent: 'Recently played: last 30 days', recentName: 'Recently played' },
+  tpl: { forgotten: 'Forgotten: 2+ plays, 180+ days ago', forgottenName: 'Forgotten', unheard: 'Unheard: 0 plays', unheardName: 'Unheard', hires: 'Hi-Res', lovedYear: 'Loved this year', recent: 'Recently played: last 30 days', recentName: 'Recently played' },
   conditions: 'Conditions',
   matchLabel: 'How to combine conditions',
   matchAll: 'All conditions',
@@ -26,7 +26,7 @@ export const smart = {
   limit: 'Limit',
   limitNone: 'none',
   limitUnit: 'Limit unit',
-  unit: { tracks: 'tracks', minutes: 'minutes' },
+  unit: { minShort: 'min', khzShort: 'kHz', bitShort: 'bit', kbpsShort: 'kbps', tracks: 'tracks', minutes: 'minutes' },
   value: {
     text: 'text', number: 'number', from: 'from', to: 'to', and: 'and',
     upper: 'Upper bound', daysLabel: 'Days', days: 'days',
@@ -46,11 +46,13 @@ export const smart = {
     reloadTopic: 'smart playlist',
   },
   field: {
+    bitrate: 'Bitrate, kbps', inPlaylist: 'In a playlist', neverPlayed: 'Never played',
     title: 'Title', artist: 'Artist', albumArtist: 'Album artist', album: 'Album', genre: 'Genre', codec: 'Format', path: 'File path',
     year: 'Year', duration: 'Duration, min', playCount: 'Play count', bitDepth: 'Bit depth, bit', sampleRate: 'Sample rate, kHz',
     lastPlayed: 'Last played', added: 'Added', loved: 'Loved', lossless: 'Lossless', hires: 'Hi-Res',
   },
   op: {
+    isEmpty: 'is empty', isNotEmpty: 'is not empty', gte: 'at least (≥)', lte: 'at most (≤)',
     contains: 'contains', notContains: 'does not contain', is: 'is', isNot: 'is not', startsWith: 'starts with',
     gt: 'greater than', lt: 'less than', between: 'between', inLast: 'in the last', notInLast: 'not in the last', true: 'yes', false: 'no',
   },

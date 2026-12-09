@@ -5,19 +5,26 @@ export const sidebar = {
   createMenu: 'Create',
   newPlaylist: 'Playlist',
   newSmart: 'Smart playlist…',
+  importM3u: 'Import .m3u / .m3u8…',
   listAria: 'Playlists',
   empty: 'Playlists will appear once the library has music.',
   stats: 'Statistics',
   statsTitle: 'Listening statistics',
   /** `tracks` = «12 tracks» */
   metaSmart: '{tracks} · smart',
-  menu: { duplicate: 'Duplicate', freeze: 'Make a normal playlist', snapshot: 'Save as a normal playlist' },
+  menu: { dedupe: 'Remove duplicates', commitSort: 'Commit current sort', duplicate: 'Duplicate', freeze: 'Make a normal playlist', snapshot: 'Save as a normal playlist' },
   copyName: '{name} (copy)',
   /** `date` = «29 November 2026» */
   snapshotName: '{name} · {date}',
   /** `tracks` = «4 tracks» (genitive in Russian) */
   dropNew: 'New playlist from {tracks}',
   toast: {
+    importEmpty: 'No tracks from the playlist files were found in the library',
+    importedOne: 'Imported “{name}” · {tracks}',
+    importedMany: 'Imported playlists: {n}',
+    noDuplicates: 'No duplicates in this playlist',
+    deduped: 'Removed {n} duplicate(s) from “{name}”',
+    sortCommitted: 'Saved sorted order in “{name}”',
     duplicated: 'Copy created: “{name}”',
     frozen: '“{name}” is now a normal playlist · {tracks}',
     unfrozen: 'Rules of “{name}” are back',

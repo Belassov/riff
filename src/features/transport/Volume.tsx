@@ -90,7 +90,8 @@ const VolumeSlider = memo(function VolumeSlider({ autoFocus }: { autoFocus?: boo
       onKeyDown={(e) => {
         const k = e.key;
         const from = targetVolume(); // held keys repeat faster than the engine answers
-        const to = k === 'ArrowRight' || k === 'ArrowUp' ? from + VOLUME_STEP : k === 'ArrowLeft' || k === 'ArrowDown' ? from - VOLUME_STEP
+        const step = e.shiftKey ? 0.01 : VOLUME_STEP;
+        const to = k === 'ArrowRight' || k === 'ArrowUp' ? from + step : k === 'ArrowLeft' || k === 'ArrowDown' ? from - step
           : k === 'PageUp' ? from + 0.2 : k === 'PageDown' ? from - 0.2 : k === 'Home' ? 0 : k === 'End' ? 1 : null;
         if (to == null || e.ctrlKey || e.altKey || e.metaKey) return;
         e.preventDefault(); // also stops the global seek / list hotkeys

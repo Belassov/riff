@@ -18,6 +18,8 @@ import { addToPlaylist, createPlaylist, goToPlaying, openPlaylist, playPlaylist,
 import { runCommand } from '@/commands/registry';
 import { Icon } from '@/components/Icon';
 import { Bars } from './rows';
+import { importPlaylists } from '@/features/sidebar/playlistActions';
+import { parseSmartRule, serializeSmartRule } from '@/features/smart/evaluate';
 import { createSmartFromTemplate } from '@/features/smart/quick';
 import { useLayout } from '@/hooks/useLayout';
 import { t, useT } from '@/i18n';
@@ -101,12 +103,12 @@ function PlaylistPane({ p }: { p: Playlist }) {
   const version = useLibrary((s) => s.version);
   const [text, setText] = useState(() => useUi.getState().filter[p.id] ?? '');
   const [query, setQuery] = useDebounced(text, 80);
-  // Column sort is remembered per playlist.
-  const [sort, setSortState] = useState<SortState>(() => useSettings.getState().sorts[p.id] ?? NO_SORT);
+  // Column sort is remembered per playlist (reading directly from settings keeps external actions like Commit sort in sync).
+  const sort: SortState = useSettings((s) => s.sorts[p.id] ?? NO_SORT);
   const setSort = useCallback((next: SortState) => {
-    setSortState(next);
     const s = useSettings.getState(); const sorts = { ...s.sorts };
-    if (next.key) sorts[p.id] = { key: next.key, dir: next.dir }; else delete sorts[p.id];
+    if (next.key) sorts[p.id] = next.then ? { key: next.key, dir: next.dir, then: next.then } : { key: next.key, dir: next.dir };
+    else delete sorts[p.id];
     s.set({ sorts });
   }, [p.id]);
   useEffect(() => {
@@ -143,10 +145,18 @@ function PlaylistPane({ p }: { p: Playlist }) {
   const wf = useColumnFit();
   const colSettings = useSettings((s) => s.columns);
   const rowH = useRowHeight();
-  const cols: TableCols = useMemo(() => ({ no: colSettings.no, album: colSettings.album && wf.album, year: colSettings.year && wf.year }), [colSettings, wf]);
+  const cols: TableCols = useMemo(() => ({
+    no: colSettings.no,
+    loved: colSettings.loved,
+    album: colSettings.album && wf.album,
+    year: colSettings.year && wf.year,
+    format: colSettings.format,
+    plays: colSettings.plays,
+    added: colSettings.added,
+  }), [colSettings, wf]);
 
   const sortRef = useRef(sort); sortRef.current = sort;
-  const onSort = useCallback((k: SortKey) => setSort(nextSort(sortRef.current, k)), [setSort]);
+  const onSort = useCallback((k: SortKey, shift = false) => setSort(nextSort(sortRef.current, k, shift)), [setSort]);
   // the same cycle for the palette commands «Сортировка плейлиста: …» (features/playlist/commands.ts)
   useEffect(() => {
     const fn = (k: SortKey | null) => { const next = k ? nextSort(sortRef.current, k) : NO_SORT; setSort(next); return next; };
@@ -166,6 +176,7 @@ function PlaylistPane({ p }: { p: Playlist }) {
   return (
     <div className="pl-view pl-fold" ref={rootRef}>
       <PlaylistHeader p={p} ids={ids} shown={query ? (hits ? hits.size : order.length) : -1} highlight={highlight} summary={summary} headRef={headRef}
+        sort={sort} onSort={onSort} onResetSort={() => setSort(NO_SORT)}
         onPlay={() => { const v = visibleIds(); void playTracks(v, startIndex(v.length), p.id, p.name); }}
         onShuffle={() => {
           const v = visibleIds(); if (!v.length) return;
@@ -193,6 +204,9 @@ interface HeaderProps {
   highlight: boolean;
   summary: SelSummary;
   headRef: React.RefObject<HTMLDivElement | null>;
+  sort: SortState;
+  onSort: (k: SortKey) => void;
+  onResetSort: () => void;
 }
 
 /** Meta line: the selection while several rows are selected, else the filter count, else the playlist's own meta. */
@@ -215,13 +229,50 @@ function openFromStartMenu(e: React.MouseEvent, onPlay: () => void) {
   useUi.setState({ menu: { kind: 'custom', x: e.clientX, y: e.clientY, items: [{ label: t('playlist.header.fromStart'), run: onPlay }] } });
 }
 
-function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, onClear, onCommit, highlight, summary, headRef }: HeaderProps) {
+function openSortHeaderMenu(anchor: Element, sort: SortState, onSort: (k: SortKey) => void, onReset: () => void) {
+  const r = anchor.getBoundingClientRect();
+  const cols: Array<[SortKey, string]> = [
+    ['artist', t('playlist.table.colArtist')],
+    ['title', t('playlist.table.colTitle')],
+    ['album', t('playlist.table.colAlbum')],
+    ['year', t('playlist.table.colYear')],
+    ['dur', t('playlist.table.colTime')],
+    ['plays', t('playlist.table.colPlays')],
+    ['added', t('playlist.table.colAdded')],
+  ];
+  useUi.setState({
+    menu: {
+      kind: 'custom',
+      x: Math.round(r.left),
+      y: Math.round(r.bottom + 4),
+      title: t('playlist.table.sortBy'),
+      items: [
+        ...cols.map(([k, label]) => ({
+          label,
+          mark: sort.key === k ? (sort.dir === 1 ? '↑' : '↓') : undefined,
+          run: () => onSort(k),
+        })),
+        { t: 'sep' },
+        { label: t('playlist.cmd.sortNone'), mark: !sort.key ? '✓' : undefined, run: onReset },
+      ],
+    },
+  });
+}
+
+function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, onClear, onCommit, highlight, summary, headRef, sort, onSort, onResetSort }: HeaderProps) {
   const t = useT();
   const kind = p.kind === 'normal' ? t('playlist.header.kindPlaylist') : autoKindLabel(p.rule) ?? t('playlist.header.kindSmart');
   const hasTrack = usePlayer((s) => s.trackId != null);
   // This playlist is the playback context: the primary button pauses / resumes instead of restarting from track 1.
   const mine = usePlayer((s) => (s.trackId != null && s.context?.sourceId === p.id ? (s.status === 'playing' ? 2 : 1) : 0));
   const playLabel = mine === 2 ? t('playlist.header.pause') : mine === 1 ? t('playlist.header.resume') : t('playlist.header.play');
+  const smartRule = p.kind === 'auto' ? parseSmartRule(p.rule) : null;
+  const canReshuffle = smartRule?.sort?.by === 'random';
+  const reshuffleSmart = () => {
+    if (!smartRule) return;
+    const next = serializeSmartRule({ ...smartRule, seed: Math.floor(Math.random() * 0x7fffffff) });
+    void api.setPlaylistRule(p.id, next).then(() => usePlaylists.getState().load());
+  };
   return (
     <div className="pl-head view-enter" ref={headRef}>
       <div className="pl-head-l">
@@ -236,7 +287,12 @@ function PlaylistHeader({ p, ids, shown, onPlay, onShuffle, filter, setFilter, o
           <Icon name={mine === 2 ? 'pause' : 'playSmall'} size={14} /><span>{playLabel}</span>
         </button>
         <button className="btn pl-shuffle" onClick={onShuffle} disabled={!ids.length} title={t('playlist.header.shuffleTitle')}><Icon name="shuffle" size={15} /><span>{t('playlist.header.shuffle')}</span></button>
+        {canReshuffle && <button className="btn" onClick={reshuffleSmart} title={t('smart.reshuffleTitle')} aria-label={t('smart.reshuffle')}><Icon name="refresh" size={14} /></button>}
         {hasTrack && <button className="btn pl-goto" onClick={goToPlaying} title={t('playlist.header.goto')} aria-label={t('playlist.header.gotoAria')}><Icon name="target" size={15} /></button>}
+        <button className={sort.key ? 'btn pl-sort-btn on' : 'btn pl-sort-btn'} aria-haspopup="menu" title={t('playlist.table.sortBy')} aria-label={t('playlist.table.sortBy')}
+          onClick={(e) => openSortHeaderMenu(e.currentTarget, sort, onSort, onResetSort)}>
+          <span className="mono">{sort.key ? (sort.dir === 1 ? '↑' : '↓') : '↕'}</span>
+        </button>
         <button className="btn pl-more" aria-haspopup="menu" title={t('playlist.row.more')} aria-label={t('playlist.row.more')}
           onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); useUi.setState({ menu: { kind: 'playlist', playlistId: p.id, x: Math.round(r.left), y: Math.round(r.bottom + 4) } }); }}>
           <Icon name="more" size={16} />
@@ -291,6 +347,7 @@ const Chips = memo(function Chips({ activeId }: { activeId: string }) {
           useUi.setState({ menu: { kind: 'custom', x: Math.round(r.left), y: Math.round(r.bottom + 4), title: t('sidebar.createMenu'), items: [
             { label: t('sidebar.newPlaylist'), hint: 'Ctrl N', run: () => void createPlaylist() },
             { label: t('sidebar.newSmart'), run: () => runCommand('playlist.newSmart') },
+            { label: t('sidebar.importM3u'), run: () => void importPlaylists() },
             { t: 'sep' },
             { label: t('smart.tpl.recentName'), run: () => void createSmartFromTemplate('recent-played') },
             { t: 'sep' },

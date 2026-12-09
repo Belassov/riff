@@ -55,6 +55,7 @@ export const backend: PartialMessages<typeof En> = {
     restoreFailed: 'Не вдалося відновити з {path}: {error}',
     folderMissing: 'теку не знайдено: {path}',
   },
+  import: { dialogTitle: 'Імпорт плейлистів' },
   export: {
     dialogTitle: 'Експорт плейлиста',
     filterName: 'Плейлист M3U8',

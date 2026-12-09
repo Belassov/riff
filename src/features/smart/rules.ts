@@ -6,19 +6,21 @@ import { SMART_FIELDS, SMART_OPS, type SmartCondition, type SmartField, type Sma
 export const FIELD_LABEL = {
   title: 'smart.field.title', artist: 'smart.field.artist', albumArtist: 'smart.field.albumArtist', album: 'smart.field.album', genre: 'smart.field.genre',
   codec: 'smart.field.codec', path: 'smart.field.path', year: 'smart.field.year', duration: 'smart.field.duration', playCount: 'smart.field.playCount',
-  bitDepth: 'smart.field.bitDepth', sampleRate: 'smart.field.sampleRate', lastPlayed: 'smart.field.lastPlayed', added: 'smart.field.added',
-  loved: 'smart.field.loved', lossless: 'smart.field.lossless', hires: 'smart.field.hires',
+  bitDepth: 'smart.field.bitDepth', sampleRate: 'smart.field.sampleRate', bitrate: 'smart.field.bitrate', lastPlayed: 'smart.field.lastPlayed', added: 'smart.field.added',
+  loved: 'smart.field.loved', lossless: 'smart.field.lossless', hires: 'smart.field.hires', inPlaylist: 'smart.field.inPlaylist', neverPlayed: 'smart.field.neverPlayed',
 } satisfies Record<SmartField, Key>;
 
 /** Builder order: what people filter by most first. */
 export const FIELD_ORDER: SmartField[] = [
-  'artist', 'albumArtist', 'album', 'title', 'genre', 'year', 'codec', 'lossless', 'hires', 'bitDepth', 'sampleRate', 'duration',
-  'playCount', 'lastPlayed', 'added', 'loved', 'path',
+  'artist', 'albumArtist', 'album', 'title', 'genre', 'year', 'codec', 'lossless', 'hires', 'bitDepth', 'sampleRate', 'bitrate', 'duration',
+  'playCount', 'neverPlayed', 'lastPlayed', 'added', 'loved', 'inPlaylist', 'path',
 ];
 
 export const OP_LABEL = {
   contains: 'smart.op.contains', notContains: 'smart.op.notContains', is: 'smart.op.is', isNot: 'smart.op.isNot', startsWith: 'smart.op.startsWith',
-  gt: 'smart.op.gt', lt: 'smart.op.lt', between: 'smart.op.between', inLast: 'smart.op.inLast', notInLast: 'smart.op.notInLast', true: 'smart.op.true', false: 'smart.op.false',
+  isEmpty: 'smart.op.isEmpty', isNotEmpty: 'smart.op.isNotEmpty',
+  gt: 'smart.op.gt', gte: 'smart.op.gte', lt: 'smart.op.lt', lte: 'smart.op.lte', between: 'smart.op.between',
+  inLast: 'smart.op.inLast', notInLast: 'smart.op.notInLast', true: 'smart.op.true', false: 'smart.op.false',
 } satisfies Record<SmartOp, Key>;
 
 export const SORT_LABEL = {
@@ -46,6 +48,10 @@ export const TEMPLATES: SmartTemplate[] = [
   {
     id: 'unheard', label: 'smart.tpl.unheard', name: 'smart.tpl.unheardName',
     rule: { v: 1, match: 'all', conditions: [{ field: 'playCount', op: 'is', value: 0 }] },
+  },
+  {
+    id: 'forgotten', label: 'smart.tpl.forgotten', name: 'smart.tpl.forgottenName',
+    rule: { v: 1, match: 'all', conditions: [{ field: 'playCount', op: 'gte', value: 2 }, { field: 'lastPlayed', op: 'notInLast', value: 180 }], sort: { by: 'random', dir: 'asc' }, limit: { n: 100, unit: 'tracks' } },
   },
   {
     id: 'hires', label: 'smart.tpl.hires', name: 'smart.tpl.hires',

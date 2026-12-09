@@ -165,15 +165,27 @@ describe('rule storage', () => {
 
 describe('builder helpers', () => {
   it('templates are valid rules', () => {
-    expect(TEMPLATES).toHaveLength(4);
+    expect(TEMPLATES).toHaveLength(5);
     for (const t of TEMPLATES) {
       expect(sanitizeRule(t.rule)).toEqual(t.rule);
       expect(t.rule.conditions.every(conditionReady)).toBe(true);
     }
     expect(run(TEMPLATES[0].rule)).toEqual([2, 6]); // 0 plays
-    expect(run(TEMPLATES[1].rule)).toEqual([1, 6]); // hi-res
-    expect(run(TEMPLATES[2].rule)).toEqual([1]); // loved + played within a year
-    expect(run(TEMPLATES[3].rule)).toEqual([1, 5]); // recently played: last 30 days, newest play first
+    expect(run(TEMPLATES[1].rule)).toEqual([3]); // forgotten: >=2 plays, not in last 180d
+    expect(run(TEMPLATES[2].rule)).toEqual([1, 6]); // hi-res
+    expect(run(TEMPLATES[3].rule)).toEqual([1]); // loved + played within a year
+    expect(run(TEMPLATES[4].rule)).toEqual([1, 5]); // recently played: last 30 days, newest play first
+  });
+
+  it('supports isEmpty, isNotEmpty, gte, lte, bitrate, neverPlayed and inPlaylist', () => {
+    expect(one({ field: 'year', op: 'isEmpty' })).toEqual([5]);
+    expect(one({ field: 'year', op: 'isNotEmpty' })).toEqual([1, 2, 3, 4, 6]);
+    expect(one({ field: 'playCount', op: 'gte', value: 7 })).toEqual([1, 5]);
+    expect(one({ field: 'playCount', op: 'lte', value: 1 })).toEqual([2, 4, 6]);
+    expect(one({ field: 'bitrate', op: 'lte', value: 320 })).toEqual([4]);
+    expect(one({ field: 'neverPlayed', op: 'true' })).toEqual([2, 6]);
+    expect(evaluateSmart({ ...emptyRule(), conditions: [{ field: 'inPlaylist', op: 'true' }] }, IDS, get, NOW, new Set([1, 3]))).toEqual([1, 3]);
+    expect(evaluateSmart({ ...emptyRule(), conditions: [{ field: 'inPlaylist', op: 'false' }] }, IDS, get, NOW, new Set([1, 3]))).toEqual([2, 4, 5, 6]);
   });
 
   it('switching the field keeps a compatible value', () => {

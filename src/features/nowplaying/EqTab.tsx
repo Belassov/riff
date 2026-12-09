@@ -5,6 +5,7 @@ import { useT } from '@/i18n';
 import { EQ_LABELS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP, eqFreqLabel } from '@/lib/eq';
 import { explainLine, useActiveAutoEq } from '@/store/autoEq';
 import { CUSTOM_PRESET, ensureEqLoaded, presetLabel, useEq } from '@/store/eq';
+import { useSettings } from '@/store/settings';
 import { openAlbumEq } from '@/store/ui';
 
 const RANGE = EQ_MAX - EQ_MIN;
@@ -47,6 +48,7 @@ const AutoEqLine = memo(function AutoEqLine() {
 const PresetMenu = memo(function PresetMenu() {
   const t = useT();
   const preset = useEq((s) => s.eq.preset);
+  const customPresets = useSettings((s) => s.customEqPresets);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -59,7 +61,7 @@ const PresetMenu = memo(function PresetMenu() {
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey); };
   }, [open]);
-  const names = Object.keys(EQ_PRESETS);
+  const names = [...Object.keys(EQ_PRESETS), ...Object.keys(customPresets)];
   return (
     <div ref={ref} className="np-preset">
       <button className="np-preset-btn" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((v) => !v)}>

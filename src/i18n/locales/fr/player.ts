@@ -54,7 +54,7 @@ export const player = {
     bitPerfect: 'Bit-perfect\u00A0: aucun traitement',
     notBitPerfect: 'Pas bit-perfect\u00A0: EQ / correction / ReplayGain / volume ou mélangeur',
     noDevice: 'Aucun périphérique de sortie sélectionné',
-    foot: 'Clic — détails du titre',
+    foot: 'Clic — détails · clic droit — sortie',
   },
   errorBar: {
     shared: 'Mode partagé',
@@ -89,6 +89,13 @@ export const player = {
     cancelled: 'Minuteur de veille annulé',
     started: 'Minuteur de veille\u00A0: pause dans {m} min',
     extended: 'Minuteur de veille\u00A0: {m} min de plus',
+    afterAlbum: 'Fin de l’album en cours',
+    albumShort: 'Album',
+    afterAlbumStarted: 'Minuteur : arrêt après l’album en cours',
+    afterAlbumHint: 'La lecture s’arrêtera après la dernière piste de cet album',
+    customMenu: 'Durée personnalisée…',
+    customTitle: 'Minuteur de veille (minutes)',
+    customInvalid: 'Entrez un nombre de minutes entre 1 et 1440',
   },
   timeMenu: {
     time: 'Temps',
@@ -181,6 +188,9 @@ export const player = {
     goAlbum: 'Aller à l’album',
     properties: 'Propriétés',
     saveAsPlaylist: 'File d’attente → playlist…',
+    selectedTitle: 'Sélectionnés : {n}',
+    removeSelected: 'Retirer {n} de la file',
+    filterPlaceholder: 'Filtrer la file…',
     clear: 'Vider la file d’attente',
   },
   npfull: {

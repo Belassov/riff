@@ -7,11 +7,12 @@
 //! so a suspended PC wakes into the right state) and steps the fade every 250 ms.
 //! The UI mirrors the state (`sleep:state`, `features/transport/sleep.ts`) and shows the toasts.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use parking_lot::{Condvar, Mutex};
-use riff_core::{now_ms, PlaybackStatus, SleepEnd, SleepTimer};
+use riff_core::{now_ms, PlaybackStatus, PlayerState, SleepEnd, SleepTimer};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
@@ -33,11 +34,15 @@ struct Inner {
     minutes: Option<f64>,
     /// Fade in progress: (volume before it, last volume the fade set).
     fade: Option<(f32, f32)>,
+    /// Stop at the end of this local album (arming `stop_after_current` on its last track).
+    album_id: Option<i64>,
+    /// Whether this timer armed `stop_after_current` itself (so cancel/album-change can clear it).
+    armed_stop: bool,
 }
 
 impl Inner {
     fn view(&self, ended: Option<SleepEnd>) -> SleepTimer {
-        SleepTimer { ends_at: self.ends_at, minutes: self.minutes, ended }
+        SleepTimer { ends_at: self.ends_at, minutes: self.minutes, ended, after_album: self.album_id.is_some() }
     }
 }
 
@@ -48,6 +53,8 @@ struct Sleep {
 }
 
 static SLEEP: OnceLock<Arc<Sleep>> = OnceLock::new();
+/// Fast-path lock-free check for `on_state` while after-album mode is inactive.
+static ALBUM_WATCHING: AtomicBool = AtomicBool::new(false);
 
 /// One step of the fade: volume at `left_ms` before the end, starting from `from`
 /// (square of the linear ramp ≈ equal loudness), rounded to 1/1000.
@@ -150,15 +157,26 @@ impl Sleep {
 
     /// Apply a command; a fade in progress is undone (volume back) when `undo_fade`.
     fn change(&self, f: impl FnOnce(&mut Inner), undo_fade: bool) -> SleepTimer {
-        let (t, restore) = {
+        let (t, restore, disarm) = {
             let mut g = self.inner.lock();
             let restore = if undo_fade { g.fade.take().map(|f| f.0) } else { None };
+            let was_armed = g.armed_stop;
             f(&mut g);
+            let disarm = was_armed && g.album_id.is_none();
+            if g.album_id.is_none() {
+                g.armed_stop = false;
+            }
+            ALBUM_WATCHING.store(g.album_id.is_some(), Ordering::Relaxed);
             self.cv.notify_all();
-            (g.view(None), restore)
+            (g.view(None), restore, disarm)
         };
-        if let (Some(v), Some(st)) = (restore, self.state()) {
-            st.player.set_volume(v);
+        if let Some(st) = self.state() {
+            if let Some(v) = restore {
+                st.player.set_volume(v);
+            }
+            if disarm {
+                st.player.set_stop_after_current(false);
+            }
         }
         self.emit(&t);
         t
@@ -212,6 +230,66 @@ fn minutes_ok(m: f64) -> Result<f64, String> {
     }
 }
 
+fn track_album_id(st: &AppState, id: i64) -> Option<i64> {
+    if id < 0 {
+        return None;
+    }
+    st.lib.track(id).ok().flatten().map(|t| t.album_id).filter(|&a| a > 0)
+}
+
+/// Called from `AppState::on_state` to keep «stop after current album» synced with the queue/context.
+pub fn on_state(st: &Arc<AppState>, s: &PlayerState) {
+    if !ALBUM_WATCHING.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(sleep) = get() else { return };
+    let mut set_stop: Option<bool> = None;
+    let mut emit_view: Option<SleepTimer> = None;
+    {
+        let mut g = sleep.inner.lock();
+        let Some(aid) = g.album_id else {
+            ALBUM_WATCHING.store(false, Ordering::Relaxed);
+            return;
+        };
+        if s.status == PlaybackStatus::Stopped {
+            let ended = if g.armed_stop { Some(SleepEnd::Stopped) } else { None };
+            g.album_id = None;
+            g.armed_stop = false;
+            ALBUM_WATCHING.store(false, Ordering::Relaxed);
+            emit_view = Some(g.view(ended));
+        } else {
+            let cur_aid = s.track_id.and_then(|id| track_album_id(st, id));
+            if cur_aid != Some(aid) {
+                let disarm = g.armed_stop && s.stop_after_current;
+                g.album_id = None;
+                g.armed_stop = false;
+                ALBUM_WATCHING.store(false, Ordering::Relaxed);
+                if disarm {
+                    set_stop = Some(false);
+                }
+                emit_view = Some(g.view(None));
+            } else {
+                let next_same = s.up_next.first().and_then(|&id| track_album_id(st, id)) == Some(aid);
+                if !next_same {
+                    if !s.stop_after_current {
+                        g.armed_stop = true;
+                        set_stop = Some(true);
+                    }
+                } else if g.armed_stop && s.stop_after_current {
+                    g.armed_stop = false;
+                    set_stop = Some(false);
+                }
+            }
+        }
+    }
+    if let Some(on) = set_stop {
+        st.player.set_stop_after_current(on);
+    }
+    if let Some(v) = emit_view {
+        sleep.emit(&v);
+    }
+}
+
 #[tauri::command]
 pub fn get_sleep_timer() -> SleepTimer {
     get().map(|s| s.inner.lock().view(None)).unwrap_or_default()
@@ -226,6 +304,7 @@ pub fn sleep_start(minutes: f64) -> Result<SleepTimer, String> {
         |g| {
             g.ends_at = Some(now_ms() + (m * 60_000.0).round() as i64);
             g.minutes = Some(m);
+            g.album_id = None;
         },
         true,
     ))
@@ -237,18 +316,41 @@ pub fn sleep_extend(minutes: f64) -> Result<SleepTimer, String> {
     let m = minutes_ok(minutes)?;
     let s = get().ok_or("backend not started")?;
     Ok(s.change(
-        |g| match g.ends_at {
-            Some(end) => {
-                g.ends_at = Some(end + (m * 60_000.0).round() as i64);
-                g.minutes = None;
-            }
-            None => {
-                g.ends_at = Some(now_ms() + (m * 60_000.0).round() as i64);
-                g.minutes = Some(m);
+        |g| {
+            g.album_id = None;
+            match g.ends_at {
+                Some(end) => {
+                    g.ends_at = Some(end + (m * 60_000.0).round() as i64);
+                    g.minutes = None;
+                }
+                None => {
+                    g.ends_at = Some(now_ms() + (m * 60_000.0).round() as i64);
+                    g.minutes = Some(m);
+                }
             }
         },
         true,
     ))
+}
+
+/// Stop cleanly once the currently playing album finishes (arms `stop_after_current` on its last track).
+#[tauri::command]
+pub fn sleep_after_album(st: tauri::State<'_, Arc<AppState>>) -> Result<SleepTimer, String> {
+    let last = st.last.lock().clone();
+    let tid = last.track_id.ok_or("nothing playing")?;
+    let aid = track_album_id(&st, tid).ok_or("no local album playing")?;
+    let s = get().ok_or("backend not started")?;
+    let t = s.change(
+        |g| {
+            g.ends_at = None;
+            g.minutes = None;
+            g.album_id = Some(aid);
+            g.armed_stop = false;
+        },
+        true,
+    );
+    on_state(&st, &last);
+    Ok(t)
 }
 
 /// Switch off; a fade in progress puts the volume back.
@@ -265,7 +367,7 @@ mod tests {
     use super::*;
 
     fn running(ends_at: i64) -> Inner {
-        Inner { ends_at: Some(ends_at), minutes: Some(15.0), fade: None }
+        Inner { ends_at: Some(ends_at), minutes: Some(15.0), fade: None, album_id: None, armed_stop: false }
     }
 
     #[test]

@@ -11,9 +11,9 @@ import { useShallow } from 'zustand/react/shallow';
 import type { PlayerState, Track, TrackId } from '@/api/types';
 import { Bars } from '@/components/Bars';
 import { Icon } from '@/components/Icon';
-import { useT } from '@/i18n';
+import { fmtDate, useT } from '@/i18n';
 import { headHeight } from '@/lib/theme';
-import { formatTime } from '@/lib/format';
+import { formatBadge, formatTime } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { usePlayer } from '@/store/player';
 import { usePlayFail } from '@/features/transport/playerErrors';
@@ -96,8 +96,12 @@ export interface PlaylistRowProps {
   top: number;
   sel: Selection;
   showNo: boolean;
+  showLoved?: boolean;
   showAlbum: boolean;
   showYear: boolean;
+  showFormat?: boolean;
+  showPlays?: boolean;
+  showAdded?: boolean;
   /** Play-context source id of this list (the playlist id) — tells duplicate copies apart. */
   src?: string;
   /** Occurrence number of this row's track among equal ids in the playlist, and how many copies there are. */
@@ -134,7 +138,7 @@ function observeCursorRow(row: HTMLDivElement | null) {
   return () => { observer.disconnect(); frame.removeAttribute('data-cursor-visible'); };
 }
 
-export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showNo, showAlbum, showYear, src, dup, dupN, hit, mq, hidden }: PlaylistRowProps) {
+export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showNo, showLoved, showAlbum, showYear, showFormat, showPlays, showAdded, src, dup, dupN, hit, mq, hidden }: PlaylistRowProps) {
   const tr = useT();
   const t = useLibrary((s) => s.tracks.get(id));
   const selected = useSelected(sel, k);
@@ -144,27 +148,41 @@ export const PlaylistRow = memo(function PlaylistRow({ i, k, id, top, sel, showN
   return (
     <div ref={cursor ? observeCursorRow : undefined} className={rowClass('tt-row', playing, selected, cursor, !!bad) + (hit ? ' hit' : '')} data-i={i} role="row" aria-rowindex={i + 2} aria-selected={selected} aria-current={playing ? 'true' : undefined} style={{ transform: `translateY(${top}px)` }}>
       {showNo && <div className="c-no" role="gridcell">{playing ? <Bars paused={playing === 1} /> : k + 1}</div>}
+      {showLoved && (
+        <div className="c-love-cell" role="gridcell">
+          {id >= 0 && (
+            <button type="button" className={t?.loved ? 'c-love on' : 'c-love'} data-act="love" tabIndex={-1}
+              title={t?.loved ? tr('overlays.menu.unlove') : tr('overlays.menu.love')}
+              aria-label={t?.loved ? tr('overlays.menu.unlove') : tr('overlays.menu.love')} aria-pressed={!!t?.loved}>
+              <Icon name={t?.loved ? 'heartFill' : 'heart'} size={13} />
+            </button>
+          )}
+        </div>
+      )}
       <div className="c-artist ellipsis" role="gridcell">{t?.artist ?? '—'}</div>
       <div className="c-title ellipsis" role="gridcell">{bad && <Warn why={bad} />}{t?.title ?? tr('playlist.row.notInLibrary')}{mq && hidden ? <Why t={t} q={mq} hidden={hidden} /> : null}</div>
       {showAlbum && <div className="c-album ellipsis" role="gridcell">{t?.album}</div>}
       {showYear && <div className="c-year" role="gridcell">{t?.year ?? ''}</div>}
+      {showFormat && <div className="c-fmt ellipsis mono" role="gridcell">{t ? formatBadge(t) : ''}</div>}
+      {showPlays && <div className="c-plays mono" role="gridcell">{t && t.playCount > 0 ? t.playCount : ''}</div>}
+      {showAdded && <div className="c-added mono" role="gridcell">{t?.addedAt ? fmtDate(t.addedAt, { day: '2-digit', month: '2-digit', year: '2-digit' }) : ''}</div>}
       <div className="c-dur" role="gridcell">{t ? dur(t.duration) : ''}</div>
       <RowButtons q={q} newest={newest} />
     </div>
   );
 });
 
-export interface AlbumRowProps { i: number; k: number; id: TrackId; sel: Selection }
+export interface AlbumRowProps { i: number; k: number; id: TrackId; sel: Selection; showArtist?: boolean }
 
-export const AlbumRow = memo(function AlbumRow({ i, k, id, sel }: AlbumRowProps) {
+export const AlbumRow = memo(function AlbumRow({ i, k, id, sel, showArtist }: AlbumRowProps) {
   const t = useLibrary((s) => s.tracks.get(id));
   const selected = useSelected(sel, k);
   const cursor = useCursorRow(sel, k);
   const [playing, q, newest] = useRowPlayer(id);
   const bad = useUnplayable(id, t?.missing);
-  // Compilations / «feat.» tracks: the track artist after the title when it is not the album's artist.
-  const albumArtist = useLibrary((s) => (t ? s.albums.get(t.albumId)?.artist : undefined));
-  const other = t && t.artist.trim() && albumArtist !== undefined && t.artist.trim().toLocaleLowerCase() !== albumArtist.trim().toLocaleLowerCase() ? t.artist : null;
+  // Compilations / «feat.» tracks (or flat genre/folder lists): show the track artist after the title.
+  const albumArtist = useLibrary((s) => (t && !showArtist ? s.albums.get(t.albumId)?.artist : undefined));
+  const other = t && t.artist.trim() && (showArtist || (albumArtist !== undefined && t.artist.trim().toLocaleLowerCase() !== albumArtist.trim().toLocaleLowerCase())) ? t.artist : null;
   return (
     <div className={rowClass('al-row', playing, selected, cursor, !!bad)} data-i={i} role="row" aria-rowindex={i + 1} aria-selected={selected} aria-current={playing ? 'true' : undefined}>
       <div className="c-no" role="gridcell">{playing ? <Bars paused={playing === 1} /> : (t?.trackNo ?? k + 1)}</div>

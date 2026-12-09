@@ -54,7 +54,7 @@ export const player: PartialMessages<typeof En> = {
     bitPerfect: 'Bit-perfect: без обробки',
     notBitPerfect: 'Не bit-perfect: EQ / корекція / ReplayGain / гучність або мікшер',
     noDevice: 'Пристрій виводу не обрано',
-    foot: 'Клік — відомості про трек',
+    foot: 'Клік — властивості · ПКМ — вивід звуку',
   },
   errorBar: {
     shared: 'Спільний режим',
@@ -93,6 +93,13 @@ export const player: PartialMessages<typeof En> = {
     cancelled: 'Таймер сну скасовано',
     started: 'Таймер сну: пауза через {m} хв',
     extended: 'Таймер сну: ще {m} хв',
+    afterAlbum: 'Наприкінці поточного альбому',
+    albumShort: 'Альбом',
+    afterAlbumStarted: 'Таймер сну: стоп після поточного альбому',
+    afterAlbumHint: 'Відтворення зупиниться після останнього треку цього альбому',
+    customMenu: 'Свій час…',
+    customTitle: 'Таймер сну (хвилин)',
+    customInvalid: 'Введіть кількість хвилин від 1 до 1440',
   },
   timeMenu: {
     time: 'Час',
@@ -190,6 +197,9 @@ export const player: PartialMessages<typeof En> = {
     goAlbum: 'Перейти до альбому',
     properties: 'Властивості',
     saveAsPlaylist: 'Черга → плейлист…',
+    selectedTitle: 'Вибрано: {n}',
+    removeSelected: 'Прибрати {n} з черги',
+    filterPlaceholder: 'Фільтр черги…',
     clear: 'Очистити чергу',
   },
   npfull: {

@@ -210,6 +210,31 @@ pub async fn pick_folder(app: AppHandle) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten()).await.ok().flatten()
 }
 
+/// Native multi-file dialog for importing `.m3u` / `.m3u8` playlists. Empty vec = cancelled.
+#[tauri::command]
+pub async fn pick_playlist_files(app: AppHandle) -> Vec<String> {
+    if crate::testmode::enabled() {
+        return crate::testmode::dialog_answer("RIFF_TEST_PICK_PLAYLISTS")
+            .map(|s| s.split(';').filter(|x| !x.is_empty()).map(str::to_string).collect())
+            .unwrap_or_default();
+    }
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .set_title(riff_core::i18n::tr("import.dialogTitle", "Import playlists"))
+        .add_filter(riff_core::i18n::tr("export.filterName", "M3U8 playlist"), &["m3u8", "m3u"])
+        .pick_files(move |files| {
+            let out = files
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|p| p.into_path().ok().map(|p| p.to_string_lossy().into_owned()))
+                .collect();
+            let _ = tx.send(out);
+        });
+    tauri::async_runtime::spawn_blocking(move || rx.recv().ok().unwrap_or_default()).await.unwrap_or_default()
+}
+
 #[tauri::command]
 pub fn load_ui_state() -> Option<serde_json::Value> {
     static FIRST: std::sync::Once = std::sync::Once::new();

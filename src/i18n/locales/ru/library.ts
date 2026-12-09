@@ -2,6 +2,13 @@ import { p } from '../../types';
 import type { library as En } from '../en/library';
 
 export const library: typeof En = {
+  modes: { albums: 'Альбомы', genres: 'Жанры', folders: 'Папки' },
+  genres: { count: 'Жанров: {n}', sortTracks: 'Порядок: треки', sortName: 'Порядок: А–Я', filterPlaceholder: 'Фильтр жанров', empty: 'В библиотеке нет тегов жанра' },
+  folders: { filterPlaceholder: 'Фильтр в папке' },
+  artistsSort: { name: 'А–Я', albums: 'Альб.', plays: 'Просл.', tip: 'Порядок исполнителей: {by} — нажми, чтобы сменить' },
+  artistsFilter: 'Фильтр исполнителей',
+  playFound: 'Играть найденное',
+  playFoundTip: 'Включить найденные альбомы · ПКМ: перемешать / в очередь',
   artists: 'Исполнители',
   allArtists: 'Все исполнители',
   noArtist: 'Без исполнителя',
@@ -29,7 +36,7 @@ export const library: typeof En = {
     moreTitle: 'Ещё: играть следующим, радио по исполнителю, добавить в плейлист',
   },
   menu: { goToArtist: 'Перейти к исполнителю', artistRadio: 'Радио по исполнителю' },
-  sort: { label: 'Сортировка альбомов', button: 'Сортировка: {by}', artist: 'Исполнитель', year: 'Год', added: 'Недавно добавленные', plays: 'Часто слушаю', title: 'Название' },
+  sort: { flipDir: 'Обратный порядок сортировки', label: 'Сортировка альбомов', button: 'Сортировка: {by}', artist: 'Исполнитель', year: 'Год', added: 'Недавно добавленные', plays: 'Часто слушаю', title: 'Название' },
   cards: { s: 'Мелкие', m: 'Средние', l: 'Крупные' },
   toast: { artistRadio: 'Радио: {artist} · {tracks}', cards: 'Обложки альбомов: {size}', sort: 'Альбомы: {by}' },
   empty: {

@@ -58,7 +58,7 @@ registerCommands([
   })),
   {
     id: 'player.sleepOff', title: () => t('player.cmd.sleepOff'), group: 'playback', keywords: () => t('player.cmd.sleepOffKw'),
-    enabled: () => useSleep.getState().endsAt != null, run: () => cancelSleep(),
+    enabled: () => { const s = useSleep.getState(); return s.endsAt != null || s.afterAlbum; }, run: () => cancelSleep(),
   },
   {
     id: 'player.love', title: () => t('player.cmd.love'), group: 'playback', keys: ['L'], keywords: () => t('player.cmd.loveKw'),

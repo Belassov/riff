@@ -545,15 +545,16 @@ struct Notif {
 
 impl IMMNotificationClient_Impl for Notif_Impl {
     fn OnDeviceStateChanged(&self, _id: &PCWSTR, state: DEVICE_STATE) -> windows::core::Result<()> {
-        if state == DEVICE_STATE_ACTIVE {
-            let _ = self.tx.try_send(DeviceEvent::Activated);
-        }
+        let ev = if state == DEVICE_STATE_ACTIVE { DeviceEvent::Activated } else { DeviceEvent::ListChanged };
+        let _ = self.tx.try_send(ev);
         Ok(())
     }
     fn OnDeviceAdded(&self, _id: &PCWSTR) -> windows::core::Result<()> {
+        let _ = self.tx.try_send(DeviceEvent::ListChanged);
         Ok(())
     }
     fn OnDeviceRemoved(&self, _id: &PCWSTR) -> windows::core::Result<()> {
+        let _ = self.tx.try_send(DeviceEvent::ListChanged);
         Ok(())
     }
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _id: &PCWSTR) -> windows::core::Result<()> {

@@ -109,20 +109,23 @@ const StopAfterIndicator = memo(function StopAfterIndicator() {
 /** Sleep-timer chip with a countdown written through a ref once per second (no React renders). */
 const SleepIndicator = memo(function SleepIndicator() {
   const t = useT();
-  const on = useSleep((s) => s.endsAt != null);
+  const endsAt = useSleep((s) => s.endsAt);
+  const afterAlbum = useSleep((s) => s.afterAlbum);
+  const on = endsAt != null || afterAlbum;
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!on) return;
+    if (endsAt == null) return;
     const write = () => { if (ref.current) ref.current.textContent = sleepLeftText(); };
     write();
     const id = setInterval(write, 1000);
     return () => clearInterval(id);
-  }, [on]);
+  }, [endsAt]);
   if (!on) return null;
   return (
-    <button className="tr-sleep mono" title={t('player.transport.sleepTip')} aria-haspopup="menu"
+    <button className="tr-sleep mono" title={afterAlbum ? t('player.sleep.afterAlbumHint') : t('player.transport.sleepTip')} aria-haspopup="menu"
       onClick={(e) => openSleepMenu(e.currentTarget)}>
-      <Icon name="moon" size={12} /><span ref={ref} className="tr-sleep-left" />
+      <Icon name="moon" size={12} />
+      {afterAlbum ? <span className="tr-sleep-left">{t('player.sleep.albumShort')}</span> : <span ref={ref} className="tr-sleep-left" />}
     </button>
   );
 });

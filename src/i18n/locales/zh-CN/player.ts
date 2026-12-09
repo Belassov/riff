@@ -55,7 +55,7 @@ export const player: PartialMessages<typeof En> = {
     bitPerfect: 'Bit-perfect：未经任何处理',
     notBitPerfect: '非 Bit-perfect：存在均衡器 / 校正 / ReplayGain / 音量调节或混音器处理',
     noDevice: '未选择输出设备',
-    foot: '单击查看曲目详细信息',
+    foot: '点击 — 曲目属性 · 右键 — 音频输出',
   },
   errorBar: {
     shared: '共享模式',
@@ -88,6 +88,13 @@ export const player: PartialMessages<typeof En> = {
     cancelled: '睡眠定时器已取消',
     started: '睡眠定时器：{m} 分钟后暂停',
     extended: '睡眠定时器：再延长 {m} 分钟',
+    afterAlbum: '当前专辑结束后',
+    albumShort: '专辑',
+    afterAlbumStarted: '睡眠定时：当前专辑结束后停止',
+    afterAlbumHint: '播放完本专辑最后一首后自动停止',
+    customMenu: '自定义时间…',
+    customTitle: '睡眠定时（分钟）',
+    customInvalid: '请输入 1 到 1440 之间的分钟数',
   },
   timeMenu: {
     time: '时间',
@@ -180,6 +187,9 @@ export const player: PartialMessages<typeof En> = {
     goAlbum: '转到专辑',
     properties: '属性',
     saveAsPlaylist: '队列 → 播放列表…',
+    selectedTitle: '已选 {n} 首',
+    removeSelected: '从队列移除 {n} 首',
+    filterPlaceholder: '筛选队列…',
     clear: '清空队列',
   },
   npfull: {

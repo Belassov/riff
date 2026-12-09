@@ -177,6 +177,8 @@ pub enum PlayerEvent {
     /// decoder: the context ran out (repeat off, queue empty, no stop-after-current). The app may
     /// answer with `Player::extend_context(token, …)`; fired once per such track.
     ContextEnding { token: u64 },
+    /// Windows audio endpoint list or default device changed (debounced).
+    DevicesChanged,
 }
 
 pub type EventSink = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
@@ -373,6 +375,7 @@ impl Player {
                     pause_release_at: None,
                     pause_release: PAUSE_RELEASE,
                     deferred_emit: None,
+                    devices_emit_at: None,
                     last_emit: now,
                     ctl_drops: 0,
                     fault_retries: 0,
@@ -771,6 +774,8 @@ struct Ctl {
     pause_release: Duration,
     /// A throttled `StateChanged` (volume drag) is due at this time.
     deferred_emit: Option<Instant>,
+    /// Debounced PlayerEvent::DevicesChanged after WASAPI endpoint callbacks.
+    devices_emit_at: Option<Instant>,
     last_emit: Instant,
     /// Renderer commands dropped because its queue was full (logged, rate-limited).
     ctl_drops: u32,
@@ -800,6 +805,7 @@ impl Ctl {
                 self.resume_at,
                 self.pause_release_at,
                 self.deferred_emit,
+                self.devices_emit_at,
                 self.pending_open.as_ref().map(|p| p.deadline),
                 self.retry_open.map(|r| r.0),
             ]
@@ -827,6 +833,7 @@ impl Ctl {
                 recv(faults) -> m => if let Ok(f) = m { self.fault(f) },
                 recv(dev) -> m => match m {
                     Ok(DeviceEvent::DefaultChanged) => {
+                        self.devices_emit_at = Some(Instant::now() + Duration::from_millis(250));
                         if self.follows_default() {
                             self.reopen_at = Some(Instant::now() + Duration::from_millis(400));
                         } else if self.audio.device_id.is_none() && (self.resume_at.is_some() || self.waiting_for_device()) {
@@ -835,11 +842,15 @@ impl Ctl {
                         }
                     }
                     Ok(DeviceEvent::Activated) => {
+                        self.devices_emit_at = Some(Instant::now() + Duration::from_millis(250));
                         // An endpoint came (back) to life — the DAC was re-plugged / switched on
                         // again shortly after it took playback down: pick up where it stopped.
                         if self.waiting_for_device() {
                             self.resume_at = Some(Instant::now() + Duration::from_millis(400));
                         }
+                    }
+                    Ok(DeviceEvent::ListChanged) => {
+                        self.devices_emit_at = Some(Instant::now() + Duration::from_millis(250));
                     }
                     Err(_) => {}
                 },
@@ -861,6 +872,10 @@ impl Ctl {
         let now = Instant::now();
         if self.deferred_emit.is_some_and(|t| t <= now) {
             self.emit_state();
+        }
+        if self.devices_emit_at.is_some_and(|t| t <= now) {
+            self.devices_emit_at = None;
+            self.emit(PlayerEvent::DevicesChanged);
         }
         if self.retry_open.is_some_and(|(t, _)| t <= now) {
             let (_, token) = self.retry_open.take().expect("checked above");

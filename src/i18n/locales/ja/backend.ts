@@ -55,6 +55,7 @@ export const backend = {
     restoreFailed: '{path} から復元できませんでした：{error}',
     folderMissing: 'フォルダーが見つかりません：{path}',
   },
+  import: { dialogTitle: 'プレイリストをインポート' },
   export: {
     dialogTitle: 'プレイリストのエクスポート',
     filterName: 'M3U8 プレイリスト',

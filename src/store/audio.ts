@@ -82,3 +82,8 @@ export async function audioSettings(): Promise<AudioSettings | null> {
 export async function patchAudio(patch: Partial<AudioSettings>, onSaved?: () => void) {
   if (await audioSettings()) await useAudio.getState().update(patch, false, onSaved);
 }
+
+// Live WASAPI endpoint changes (DAC plugged/unplugged, default switched): refresh the cached list.
+api.on('audio:devices', () => {
+  if (useAudio.getState().devices !== null) void useAudio.getState().loadDevices();
+});

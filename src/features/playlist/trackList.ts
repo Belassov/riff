@@ -8,7 +8,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import type { PlaylistId, TrackId } from '@/api/types';
-import { playNext, playTracks, removeFromPlaylist, toggleQueue } from '@/actions';
+import { playNext, playTracks, removeFromPlaylist, toggleLoved, toggleQueue } from '@/actions';
 import { beginTrackDrag } from '@/lib/dnd';
 import type { SortKey, SortState } from '@/lib/search';
 import { useUi } from '@/store/ui';
@@ -259,6 +259,10 @@ export function useTrackList(opts: TrackListOptions) {
           const seen = h.btn?.dataset.queueThrough;
           if (e.ctrlKey || e.metaKey) void playNext([base[k]]);
           else void toggleQueue(base[k], seen === undefined ? null : Number(seen));
+          return;
+        }
+        if (h.act === 'love') {
+          if (base[k] >= 0) void toggleLoved(base[k]);
           return;
         }
         if (h.act === 'more') {

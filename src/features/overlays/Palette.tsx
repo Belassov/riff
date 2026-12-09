@@ -239,7 +239,10 @@ function buildGroups(query: string, spotifyItems: Item[], enterPicker: (p: Palet
       close();
       if (ctrl) void A.enqueue(g.ids);
       else if (shift) void A.playTracks(g.ids, 0, `genre:${g.name}`, g.name);
-      else if (all) { useUi.setState((s) => ({ filter: { ...s.filter, [all.id]: g.name } })); A.openPlaylist(all.id); }
+      else {
+        useSettings.getState().set({ view: 'library' });
+        useUi.setState({ library: { mode: 'genres', artist: null, albumId: null, genre: g.name } });
+      }
     },
   }));
   const playlists: Item[] = playlistHits.map(({ item: p }) => ({
@@ -296,7 +299,9 @@ export function Palette() {
   const audioSettings = useAudio((s) => s.s);
   const hpSettings = useHeadphones((s) => s.s);
   const eqState = useEq((s) => s.eq);
+  const customEq = useSettings((s) => s.customEqPresets);
   const sleepEnds = useSleep((s) => s.endsAt);
+  const sleepAlbum = useSleep((s) => s.afterAlbum);
   const [spotifyResults, setSpotifyResults] = useState<SpotifyPaletteResults | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -325,7 +330,7 @@ export function Palette() {
 
   const pickerItems = useMemo(
     () => (picker ? buildPickerItems(picker, q) : null),
-    [picker, q, audioDevices, audioDeviceList, audioSettings, hpSettings, eqState, sleepEnds, t],
+    [picker, q, audioDevices, audioDeviceList, audioSettings, hpSettings, eqState, customEq, sleepEnds, sleepAlbum, t],
   );
   const groups = useMemo(
     () => (pickerItems ? [] : buildGroups(q, spotifyOn && spotifyResults?.query === q ? spotifyResults.items : [], enterPicker)),

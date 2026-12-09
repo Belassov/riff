@@ -6,7 +6,7 @@ export const smart = {
   name: '名前',
   namePlaceholder: '例：未再生',
   templates: 'テンプレート',
-  tpl: { unheard: '未再生：再生回数 0', unheardName: '未再生', hires: 'ハイレゾ', lovedYear: '今年のお気に入り', recent: '最近再生した曲：過去 30 日間', recentName: '最近再生した曲' },
+  tpl: { forgotten: '久しぶり：再生2回以上・180日以上未再生', forgottenName: '久しぶり', unheard: '未再生：再生回数 0', unheardName: '未再生', hires: 'ハイレゾ', lovedYear: '今年のお気に入り', recent: '最近再生した曲：過去 30 日間', recentName: '最近再生した曲' },
   conditions: '条件',
   matchLabel: '条件の組み合わせ方',
   matchAll: 'すべての条件に一致',
@@ -26,7 +26,7 @@ export const smart = {
   limit: '上限',
   limitNone: 'なし',
   limitUnit: '上限の単位',
-  unit: { tracks: '曲', minutes: '分' },
+  unit: { minShort: '分', khzShort: 'kHz', bitShort: 'bit', kbpsShort: 'kbps', tracks: '曲', minutes: '分' },
   value: {
     text: 'テキスト', number: '数値', from: '開始', to: '終了', and: 'から',
     upper: '上限値', daysLabel: '日数', days: '日',
@@ -46,11 +46,13 @@ export const smart = {
     reloadTopic: 'スマートプレイリスト',
   },
   field: {
+    bitrate: 'ビットレート (kbps)', inPlaylist: 'プレイリスト内', neverPlayed: '未再生',
     title: 'タイトル', artist: 'アーティスト', albumArtist: 'アルバムアーティスト', album: 'アルバム', genre: 'ジャンル', codec: 'フォーマット', path: 'ファイルパス',
     year: '年', duration: '長さ（分）', playCount: '再生回数', bitDepth: 'ビット深度（ビット）', sampleRate: 'サンプリング周波数（kHz）',
     lastPlayed: '最後に再生', added: '追加日', loved: 'お気に入り', lossless: 'ロスレス', hires: 'ハイレゾ',
   },
   op: {
+    isEmpty: '空', isNotEmpty: '空でない', gte: '以上 (≥)', lte: '以下 (≤)',
     contains: '含む', notContains: '含まない', is: '一致する', isNot: '一致しない', startsWith: 'で始まる',
     gt: 'より大きい', lt: 'より小さい', between: '範囲内', inLast: '過去', notInLast: '過去を除く', true: 'はい', false: 'いいえ',
   },

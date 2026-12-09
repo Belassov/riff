@@ -2,6 +2,13 @@
 import { p } from '../../types';
 
 export const library = {
+  modes: { albums: 'Alben', genres: 'Genres', folders: 'Ordner' },
+  genres: { count: '{n} Genres', sortTracks: 'Sortierung: Titel', sortName: 'Sortierung: A–Z', filterPlaceholder: 'Genres filtern', empty: 'Keine Genre-Tags in der Bibliothek' },
+  folders: { filterPlaceholder: 'Ordner filtern' },
+  artistsSort: { name: 'A–Z', albums: 'Alben', plays: 'Wiederg.', tip: 'Künstler-Sortierung: {by} — klicken zum Wechseln' },
+  artistsFilter: 'Künstler filtern',
+  playFound: 'Gefundene abspielen',
+  playFoundTip: 'Angezeigte Alben abspielen · Rechtsklick: Zufall / Warteschlange',
   artists: 'Interpreten',
   allArtists: 'Alle Interpreten',
   noArtist: 'Ohne Interpret',
@@ -29,7 +36,7 @@ export const library = {
     moreTitle: 'Mehr: als Nächstes abspielen, Interpretenradio, zu Playlist hinzufügen',
   },
   menu: { goToArtist: 'Interpret aufrufen', artistRadio: 'Interpretenradio' },
-  sort: { label: 'Alben sortieren', button: 'Sortierung: {by}', artist: 'Interpret', year: 'Jahr', added: 'Zuletzt hinzugefügt', plays: 'Am häufigsten gespielt', title: 'Titel' },
+  sort: { flipDir: 'Sortierreihenfolge umkehren', label: 'Alben sortieren', button: 'Sortierung: {by}', artist: 'Interpret', year: 'Jahr', added: 'Zuletzt hinzugefügt', plays: 'Am häufigsten gespielt', title: 'Titel' },
   cards: { s: 'Klein', m: 'Mittel', l: 'Groß' },
   toast: { artistRadio: 'Interpretenradio: {artist} · {tracks}', cards: 'Albumcover: {size}', sort: 'Alben: {by}' },
   empty: {

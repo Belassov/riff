@@ -15,16 +15,25 @@ pub fn init_smtc(state: &Arc<AppState>, hwnd: isize) {
     use crate::os::smtc::{MediaButton, Smtc};
     // through the state every time (not a `Player` clone): the engine can be replaced (recover.rs)
     let weak = Arc::downgrade(state);
-    match Smtc::new(hwnd, move |b| {
-        let Some(st) = weak.upgrade() else { return };
-        match b {
-            MediaButton::Play => st.player.play(),
-            MediaButton::Pause => st.player.pause(),
-            MediaButton::Stop => st.player.stop(),
-            MediaButton::Next => st.player.next(),
-            MediaButton::Previous => st.player.prev(),
-        }
-    }) {
+    let weak2 = Arc::downgrade(state);
+    match Smtc::new(
+        hwnd,
+        move |b| {
+            let Some(st) = weak.upgrade() else { return };
+            match b {
+                MediaButton::Play => st.player.play(),
+                MediaButton::Pause => st.player.pause(),
+                MediaButton::Stop => st.player.stop(),
+                MediaButton::Next => st.player.next(),
+                MediaButton::Previous => st.player.prev(),
+            }
+        },
+        move |sec| {
+            if let Some(st) = weak2.upgrade() {
+                st.player.seek(sec);
+            }
+        },
+    ) {
         Ok(s) => {
             *state.smtc.lock() = Some(s);
             let cur = state.player.state();

@@ -2,6 +2,13 @@ import { p, type PartialMessages } from '../../types';
 import type { library as En } from '../en/library';
 
 export const library: PartialMessages<typeof En> = {
+  modes: { albums: 'Альбоми', genres: 'Жанри', folders: 'Теки' },
+  genres: { count: 'Жанрів: {n}', sortTracks: 'Порядок: треки', sortName: 'Порядок: А–Я', filterPlaceholder: 'Фільтр жанрів', empty: 'У бібліотеці немає тегів жанру' },
+  folders: { filterPlaceholder: 'Фільтр у теці' },
+  artistsSort: { name: 'А–Я', albums: 'Альб.', plays: 'Просл.', tip: 'Порядок виконавців: {by} — натисніть, щоб змінити' },
+  artistsFilter: 'Фільтр виконавців',
+  playFound: 'Грати знайдене',
+  playFoundTip: 'Відтворити знайдені альбоми · ПКМ: перемішати / у чергу',
   artists: 'Виконавці',
   allArtists: 'Усі виконавці',
   noArtist: 'Без виконавця',
@@ -29,7 +36,7 @@ export const library: PartialMessages<typeof En> = {
     moreTitle: 'Ще: зіграти наступним, радіо за виконавцем, додати до плейлиста',
   },
   menu: { goToArtist: 'Перейти до виконавця', artistRadio: 'Радіо за виконавцем' },
-  sort: { label: 'Сортування альбомів', button: 'Сортування: {by}', artist: 'Виконавець', year: 'Рік', added: 'Нещодавно додані', plays: 'Часто слухаю', title: 'Назва' },
+  sort: { flipDir: 'Зворотний порядок сортування', label: 'Сортування альбомів', button: 'Сортування: {by}', artist: 'Виконавець', year: 'Рік', added: 'Нещодавно додані', plays: 'Часто слухаю', title: 'Назва' },
   cards: { s: 'Дрібні', m: 'Середні', l: 'Великі' },
   toast: { artistRadio: 'Радіо: {artist} · {tracks}', cards: 'Обкладинки альбомів: {size}', sort: 'Альбоми: {by}' },
   empty: {

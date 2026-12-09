@@ -56,6 +56,7 @@ export const backend: PartialMessages<typeof En> = {
     restoreFailed: '无法从 {path} 恢复：{error}',
     folderMissing: '找不到文件夹：{path}',
   },
+  import: { dialogTitle: '导入播放列表' },
   export: {
     dialogTitle: '导出播放列表',
     filterName: 'M3U8 播放列表',

@@ -7,7 +7,7 @@ export const smart: PartialMessages<typeof En> = {
   name: '名称',
   namePlaceholder: '例如：没听过的',
   templates: '模板',
-  tpl: { unheard: '没听过：播放 0 次', unheardName: '没听过的', hires: 'Hi-Res', lovedYear: '今年喜欢的', recent: '最近播放：过去 30 天', recentName: '最近播放' },
+  tpl: { forgotten: '遗忘曲目：播放 ≥2 次，超 180 天未听', forgottenName: '遗忘曲目', unheard: '没听过：播放 0 次', unheardName: '没听过的', hires: 'Hi-Res', lovedYear: '今年喜欢的', recent: '最近播放：过去 30 天', recentName: '最近播放' },
   conditions: '条件',
   matchLabel: '条件的组合方式',
   matchAll: '满足所有条件',
@@ -27,7 +27,7 @@ export const smart: PartialMessages<typeof En> = {
   limit: '数量限制',
   limitNone: '无',
   limitUnit: '限制单位',
-  unit: { tracks: '首曲目', minutes: '分钟' },
+  unit: { minShort: '分', khzShort: 'kHz', bitShort: '位', kbpsShort: 'kbps', tracks: '首曲目', minutes: '分钟' },
   value: {
     text: '文本', number: '数字', from: '从', to: '到', and: '和',
     upper: '上限', daysLabel: '天数', days: '天',
@@ -47,11 +47,13 @@ export const smart: PartialMessages<typeof En> = {
     reloadTopic: '智能播放列表',
   },
   field: {
+    bitrate: '比特率 (kbps)', inPlaylist: '在播放列表中', neverPlayed: '从未播放',
     title: '标题', artist: '艺人', albumArtist: '专辑艺人', album: '专辑', genre: '流派', codec: '格式', path: '文件路径',
     year: '年份', duration: '时长（分钟）', playCount: '播放次数', bitDepth: '位深（位）', sampleRate: '采样率（kHz）',
     lastPlayed: '上次播放', added: '添加时间', loved: '喜欢', lossless: '无损', hires: 'Hi-Res',
   },
   op: {
+    isEmpty: '为空', isNotEmpty: '不为空', gte: '大于等于 (≥)', lte: '小于等于 (≤)',
     contains: '包含', notContains: '不包含', is: '等于', isNot: '不等于', startsWith: '开头是',
     gt: '大于', lt: '小于', between: '介于', inLast: '在最近', notInLast: '不在最近', true: '是', false: '否',
   },

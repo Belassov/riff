@@ -27,6 +27,7 @@ import { moveIndices } from '@/features/playlist/selection';
 import { Bars } from '@/features/playlist/rows';
 import { isSmartRule } from '@/features/smart/evaluate';
 import { createSmartFromTemplate } from '@/features/smart/quick';
+import { importPlaylists } from './playlistActions';
 import './sidebar.css';
 
 const FIXED_FIRST = 'all';
@@ -130,6 +131,7 @@ export function Sidebar() {
               useUi.setState({ menu: { kind: 'custom', x: r.left, y: r.bottom + 4, title: t('sidebar.createMenu'), items: [
                 { label: t('sidebar.newPlaylist'), hint: 'Ctrl N', run: () => void createPlaylist() },
                 { label: t('sidebar.newSmart'), run: () => runCommand('playlist.newSmart') },
+                { label: t('sidebar.importM3u'), run: () => void importPlaylists() },
                 { t: 'sep' },
                 { label: t('smart.tpl.recentName'), run: () => void createSmartFromTemplate('recent-played') },
               ] } });

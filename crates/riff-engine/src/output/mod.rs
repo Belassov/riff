@@ -107,6 +107,8 @@ pub(crate) enum DeviceEvent {
     DefaultChanged,
     /// Some endpoint became active (plugged in / enabled / switched on).
     Activated,
+    /// An endpoint was added, removed, or changed state (UI refreshes its device list).
+    ListChanged,
 }
 
 pub(crate) struct OpenRequest {

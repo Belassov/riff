@@ -23,8 +23,9 @@ mod imp {
     use windows::core::{factory, HSTRING};
     use windows::Foundation::{TimeSpan, TypedEventHandler};
     use windows::Media::{
-        MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls, SystemMediaTransportControlsButton,
-        SystemMediaTransportControlsButtonPressedEventArgs, SystemMediaTransportControlsTimelineProperties,
+        MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs, SystemMediaTransportControls,
+        SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
+        SystemMediaTransportControlsTimelineProperties,
     };
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference};
     use windows::Win32::Foundation::HWND;
@@ -39,7 +40,11 @@ mod imp {
     unsafe impl Sync for Smtc {}
 
     impl Smtc {
-        pub fn new(hwnd: isize, on_button: impl Fn(MediaButton) + Send + Sync + 'static) -> windows::core::Result<Self> {
+        pub fn new(
+            hwnd: isize,
+            on_button: impl Fn(MediaButton) + Send + Sync + 'static,
+            on_seek: impl Fn(f64) + Send + Sync + 'static,
+        ) -> windows::core::Result<Self> {
             let interop = factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
             let smtc: SystemMediaTransportControls = unsafe { interop.GetForWindow(HWND(hwnd as *mut _))? };
             smtc.SetIsEnabled(true)?;
@@ -66,6 +71,16 @@ mod imp {
                     Ok(())
                 },
             ))?;
+            smtc.PlaybackPositionChangeRequested(&TypedEventHandler::<
+                SystemMediaTransportControls,
+                PlaybackPositionChangeRequestedEventArgs,
+            >::new(move |_, args| {
+                if let Some(a) = args.as_ref() {
+                    let sec = (a.RequestedPlaybackPosition()?.Duration as f64 / 10_000_000.0).max(0.0);
+                    on_seek(sec);
+                }
+                Ok(())
+            }))?;
             Ok(Self { smtc })
         }
 

@@ -11,6 +11,7 @@
 
 .sm-rows{display:flex;flex-direction:column;gap:6px}
 .sm-row{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(0,1.5fr) 30px;gap:6px;align-items:center;animation:riffSlideUp var(--dur-2) var(--ease-out) both}
+.sm-row.sm-row-noval{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) 30px}
 .sm-value{display:flex;align-items:center;gap:6px;min-width:0}
 .sm-value>.field{flex:1;min-width:0}
 .sm .field{height:34px}

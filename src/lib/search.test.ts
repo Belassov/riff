@@ -99,4 +99,39 @@ describe('nextSort', () => {
     expect(nextSort(b, 'title')).toEqual(NO_SORT);
     expect(nextSort(b, 'year')).toEqual({ key: 'year', dir: 1 });
   });
+  it('supports Shift+Click secondary sort', () => {
+    const a = nextSort({ key: 'artist', dir: 1 }, 'dur', true);
+    expect(a).toEqual({ key: 'artist', dir: 1, then: { key: 'dur', dir: 1 } });
+    const b = nextSort(a, 'dur', true);
+    expect(b).toEqual({ key: 'artist', dir: 1, then: { key: 'dur', dir: -1 } });
+    expect(nextSort(b, 'dur', true)).toEqual({ key: 'artist', dir: 1 });
+  });
+});
+
+describe('structured filter prefixes & secondary sort', () => {
+  const extra = [
+    T({ artist: 'A', title: 'One', year: 1995, codec: 'FLAC', lossless: true, bitDepth: 24, sampleRate: 96000, loved: true, playCount: 10, addedAt: 200 }),
+    T({ artist: 'A', title: 'Two', year: 2005, codec: 'MP3', lossless: false, bitDepth: null, sampleRate: 44100, loved: false, playCount: 2, addedAt: 100 }),
+    T({ artist: 'B', title: 'Three', year: 2015, codec: 'ALAC', lossless: true, bitDepth: 16, sampleRate: 44100, loved: true, playCount: 5, addedAt: 300 }),
+  ];
+  const m = new Map(extra.map((t) => [t.id, t]));
+  const ids = extra.map((t) => t.id);
+  const g = (id: number) => m.get(id);
+
+  it('filters by is:loved, is:hires, is:lossless, is:lossy, codec:, year:', () => {
+    expect(filterOrder(ids, 'is:loved', g)).toEqual([0, 2]);
+    expect(filterOrder(ids, 'is:hires', g)).toEqual([0]);
+    expect(filterOrder(ids, 'is:lossless', g)).toEqual([0, 2]);
+    expect(filterOrder(ids, 'is:lossy', g)).toEqual([1]);
+    expect(filterOrder(ids, 'codec:mp3', g)).toEqual([1]);
+    expect(filterOrder(ids, 'year:1995', g)).toEqual([0]);
+    expect(filterOrder(ids, 'year:1990-2006', g)).toEqual([0, 1]);
+    expect(filterOrder(ids, 'is:loved three', g)).toEqual([2]);
+  });
+
+  it('sorts by plays / added / secondary key', () => {
+    expect(sortOrder([0, 1, 2], ids, { key: 'plays', dir: -1 }, g)).toEqual([0, 2, 1]);
+    expect(sortOrder([0, 1, 2], ids, { key: 'added', dir: -1 }, g)).toEqual([2, 0, 1]);
+    expect(sortOrder([0, 1, 2], ids, { key: 'artist', dir: 1, then: { key: 'year', dir: -1 } }, g)).toEqual([1, 0, 2]);
+  });
 });

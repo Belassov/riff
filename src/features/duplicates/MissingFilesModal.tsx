@@ -5,7 +5,7 @@
  * revives with its id, stats and playlists). «Убрать из библиотеки» forgets the database rows —
  * there is no file to touch. Virtualized fixed-height rows.
  */
-import { memo, useMemo, useRef } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { api } from '@/api';
 import type { Track, TrackId } from '@/api/types';
@@ -13,6 +13,7 @@ import { Icon } from '@/components/Icon';
 import { CloseButton, OverlayFrame } from '@/features/overlays/shared';
 import { rescanLibrary } from '@/features/header/scanFeedback';
 import { useT } from '@/i18n';
+import { matchesTokens, normalize, queryTokens } from '@/lib/search';
 import { useLibrary } from '@/store/library';
 import { usePlaylists } from '@/store/playlists';
 import { playlistUsage, removeMissing } from './actions';
@@ -32,8 +33,21 @@ export function MissingFilesModal() {
   const version = useLibrary((s) => s.version);
   const scanning = useLibrary((s) => s.scan.phase !== 'idle' && s.scan.phase !== 'done');
   const playlists = usePlaylists((s) => s.list);
-  const list = useMemo(missingTracks, [version]);
+  const [filterText, setFilterText] = useState('');
+  const [sortBy, setSortBy] = useState<'path' | 'importance'>('path');
+  const rawList = useMemo(missingTracks, [version]);
   const usage = useMemo(() => playlistUsage(playlists), [playlists]);
+  const list = useMemo(() => {
+    const toks = queryTokens(filterText);
+    const filtered = toks.length
+      ? rawList.filter((tr) => matchesTokens(normalize(`${tr.artist} ${tr.title} ${tr.album} ${tr.path}`), toks))
+      : rawList;
+    if (sortBy === 'path') return filtered;
+    return [...filtered].sort((a, b) => {
+      const ua = usage.get(a.id) ?? 0, ub = usage.get(b.id) ?? 0;
+      return (ub - ua) || (b.playCount - a.playCount) || (Number(b.loved) - Number(a.loved)) || a.path.localeCompare(b.path);
+    });
+  }, [rawList, filterText, sortBy, usage]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const v = useVirtualizer({ count: list.length, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_H, overscan: 8 });
   const rescan = () => void rescanLibrary(false, 'dupes.missing.rescanning');
@@ -48,11 +62,25 @@ export function MissingFilesModal() {
           <CloseButton />
         </div>
       </div>
+      {rawList.length > 0 && (
+        <div className="dup-bar">
+          <label className="field dup-search">
+            <Icon name="filter" size={13} />
+            <input value={filterText} placeholder={t('dupes.missing.filterPlaceholder')} spellCheck={false}
+              onChange={(e) => setFilterText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape' && filterText) { e.preventDefault(); e.stopPropagation(); setFilterText(''); } }} />
+            {filterText && <button type="button" className="pl-filter-x" title={t('library.clear')} onClick={() => setFilterText('')}><Icon name="close" size={12} /></button>}
+          </label>
+          <button type="button" className="btn btn-sm dup-sort" onClick={() => setSortBy((s) => (s === 'path' ? 'importance' : 'path'))}>
+            {sortBy === 'path' ? t('dupes.missing.sortPath') : t('dupes.missing.sortImportance')}
+          </button>
+        </div>
+      )}
       <div className="dup-body" ref={scrollRef}>
         {!list.length ? (
           <div className="dup-empty">
-            <div className="dup-empty-t display">{t('dupes.missing.allGood')}</div>
-            <div>{t('dupes.missing.emptyHint')}</div>
+            <div className="dup-empty-t display">{rawList.length ? t('playlist.table.notFound') : t('dupes.missing.allGood')}</div>
+            <div>{rawList.length ? t('dupes.noneFiltered') : t('dupes.missing.emptyHint')}</div>
           </div>
         ) : (
           <div style={{ height: v.getTotalSize(), position: 'relative' }}>

@@ -9,10 +9,10 @@ import { Icon } from '@/components/Icon';
 import { EQ_FREQS, EQ_MAX, EQ_MIN, EQ_PRESETS, EQ_STEP, eqFreqLabel, isClipping } from '@/lib/eq';
 import type { AutoEqMode } from '@/api/types';
 import { explainLine, useActiveAutoEq } from '@/store/autoEq';
-import { CUSTOM_PRESET, snapDb, useEq } from '@/store/eq';
+import { CUSTOM_PRESET, isBuiltInPreset, resolveEqPreset, snapDb, useEq } from '@/store/eq';
 import { usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
-import { openAlbumEq, toast, useUi } from '@/store/ui';
+import { askInput, openAlbumEq, toast, useUi } from '@/store/ui';
 import { resetEq } from '@/features/nowplaying/eqActions';
 import { CloseButton, HSlider, OverlayFrame, Segment, Switch } from './shared';
 
@@ -37,14 +37,30 @@ export function eqCurvePath(bands: number[], max: number = EQ_MAX): string {
 export function EqModal() {
   const t = useT();
   const eq = useEq((s) => s.eq);
+  const customPresets = useSettings((s) => s.customEqPresets);
   const auto = useActiveAutoEq();
   // Reload on open: Auto-EQ (actions.playTracks) writes the backend directly.
   useEffect(() => { void useEq.getState().load(); }, []);
   const S = useEq.getState();
-  const presets = Object.keys(EQ_PRESETS);
+  const builtIn = Object.keys(EQ_PRESETS);
+  const userNames = Object.keys(customPresets);
   const clip = isClipping(eq.bands, eq.preamp);
   const peak = Math.max(...eq.bands) + eq.preamp;
   const path = eqCurvePath(eq.bands);
+
+  const savePreset = async () => {
+    const suggested = eq.preset !== CUSTOM_PRESET && !isBuiltInPreset(eq.preset) ? eq.preset : '';
+    const raw = await askInput(t('eq.savePresetTitle'), suggested, t('common.action.save'));
+    const name = raw?.trim();
+    if (!name) return;
+    if (name === CUSTOM_PRESET || isBuiltInPreset(name)) { toast(t('eq.savePresetReserved')); return; }
+    S.saveCustomPreset(name);
+    toast(t('eq.presetSaved', { name }));
+  };
+  const removePreset = (name: string) => {
+    S.deleteCustomPreset(name);
+    toast(t('eq.presetDeleted', { name }));
+  };
 
   return (
     <OverlayFrame align="center" width={900} className={`eq ${eq.enabled ? '' : 'eq-off'}`} label={t('eq.title')}>
@@ -61,10 +77,26 @@ export function EqModal() {
       </div>
 
       <div className="eq-presets" role="radiogroup" aria-label={t('eq.presets')}>
-        {presets.map((n) => (
+        {builtIn.map((n) => (
           <button key={n} role="radio" aria-checked={eq.preset === n} className={`eq-chip ${eq.preset === n ? 'on' : ''}`} onClick={() => S.applyPreset(n)}>{n}</button>
         ))}
+        {userNames.map((n) => (
+          <span key={n} className={`eq-chip-wrap ${eq.preset === n ? 'on' : ''}`}>
+            <button role="radio" aria-checked={eq.preset === n} className={`eq-chip eq-chip-user ${eq.preset === n ? 'on' : ''}`}
+              onClick={() => S.applyPreset(n)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                useUi.setState({ menu: { kind: 'custom', x: e.clientX, y: e.clientY, title: n, items: [{ label: t('common.action.delete'), tone: 'accent', run: () => removePreset(n) }] } });
+              }}>{n}</button>
+            <button type="button" className="eq-chip-del" title={t('eq.deletePreset')} aria-label={t('eq.deletePreset')} onClick={() => removePreset(n)}>
+              <Icon name="close" size={11} />
+            </button>
+          </span>
+        ))}
         {eq.preset === CUSTOM_PRESET && <button role="radio" aria-checked className="eq-chip on" tabIndex={-1}>{t('eq.custom')}</button>}
+        <button type="button" className="eq-chip eq-chip-add" title={t('eq.savePresetTitle')} onClick={() => void savePreset()}>
+          <Icon name="plus" size={12} />{t('eq.savePreset')}
+        </button>
       </div>
 
       <div className="eq-body">
@@ -145,7 +177,7 @@ function PlaylistBind({ preset }: { preset: string }) {
   const t = useT();
   const activeId = useUi((s) => s.activePlaylistId);
   const pl = usePlaylists((s) => s.list.find((p) => p.id === activeId));
-  const custom = preset === CUSTOM_PRESET || !EQ_PRESETS[preset];
+  const custom = preset === CUSTOM_PRESET || !resolveEqPreset(preset);
   const bound = !!pl?.eqPreset && pl.eqPreset === preset;
   const bind = async () => {
     if (!pl) return;

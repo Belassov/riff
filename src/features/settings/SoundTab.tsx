@@ -11,7 +11,7 @@ import { HSlider, Segment, ToggleRow } from '@/features/overlays/shared';
 import { shuffleHint, shuffleModes } from '@/features/listening/labels';
 import { fmtNum, t as tt, useT } from '@/i18n';
 import { khzNum } from '@/lib/format';
-import { cancelSleep, sleepLeftText, SLEEP_PRESETS, startSleep, useSleep } from '@/features/transport/sleep';
+import { cancelSleep, hasPlayingAlbum, promptCustomSleep, sleepLeftText, SLEEP_PRESETS, startSleep, startSleepAfterAlbum, useSleep } from '@/features/transport/sleep';
 import { useAudio } from '@/store/audio';
 import { presetLabel, useEq, ensureEqLoaded } from '@/store/eq';
 import { hpActive, useHeadphones } from '@/store/headphones';
@@ -148,19 +148,32 @@ function SleepRow() {
   const t = useT();
   const minutes = useSleep((s) => s.minutes);
   const on = useSleep((s) => s.endsAt != null);
+  const afterAlbum = useSleep((s) => s.afterAlbum);
+  const trackId = usePlayer((s) => s.trackId);
   const [, tick] = useState(0);
   useEffect(() => { if (!on) return; const id = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(id); }, [on]);
+  const canAlbum = trackId != null && hasPlayingAlbum();
   const presetMatch = on && minutes != null && SLEEP_PRESETS.includes(minutes);
   const options: Array<[string, string]> = [
     ['0', t('settings.sound.rg.off')],
     ...SLEEP_PRESETS.map((m) => [String(m), String(m)] as [string, string]),
     ...(on && !presetMatch ? [['active', sleepLeftText()] as [string, string]] : []),
+    ...(canAlbum || afterAlbum ? [['album', t('player.sleep.albumShort')] as [string, string]] : []),
+    ['custom', '…'],
   ];
+  const value = afterAlbum ? 'album' : on ? (presetMatch ? String(minutes) : 'active') : '0';
+  const hint = afterAlbum ? t('player.sleep.afterAlbumHint') : on ? t('settings.sound.playback.sleep.hintOn', { left: sleepLeftText() }) : t('settings.sound.playback.sleep.hintOff');
   return (
     <Row id="sleep" label={t('settings.sound.playback.sleep.label')} kw={t('settings.sound.playback.sleep.kw')}>
-      <Choice label={t('settings.sound.playback.sleep.choice')} hint={on ? t('settings.sound.playback.sleep.hintOn', { left: sleepLeftText() }) : t('settings.sound.playback.sleep.hintOff')}>
-        <Segment label={t('settings.sound.playback.sleep.label')} value={on ? (presetMatch ? String(minutes) : 'active') : '0'} options={options}
-          onChange={(v) => { if (v === 'active') return; if (v === '0') cancelSleep(); else startSleep(Number(v)); }} />
+      <Choice label={t('settings.sound.playback.sleep.choice')} hint={hint}>
+        <Segment label={t('settings.sound.playback.sleep.label')} value={value} options={options}
+          onChange={(v) => {
+            if (v === 'active') return;
+            if (v === '0') cancelSleep();
+            else if (v === 'album') startSleepAfterAlbum();
+            else if (v === 'custom') void promptCustomSleep();
+            else startSleep(Number(v));
+          }} />
       </Choice>
     </Row>
   );

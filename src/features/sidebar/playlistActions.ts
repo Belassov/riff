@@ -11,7 +11,7 @@ import { fmtDate, t } from '@/i18n';
 import { tracksWord } from '@/lib/format';
 import { computeOrder } from '@/lib/search';
 import { getTrack } from '@/store/library';
-import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
+import { resolvePlaylistIds, undoPlaylistEdit, usePlaylists } from '@/store/playlists';
 import { useSettings } from '@/store/settings';
 import { toast } from '@/store/ui';
 import { isSmartRule } from '@/features/smart/evaluate';
@@ -58,4 +58,45 @@ export async function snapshotPlaylist(id: PlaylistId) {
     await usePlaylists.getState().load();
     toast(t('sidebar.toast.snapshot', { name: copy.name, tracks: tracksWord(ids.length) }), { label: t('common.action.open'), run: () => openPlaylist(copy.id) });
   } catch (e) { fail(e); }
+}
+
+/** Pick `.m3u` / `.m3u8` files via native dialog and import them as playlists. */
+export async function importPlaylists() {
+  try {
+    const paths = await api.pickPlaylistFiles();
+    if (!paths.length) return;
+    const imported = await api.importPlaylistFiles(paths);
+    await usePlaylists.getState().load();
+    if (!imported.length) { toast(t('sidebar.toast.importEmpty')); return; }
+    openPlaylist(imported[0].id);
+    toast(imported.length === 1
+      ? t('sidebar.toast.importedOne', { name: imported[0].name, tracks: tracksWord(imported[0].trackIds.length) })
+      : t('sidebar.toast.importedMany', { n: imported.length }));
+  } catch (e) { fail(e); }
+}
+
+/** Remove duplicate track occurrences from a normal playlist (keeping the first occurrence), undoable. */
+export async function dedupePlaylist(id: PlaylistId) {
+  const p = usePlaylists.getState().byId(id); if (!p || p.kind !== 'normal') return;
+  const seen = new Set<TrackId>();
+  const unique: TrackId[] = [];
+  for (const tid of p.trackIds) if (!seen.has(tid)) { seen.add(tid); unique.push(tid); }
+  const removed = p.trackIds.length - unique.length;
+  if (!removed) { toast(t('sidebar.toast.noDuplicates')); return; }
+  await usePlaylists.getState().edit(p.id, unique, t('sidebar.menu.dedupe'));
+  toast(t('sidebar.toast.deduped', { n: removed, name: p.name }), { label: t('common.action.undo'), run: () => void undoPlaylistEdit() });
+}
+
+/** Persist the playlist's active column sort as its real track order, then clear the column sort (undoable). */
+export async function commitPlaylistSort(id: PlaylistId) {
+  const p = usePlaylists.getState().byId(id); if (!p || p.kind !== 'normal') return;
+  const s = useSettings.getState();
+  const sort = s.sorts[p.id];
+  if (!sort?.key) return;
+  const ordered = computeOrder(p.trackIds, '', sort, getTrack).map((k) => p.trackIds[k]);
+  await usePlaylists.getState().edit(p.id, ordered, t('sidebar.menu.commitSort'));
+  const sorts = { ...s.sorts };
+  delete sorts[p.id];
+  s.set({ sorts });
+  toast(t('sidebar.toast.sortCommitted', { name: p.name }), { label: t('common.action.undo'), run: () => void undoPlaylistEdit() });
 }

@@ -34,6 +34,7 @@ import { flashRow, markRevealHandled, revealPending, useTrackList } from '@/feat
 import { LibraryEmpty, useLibraryIsEmpty } from './LibraryEmpty';
 import { ALBUM_SORTS, CARD_TARGET, setAlbumSort, sortAlbums, sortLabel } from './albumSort';
 import { enqueueArtist, playArtist, playShuffled } from './libActions';
+import { FoldersView, GenresView, ModeSwitch } from './BrowseModes';
 import '@/features/playlist/playlist.css';
 import './library.css';
 
@@ -59,12 +60,16 @@ function useWidth(ref: React.RefObject<HTMLElement | null>, quant = 1): number {
 export function LibraryView() {
   const rootRef = useRef<HTMLDivElement>(null);
   const w = useWidth(rootRef, 8);
-  const { artist, albumId } = useUi((s) => s.library);
+  const { mode = 'albums', artist, albumId, genre = null, folder = null } = useUi((s) => s.library);
   const album = useLibrary((s) => (albumId != null ? s.albums.get(albumId) : undefined));
   const empty = useLibraryIsEmpty();
   return (
     <div className="lib" ref={rootRef}>
-      {empty ? <LibraryEmpty /> : (
+      {empty ? <LibraryEmpty /> : mode === 'genres' ? (
+        <GenresView genre={genre} />
+      ) : mode === 'folders' ? (
+        <FoldersView folder={folder} />
+      ) : (
         <>
           {w >= 640 && <ArtistsColumn active={artist} />}
           {album ? <AlbumPage key={album.id} album={album} artist={artist} /> : <AlbumGrid key={artist ?? '\u0000'} artist={artist} artistMenu={w > 0 && w < 640} />}
@@ -76,69 +81,117 @@ export function LibraryView() {
 
 // ───────────────────────────── artists ─────────────────────────────
 
+type ArtistSort = 'name' | 'albums' | 'plays';
 const ARTIST_H = 32;
 const ArtistsColumn = memo(function ArtistsColumn({ active }: { active: string | null }) {
   const t = useT();
-  const artists = useLibrary((s) => s.artists);
+  const rawArtists = useLibrary((s) => s.artists);
   const total = useLibrary((s) => s.albumList.length);
+  const [filter, setFilter] = useState('');
+  const [sortBy, setSortBy] = useState<ArtistSort>('name');
+  const statsVersion = useLibrary((s) => (sortBy === 'plays' ? s.statsVersion : 0));
   const ref = useRef<HTMLDivElement>(null);
-  const count = artists.length + 1;
-  const v = useVirtualizer({ count, getScrollElement: () => ref.current, estimateSize: () => ARTIST_H, overscan: 10, paddingStart: 14 + 22, paddingEnd: 14 });
+
+  const artists = useMemo(() => {
+    const toks = queryTokens(filter);
+    const filtered = toks.length ? rawArtists.filter((a) => matchesTokens(normalize(a.name), toks)) : rawArtists;
+    if (sortBy === 'name') return filtered;
+    const { albums, tracks } = useLibrary.getState();
+    if (sortBy === 'albums') return [...filtered].sort((a, b) => b.albumIds.length - a.albumIds.length || a.name.localeCompare(b.name));
+    const playsOf = (a: typeof rawArtists[number]) => {
+      let n = 0;
+      for (const aid of a.albumIds) {
+        const al = albums.get(aid); if (!al) continue;
+        for (const tid of al.trackIds) n += tracks.get(tid)?.playCount ?? 0;
+      }
+      return n;
+    };
+    const score = new Map(filtered.map((a) => [a, playsOf(a)]));
+    return [...filtered].sort((a, b) => (score.get(b)! - score.get(a)!) || a.name.localeCompare(b.name));
+  }, [rawArtists, filter, sortBy, statsVersion]);
+
+  const showAll = !filter.trim();
+  const count = artists.length + (showAll ? 1 : 0);
+  const v = useVirtualizer({ count, getScrollElement: () => ref.current, estimateSize: () => ARTIST_H, overscan: 10, paddingStart: 6, paddingEnd: 14 });
   useMiddleAutoscroll(ref);
-  const activeIdx = active == null ? 0 : Math.max(0, artists.findIndex((a) => a.name === active) + 1);
+  const activeIdx = active == null ? (showAll ? 0 : -1) : artists.findIndex((a) => a.name === active) + (showAll ? 1 : 0);
   // Keep the active artist visible when it is chosen from elsewhere (album page link, go-to-playing, palette).
   useEffect(() => {
-    const i = active == null ? 0 : artists.findIndex((a) => a.name === active) + 1;
-    if (i > 0 || active == null) v.scrollToIndex(i, { align: 'auto' });
-  }, [active, artists, v]);
+    if (activeIdx >= 0) v.scrollToIndex(activeIdx, { align: 'auto' });
+  }, [activeIdx, v]);
   const pickAt = (idx: number) => {
+    if (!count) return;
     const clamped = Math.max(0, Math.min(count - 1, idx));
-    const name = clamped === 0 ? null : artists[clamped - 1].name;
+    const name = showAll && clamped === 0 ? null : artists[clamped - (showAll ? 1 : 0)].name;
     setLib({ artist: name, albumId: null });
     v.scrollToIndex(clamped, { align: 'auto' });
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (e.target as Element).closest('input')) return;
     const page = Math.max(1, Math.floor((ref.current?.clientHeight ?? 400) / ARTIST_H));
+    const cur = Math.max(0, activeIdx);
     let next = -1;
-    if (e.key === 'ArrowDown') next = activeIdx + 1;
-    else if (e.key === 'ArrowUp') next = activeIdx - 1;
+    if (e.key === 'ArrowDown') next = cur + 1;
+    else if (e.key === 'ArrowUp') next = cur - 1;
     else if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = count - 1;
-    else if (e.key === 'PageDown') next = activeIdx + page;
-    else if (e.key === 'PageUp') next = activeIdx - page;
+    else if (e.key === 'PageDown') next = cur + page;
+    else if (e.key === 'PageUp') next = cur - page;
     else return;
     e.preventDefault(); e.stopPropagation();
     pickAt(next);
   };
+  const nextSort = (): ArtistSort => (sortBy === 'name' ? 'albums' : sortBy === 'albums' ? 'plays' : 'name');
+  const sortTitle = sortBy === 'name' ? t('library.artistsSort.name') : sortBy === 'albums' ? t('library.artistsSort.albums') : t('library.artistsSort.plays');
   return (
-    <div className="lib-artists" ref={ref} tabIndex={0} role="listbox" aria-label={t('library.artists')}
-      aria-activedescendant={`lib-ar-${activeIdx}`} onKeyDown={onKeyDown}
-      onClick={(e) => {
-        const b = (e.target as Element).closest('[data-artist]') as HTMLElement | null; if (!b) return;
-        const name = b.dataset.artist === '\u0000' ? null : b.dataset.artist!;
-        setLib({ artist: name, albumId: null });
-      }}
-      onContextMenu={(e) => {
-        const b = (e.target as Element).closest('[data-artist]') as HTMLElement | null;
-        if (!b || b.dataset.artist === '\u0000') return;
-        e.preventDefault(); useUi.setState({ menu: { kind: 'artist', artist: b.dataset.artist!, x: e.clientX, y: e.clientY } });
-      }}>
-      <div className="label lib-artists-l">{t('library.artists')}</div>
-      <div style={{ height: v.getTotalSize(), position: 'relative' }}>
-        {v.getVirtualItems().map((it) => {
-          const a = it.index === 0 ? null : artists[it.index - 1];
-          const name = a?.name ?? null;
-          const on = name === active;
-          return (
-            <button key={it.key} id={`lib-ar-${it.index}`} role="option" aria-selected={on} tabIndex={-1}
-              className={on ? 'lib-artist on' : 'lib-artist'} data-artist={name ?? '\u0000'}
-              style={{ transform: `translateY(${it.start}px)` }} title={name == null ? t('library.allArtists') : artistLabel(name)}>
-              <span className={name === '' ? 'ellipsis lib-artist-none' : 'ellipsis'}>{name == null ? t('library.allArtists') : artistLabel(name)}</span>
-              <span className="lib-artist-n">{a ? a.albumIds.length : total}</span>
-            </button>
-          );
-        })}
+    <div className="lib-artists-wrap">
+      <div className="lib-ar-top">
+        <div className="lib-ar-head">
+          <div className="label">{t('library.artists')}</div>
+          <button type="button" className="lib-ar-sort mono" title={t('library.artistsSort.tip', { by: sortTitle })} onClick={() => setSortBy(nextSort())}>
+            {sortTitle}
+          </button>
+        </div>
+        {rawArtists.length > 10 && (
+          <label className="field lib-ar-filter">
+            <Icon name="filter" size={12} />
+            <input value={filter} placeholder={t('library.artistsFilter')} spellCheck={false}
+              onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && filter) { e.preventDefault(); e.stopPropagation(); setFilter(''); }
+                else if (e.key === 'Enter' && artists[0]) { e.preventDefault(); setLib({ artist: artists[0].name, albumId: null }); }
+              }} />
+            {filter && <button type="button" className="pl-filter-x" title={t('library.clear')} onClick={() => setFilter('')}><Icon name="close" size={11} /></button>}
+          </label>
+        )}
+      </div>
+      <div className="lib-artists" ref={ref} tabIndex={0} role="listbox" aria-label={t('library.artists')}
+        aria-activedescendant={activeIdx >= 0 ? `lib-ar-${activeIdx}` : undefined} onKeyDown={onKeyDown}
+        onClick={(e) => {
+          const b = (e.target as Element).closest('[data-artist]') as HTMLElement | null; if (!b) return;
+          const name = b.dataset.artist === '\u0000' ? null : b.dataset.artist!;
+          setLib({ artist: name, albumId: null });
+        }}
+        onContextMenu={(e) => {
+          const b = (e.target as Element).closest('[data-artist]') as HTMLElement | null;
+          if (!b || b.dataset.artist === '\u0000') return;
+          e.preventDefault(); useUi.setState({ menu: { kind: 'artist', artist: b.dataset.artist!, x: e.clientX, y: e.clientY } });
+        }}>
+        <div style={{ height: v.getTotalSize(), position: 'relative' }}>
+          {v.getVirtualItems().map((it) => {
+            const a = showAll && it.index === 0 ? null : artists[it.index - (showAll ? 1 : 0)];
+            const name = a?.name ?? null;
+            const on = name === active;
+            return (
+              <button key={it.key} id={`lib-ar-${it.index}`} role="option" aria-selected={on} tabIndex={-1}
+                className={on ? 'lib-artist on' : 'lib-artist'} data-artist={name ?? '\u0000'}
+                style={{ transform: `translateY(${it.start}px)` }} title={name == null ? t('library.allArtists') : artistLabel(name)}>
+                <span className={name === '' ? 'ellipsis lib-artist-none' : 'ellipsis'}>{name == null ? t('library.allArtists') : artistLabel(name)}</span>
+                <span className="lib-artist-n">{a ? a.albumIds.length : total}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -201,6 +254,7 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
   useEffect(() => { useUi.setState((s) => ({ filter: { ...s.filter, [filterKey]: text } })); }, [filterKey, text]);
   const artistMine = usePlayer((s) => (artist != null && s.trackId != null && s.context?.sourceId === `artist:${artist}` ? (s.status === 'playing' ? 2 : 1) : 0));
   const sort = useSettings((s) => s.albumSort);
+  const sortDir = useSettings((s) => s.albumSortDir);
   const cardSize = useSettings((s) => s.albumCardSize);
   // «Часто слушаю» follows the play counts; every other order only the library itself.
   const statsVersion = useLibrary((s) => (sort === 'plays' ? s.statsVersion : 0));
@@ -212,8 +266,8 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
       list = ids.map((id) => m.get(id)!).filter(Boolean);
     }
     const tracks = useLibrary.getState().tracks;
-    return sortAlbums(list, artist != null && sort === 'artist' ? 'year' : sort, (id) => tracks.get(id));
-  }, [albumList, artists, artist, sort, statsVersion]);
+    return sortAlbums(list, artist != null && sort === 'artist' ? 'year' : sort, (id) => tracks.get(id), sortDir === -1);
+  }, [albumList, artists, artist, sort, sortDir, statsVersion]);
   const compactArtist = artist != null && scoped.length <= 1;
   const query = compactArtist ? '' : text;
   const albums = useMemo(() => {
@@ -373,12 +427,20 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
       <div ref={headRef} className={artist != null ? 'lib-head has-actions' : 'lib-head'}>
         <div className="lib-head-l">
           {artist != null ? (
-            <button className="btn btn-sm lib-back" title={t('library.album.back')} onClick={() => setLib({ artist: null, albumId: null })}>
-              <Icon name="chevronLeft" size={15} />{t('library.allAlbums')}
-            </button>
-          ) : artistMenu
-            ? <button className="label lib-artist-pick" aria-haspopup="menu" title={t('library.pickArtist')} onClick={(e) => { e.stopPropagation(); openArtistMenu(e.currentTarget, artist); }}>{t('library.artists')}<Icon name="chevronDown" size={12} /></button>
-            : <div className="label">{t('library.title')}</div>}
+            <div className="lib-top-bar">
+              <button className="btn btn-sm lib-back" title={t('library.album.back')} onClick={() => setLib({ artist: null, albumId: null })}>
+                <Icon name="chevronLeft" size={15} />{t('library.allAlbums')}
+              </button>
+              <ModeSwitch active="albums" />
+            </div>
+          ) : (
+            <div className="lib-top-bar">
+              <ModeSwitch active="albums" />
+              {artistMenu && (
+                <button className="label lib-artist-pick" aria-haspopup="menu" title={t('library.pickArtist')} onClick={(e) => { e.stopPropagation(); openArtistMenu(e.currentTarget, artist); }}>{t('library.artists')}<Icon name="chevronDown" size={12} /></button>
+              )}
+            </div>
+          )}
           <h1 className="h1 lib-h1">{artist == null ? t('library.allAlbums') : artistLabel(artist)}</h1>
           <div className="lib-meta">
             {query
@@ -402,9 +464,30 @@ function AlbumGrid({ artist, artistMenu }: { artist: string | null; artistMenu: 
           </div>
         )}
         {!compactArtist && <div className="lib-tools">
-          <button className="btn btn-sm lib-sort" aria-haspopup="menu" title={t('library.sort.label')} onClick={(e) => openSortMenu(e.currentTarget, artist != null)}>
-            <span className="ellipsis">{t('library.sort.button', { by: sortLabel(artist != null && sort === 'artist' ? 'year' : sort) })}</span><Icon name="chevronDown" size={12} />
-          </button>
+          {query.trim() && albums.length > 0 && (
+            <button className="btn btn-sm btn-primary" title={t('library.playFoundTip')}
+              onClick={() => { const ids = albums.flatMap((a) => a.trackIds); void playTracks(ids, 0, `lib:filter:${query}`, query); }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                const ids = albums.flatMap((a) => a.trackIds);
+                useUi.setState({ menu: { kind: 'custom', x: e.clientX, y: e.clientY, items: [
+                  { label: t('overlays.menu.shuffle'), run: () => void playShuffled(ids, `lib:filter:${query}`, query) },
+                  { label: t('library.album.toQueue'), run: () => void enqueue(ids) },
+                ] } });
+              }}>
+              <Icon name="playSmall" size={12} />{t('library.playFound')}
+            </button>
+          )}
+          <div className="lib-sort-grp">
+            <button className="btn btn-sm lib-sort" aria-haspopup="menu" title={t('library.sort.label')} onClick={(e) => openSortMenu(e.currentTarget, artist != null)}>
+              <span className="ellipsis">{t('library.sort.button', { by: sortLabel(artist != null && sort === 'artist' ? 'year' : sort) })}</span><Icon name="chevronDown" size={12} />
+            </button>
+            <button type="button" className="btn btn-sm lib-sort-dir mono" title={t('library.sort.flipDir')}
+              aria-label={t('library.sort.flipDir')}
+              onClick={() => useSettings.getState().set({ albumSortDir: sortDir === 1 ? -1 : 1 })}>
+              {sortDir === 1 ? '↓' : '↑'}
+            </button>
+          </div>
           <label className="field lib-filter">
             <Icon name="filter" size={14} />
             <input value={text} placeholder={t('library.filterPlaceholder')} spellCheck={false} data-lib-filter

@@ -92,6 +92,14 @@
 .eq-chip{height:30px;padding:0 12px;border:1px solid var(--line2);border-radius:var(--r);font-size:12.5px;font-weight:600;white-space:nowrap;color:var(--tx)}
 .eq-chip:hover{background:var(--s3)}
 .eq-chip.on{background:var(--acc);color:var(--acc-ink);border-color:var(--btn-bd)}
+.eq-chip-wrap{position:relative;display:inline-flex;align-items:center}
+.eq-chip-user{padding-right:24px}
+.eq-chip-del{position:absolute;right:4px;width:18px;height:18px;display:flex;align-items:center;justify-content:center;border-radius:var(--r);color:var(--mu);opacity:.55}
+.eq-chip-del:hover{opacity:1;background:var(--s3);color:var(--tx)}
+.eq-chip-wrap.on .eq-chip-del{color:var(--acc-ink)}
+.eq-chip-wrap.on .eq-chip-del:hover{background:rgba(0,0,0,.18)}
+.eq-chip-add{display:inline-flex;align-items:center;gap:5px;border-style:dashed;color:var(--mu)}
+.eq-chip-add:hover{color:var(--tx)}
 .eq-body{display:flex;gap:16px;padding:20px 20px 18px}
 .eq-preamp{width:52px;flex:none;display:flex;flex-direction:column;align-items:center;gap:8px}
 .eq-div{width:1px;background:var(--line);flex:none}

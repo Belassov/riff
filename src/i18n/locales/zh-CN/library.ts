@@ -3,6 +3,13 @@ import { p, type PartialMessages } from '../../types';
 import type { library as En } from '../en/library';
 
 export const library: PartialMessages<typeof En> = {
+  modes: { albums: '专辑', genres: '流派', folders: '文件夹' },
+  genres: { count: '{n} 个流派', sortTracks: '排序：曲目数', sortName: '排序：名称', filterPlaceholder: '筛选流派', empty: '音乐库中没有流派标签' },
+  folders: { filterPlaceholder: '筛选文件夹' },
+  artistsSort: { name: '名称', albums: '专辑数', plays: '播放数', tip: '艺术家排序：{by} — 点击切换' },
+  artistsFilter: '筛选艺术家',
+  playFound: '播放筛选结果',
+  playFoundTip: '播放显示的专辑 · 右键：随机 / 加入队列',
   artists: '艺人',
   allArtists: '所有艺人',
   noArtist: '无艺人',
@@ -30,7 +37,7 @@ export const library: PartialMessages<typeof En> = {
     moreTitle: '更多：下一首播放、艺人电台、添加到播放列表',
   },
   menu: { goToArtist: '转到艺人', artistRadio: '艺人电台' },
-  sort: { label: '专辑排序', button: '排序：{by}', artist: '艺人', year: '年份', added: '最近添加', plays: '播放最多', title: '标题' },
+  sort: { flipDir: '反转排序方向', label: '专辑排序', button: '排序：{by}', artist: '艺人', year: '年份', added: '最近添加', plays: '播放最多', title: '标题' },
   cards: { s: '小', m: '中', l: '大' },
   toast: { artistRadio: '艺人电台：{artist} · {tracks}', cards: '专辑封面：{size}', sort: '专辑排序：{by}' },
   empty: {

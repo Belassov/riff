@@ -93,17 +93,27 @@
 .tt-row.flash,.al-row.flash{animation:riffFlash 1.2s ease-out}
 
 .c-no{font-family:var(--font-mono);font-size:12px;color:var(--mu);display:flex;align-items:center;min-width:0;overflow:hidden}
+.c-love-cell{display:flex;align-items:center;justify-content:center}
+.c-love{width:24px;height:24px;display:flex;align-items:center;justify-content:center;border-radius:var(--r);color:var(--mu);opacity:.28;transition:opacity var(--dur-1),color var(--dur-1)}
+.tt-row:hover .c-love,.c-love.on{opacity:1}
+.c-love.on{color:var(--acc-fg)}
+.playing .c-love{color:var(--row-play-mu)}
+.playing .c-love.on{color:var(--row-play-fg)}
 .c-title{font-weight:600}
 .c-album{color:var(--mu)}
-.c-year{text-align:right;font-family:var(--font-mono);font-size:12px;color:var(--mu)}
+.c-year,.c-plays,.c-added{text-align:right;font-family:var(--font-mono);font-size:12px;color:var(--mu)}
+.c-fmt{font-size:11px;color:var(--mu)}
 .c-dur{text-align:right;font-family:var(--font-mono);font-size:12.5px}
+.tt-h.sub{opacity:.78}
+.pl-sort-btn{gap:4px;padding:0 10px}
+.pl-sort-btn.on{border-color:var(--acc-fg);color:var(--acc-fg)}
+.playing .c-no,.playing .c-album,.playing .c-year,.playing .c-fmt,.playing .c-plays,.playing .c-added{color:var(--row-play-mu)}
 .c-warn{display:inline-flex;vertical-align:-2px;margin-right:6px;color:var(--acc-fg)}
 /* filter hit through a hidden column: «Title · Album» with the matched part marked */
 .c-why{font-weight:400;color:var(--mu)}
 .c-why mark{background:none;color:var(--tx);text-decoration:underline;text-decoration-color:var(--acc-fg);text-underline-offset:2px}
 .playing .c-why{color:var(--row-play-mu)}
 .playing .c-why mark{color:inherit;text-decoration-color:currentColor}
-.playing .c-no,.playing .c-album,.playing .c-year{color:var(--row-play-mu)}
 .playing .c-title{color:var(--row-play-hi)}
 .playing .c-warn{color:inherit}
 

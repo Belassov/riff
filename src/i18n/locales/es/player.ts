@@ -55,7 +55,7 @@ export const player: PartialMessages<typeof En> = {
     bitPerfect: 'Bit-perfect: sin procesamiento',
     notBitPerfect: 'No es bit-perfect: EQ / corrección / ReplayGain / volumen o el mezclador',
     noDevice: 'No hay ningún dispositivo de salida seleccionado',
-    foot: 'Clic: detalles de la pista',
+    foot: 'Clic — detalles · clic derecho — salida',
   },
   errorBar: {
     shared: 'Modo compartido',
@@ -90,6 +90,13 @@ export const player: PartialMessages<typeof En> = {
     cancelled: 'Temporizador de apagado cancelado',
     started: 'Temporizador de apagado: pausa en {m} min',
     extended: 'Temporizador de apagado: {m} min más',
+    afterAlbum: 'Al final del álbum actual',
+    albumShort: 'Álbum',
+    afterAlbumStarted: 'Temporizador: detener tras el álbum actual',
+    afterAlbumHint: 'La reproducción se detendrá al terminar el último tema de este álbum',
+    customMenu: 'Tiempo personalizado…',
+    customTitle: 'Temporizador (minutos)',
+    customInvalid: 'Introduce un número de minutos de 1 a 1440',
   },
   timeMenu: {
     time: 'Tiempo',
@@ -182,6 +189,9 @@ export const player: PartialMessages<typeof En> = {
     goAlbum: 'Ir al álbum',
     properties: 'Propiedades',
     saveAsPlaylist: 'Cola → lista…',
+    selectedTitle: 'Seleccionados: {n}',
+    removeSelected: 'Quitar {n} de la cola',
+    filterPlaceholder: 'Filtrar cola…',
     clear: 'Vaciar cola',
   },
   npfull: {

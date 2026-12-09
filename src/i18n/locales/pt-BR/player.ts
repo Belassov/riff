@@ -54,7 +54,7 @@ export const player = {
     bitPerfect: 'Bit-perfect: sem processamento',
     notBitPerfect: 'Não é bit-perfect: EQ / correção / ReplayGain / volume ou o mixer',
     noDevice: 'Nenhum dispositivo de saída selecionado',
-    foot: 'Clique — detalhes da faixa',
+    foot: 'Clique — detalhes · botão direito — saída',
   },
   errorBar: {
     shared: 'Modo compartilhado',
@@ -89,6 +89,13 @@ export const player = {
     cancelled: 'Timer de sono cancelado',
     started: 'Timer de sono: pausa em {m} min',
     extended: 'Timer de sono: mais {m} min',
+    afterAlbum: 'Fim do álbum atual',
+    albumShort: 'Álbum',
+    afterAlbumStarted: 'Temporizador: parar após o álbum atual',
+    afterAlbumHint: 'A reprodução para após a última faixa deste álbum',
+    customMenu: 'Tempo personalizado…',
+    customTitle: 'Temporizador (minutos)',
+    customInvalid: 'Digite um número de minutos de 1 a 1440',
   },
   timeMenu: {
     time: 'Tempo',
@@ -181,6 +188,9 @@ export const player = {
     goAlbum: 'Ir para o álbum',
     properties: 'Propriedades',
     saveAsPlaylist: 'Fila → playlist…',
+    selectedTitle: 'Selecionadas: {n}',
+    removeSelected: 'Remover {n} da fila',
+    filterPlaceholder: 'Filtrar fila…',
     clear: 'Limpar fila',
   },
   npfull: {

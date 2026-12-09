@@ -5,6 +5,7 @@
 import { create } from 'zustand';
 import { api } from '@/api';
 import type { AutoEqMode, AutoEqSettings } from '@/api/types';
+import type { SortKey } from '@/lib/search';
 import { settingsWriter } from '@/lib/settingsWriter';
 import { isStyleName, type StyleName } from '@/lib/styles';
 
@@ -20,7 +21,7 @@ export interface UiSettings {
   density: 'medium' | 'compact';
   panels: { sidebar: boolean; right: boolean; cover: (typeof PANEL_COVERS)[number]; viz: boolean };
   miniVariant: (typeof MINI_VARIANTS)[number];
-  columns: { no: boolean; album: boolean; year: boolean };
+  columns: { no: boolean; album: boolean; year: boolean; loved: boolean; format: boolean; plays: boolean; added: boolean };
   /** Prefer stylized custom covers (album_covers/, artist_covers/) over embedded art. */
   customCovers: boolean;
   sidebarWidth: number;
@@ -29,14 +30,18 @@ export interface UiSettings {
   scroll: Record<string, number>;
   /** Remembered cursor (focused) track per playlist: track id + row index (disambiguates duplicates). */
   cursor: Record<string, { id: number; i: number }>;
-  /** Remembered column sort per playlist (absent = playlist order). */
-  sorts: Record<string, { key: 'pos' | 'artist' | 'title' | 'album' | 'year' | 'dur'; dir: 1 | -1 }>;
+  /** Remembered column sort per playlist (absent = playlist order). `then` = optional Shift+Click secondary key. */
+  sorts: Record<string, { key: SortKey; dir: 1 | -1; then?: { key: SortKey; dir: 1 | -1 } }>;
   /** Library navigation restored on start (artist filter + open album). */
   libraryNav: { artist: string | null; albumId: number | null };
   /** Album grid card size («Оформление» → «Обложки альбомов»): ≈130 / 180 / 250 px (features/library/albumSort.ts). */
   albumCardSize: 's' | 'm' | 'l';
   /** Album grid order (all albums and artist pages; position memory, not look): see `ALBUM_SORTS` in features/library/albumSort.ts. */
   albumSort: 'artist' | 'year' | 'added' | 'plays' | 'title';
+  /** Album grid direction: 1 = natural direction for the active sort, -1 = reversed. */
+  albumSortDir: 1 | -1;
+  /** User-saved custom equalizer presets (name → 10-band dB + preamp). */
+  customEqPresets: Record<string, { bands: number[]; preamp: number }>;
   lastPlaylistId: string | null;
   /** 'stats' = listening statistics page (src/features/stats) — no header tab, opened from the palette / sidebar footer. */
   view: 'playlist' | 'library' | 'spotify' | 'stats';
@@ -92,9 +97,9 @@ export const defaults: UiSettings = {
   style: 'kinetic', mode: 'dark', density: 'medium',
   panels: { sidebar: true, right: true, cover: 'big', viz: true },
   miniVariant: 'card',
-  columns: { no: true, album: true, year: true },
+  columns: { no: true, album: true, year: true, loved: false, format: false, plays: false, added: false },
   accentFromCover: false, npCoverBg: true, npClock: false, npBgLive: true, npBgReact: 'strong', colWidths: {}, filterHighlight: false, lastSeenVersion: null,
-  customCovers: true, sidebarWidth: 236, rightWidth: 320, scroll: {}, cursor: {}, sorts: {}, libraryNav: { artist: null, albumId: null }, albumCardSize: 'm', albumSort: 'artist', lastPlaylistId: null,
+  customCovers: true, sidebarWidth: 236, rightWidth: 320, scroll: {}, cursor: {}, sorts: {}, libraryNav: { artist: null, albumId: null }, albumCardSize: 'm', albumSort: 'artist', albumSortDir: 1, customEqPresets: {}, lastPlaylistId: null,
   view: 'playlist', historyEnabled: true, spotifyList: 'saved', spotifyEnabled: false, rightTab: 'queue', hotkeys: {}, autoEqMode: 'playlist', autoEqStrength: 0.6, animations: true, wavePulse: 'strong',
   uiZoom: 1, timeRemaining: false, hpHintSeen: false, language: null, followPlayback: false, recentPlaylists: [],
 };
@@ -123,7 +128,7 @@ export const useSettings = create<SettingsStore>((set) => ({
   loaded: false,
   set(patch) { set(patch); persist(); },
   /** Reset look & layout to defaults; position memory (scroll, cursor, sorts, navigation) is kept. */
-  reset() { set((s) => ({ ...defaults, scroll: s.scroll, cursor: s.cursor, sorts: s.sorts, libraryNav: s.libraryNav, albumSort: s.albumSort, lastPlaylistId: s.lastPlaylistId, view: s.view, historyEnabled: s.historyEnabled, language: s.language, recentPlaylists: s.recentPlaylists })); persist(); },
+  reset() { set((s) => ({ ...defaults, scroll: s.scroll, cursor: s.cursor, sorts: s.sorts, libraryNav: s.libraryNav, albumSort: s.albumSort, albumSortDir: s.albumSortDir, customEqPresets: s.customEqPresets, lastPlaylistId: s.lastPlaylistId, view: s.view, historyEnabled: s.historyEnabled, language: s.language, recentPlaylists: s.recentPlaylists })); persist(); },
 }));
 
 /** Old ui.json had `autoEq: boolean` (playlist presets): true → 'playlist', false → 'off'. Also sanitizes mode/strength. */

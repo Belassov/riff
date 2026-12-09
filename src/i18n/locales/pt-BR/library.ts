@@ -2,6 +2,13 @@
 import { p } from '../../types';
 
 export const library = {
+  modes: { albums: 'Álbuns', genres: 'Gêneros', folders: 'Pastas' },
+  genres: { count: '{n} gêneros', sortTracks: 'Ordem: faixas', sortName: 'Ordem: A–Z', filterPlaceholder: 'Filtrar gêneros', empty: 'Sem tags de gênero na biblioteca' },
+  folders: { filterPlaceholder: 'Filtrar pasta' },
+  artistsSort: { name: 'A–Z', albums: 'Álbuns', plays: 'Repr.', tip: 'Ordem de artistas: {by} — clique para mudar' },
+  artistsFilter: 'Filtrar artistas',
+  playFound: 'Tocar encontrados',
+  playFoundTip: 'Tocar álbuns exibidos · botão direito: aleatório / fila',
   artists: 'Artistas',
   allArtists: 'Todos os artistas',
   noArtist: 'Sem artista',
@@ -29,7 +36,7 @@ export const library = {
     moreTitle: 'Mais: tocar em seguida, rádio do artista, adicionar à playlist',
   },
   menu: { goToArtist: 'Ir para o artista', artistRadio: 'Rádio do artista' },
-  sort: { label: 'Ordenar álbuns', button: 'Ordenar: {by}', artist: 'Artista', year: 'Ano', added: 'Adicionados recentemente', plays: 'Mais tocados', title: 'Título' },
+  sort: { flipDir: 'Inverter ordem', label: 'Ordenar álbuns', button: 'Ordenar: {by}', artist: 'Artista', year: 'Ano', added: 'Adicionados recentemente', plays: 'Mais tocados', title: 'Título' },
   cards: { s: 'Pequenas', m: 'Médias', l: 'Grandes' },
   toast: { artistRadio: 'Rádio do artista: {artist} · {tracks}', cards: 'Capas dos álbuns: {size}', sort: 'Álbuns: {by}' },
   empty: {

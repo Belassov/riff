@@ -2,9 +2,14 @@
 .lib{flex:1;min-height:0;min-width:0;display:flex}
 
 /* artists column */
-.lib-artists{width:220px;flex:none;border-right:1px solid var(--line);overflow-y:auto;padding:0 8px;position:relative;overscroll-behavior:contain;outline:none}
+.lib-artists-wrap{width:220px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.lib-ar-top{flex:none;padding:10px 8px 6px;display:flex;flex-direction:column;gap:6px;border-bottom:1px solid var(--line)}
+.lib-ar-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 8px}
+.lib-ar-sort{font-size:10.5px;color:var(--mu);padding:2px 6px;border-radius:var(--r);border:1px solid var(--line)}
+.lib-ar-sort:hover{color:var(--tx);background:var(--s2)}
+.lib-ar-filter{height:28px;padding:0 7px;gap:6px;font-size:12px;border-color:var(--line);background:var(--s1)}
+.lib-artists{flex:1;min-height:0;overflow-y:auto;padding:0 8px;position:relative;overscroll-behavior:contain;outline:none}
 .lib-artists:focus-visible{box-shadow:inset 0 0 0 2px var(--acc-fg)}
-.lib-artists-l{position:absolute;top:14px;left:16px;line-height:14px}
 .lib-artists>div:last-child{position:relative}
 .lib-artist{position:absolute;top:0;left:0;right:0;height:32px;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 8px;border-radius:var(--r);color:var(--tx);text-align:left;font-size:13.5px;font-weight:600;transition:background-color var(--dur-2) var(--ease-out),color var(--dur-2) var(--ease-out),box-shadow var(--dur-1) var(--ease-out)}
 .lib-artist:hover{box-shadow:inset 0 0 0 1px var(--line2)}
@@ -20,9 +25,39 @@
 .lib-filter input::placeholder{color:var(--mu);opacity:1}
 /* sort + filter wrap as one group */
 .lib-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.lib-sort-grp{display:inline-flex;align-items:center;gap:4px}
 /* «Сортировка: Год ▾» next to the filter */
-.lib-sort{gap:4px;max-width:240px;padding:0 8px 0 10px}
+.lib-sort{gap:4px;max-width:220px;padding:0 8px 0 10px}
 .lib-sort>.ellipsis{min-width:0}
+.lib-sort-dir{width:30px;padding:0;justify-content:center}
+/* library browse modes (Albums · Genres · Folders) */
+.lib-top-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+.lib-top-bar .lib-back{margin-bottom:0}
+.lib-modes{display:inline-flex;gap:2px;padding:2px;background:var(--s2);border:1px solid var(--line);border-radius:var(--r)}
+.lib-mode{height:26px;padding:0 10px;border-radius:calc(var(--r) - 1px);font-size:12px;font-weight:600;color:var(--mu)}
+.lib-mode:hover{color:var(--tx)}
+.lib-mode.on{background:var(--acc);color:var(--acc-ink)}
+/* genres grid */
+.lib-genres{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.lib-genre-card{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r2);background:var(--s1);text-align:left;color:var(--tx);min-width:0;transition:border-color var(--dur-1),background-color var(--dur-1)}
+.lib-genre-card:hover{border-color:var(--line2);background:var(--s2)}
+.lib-genre-art{width:44px!important;height:44px!important;flex:none;border-radius:var(--r);padding:4px!important}
+.lib-genre-info{flex:1;min-width:0}
+.lib-genre-name{font-size:14px;font-weight:700;line-height:1.25}
+.lib-genre-meta{font-size:12px;color:var(--mu);margin-top:2px}
+/* folders tree */
+.lib-crumbs{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:6px 0 2px;font-size:12.5px}
+.lib-crumb{color:var(--mu);padding:2px 6px;border-radius:var(--r)}
+.lib-crumb:hover{color:var(--tx);background:var(--s2)}
+.lib-crumb.on{color:var(--tx);font-weight:600}
+.lib-crumb-sep{color:var(--mu);opacity:.5}
+.lib-folders{display:flex;flex-direction:column;border-top:1px solid var(--line);margin-bottom:14px}
+.lib-folder-row{display:flex;align-items:center;gap:10px;height:38px;padding:0 12px;border-bottom:1px solid var(--line);text-align:left;color:var(--tx);font-size:13.5px;font-weight:600}
+.lib-folder-row:hover{background:var(--s2)}
+.lib-folder-row svg{color:var(--mu);flex:none}
+.lib-folder-name{flex:1;min-width:0}
+.lib-folder-n{flex:none;font-size:11.5px;color:var(--mu);font-weight:400}
+.lib-flat-list{margin-top:4px}
 /* artist page: Слушать / Перемешать / В очередь / ⋯ under the meta line */
 .lib-head.has-actions{row-gap:14px;align-items:center}
 .lib-head.has-actions .lib-head-l{flex-basis:100%}

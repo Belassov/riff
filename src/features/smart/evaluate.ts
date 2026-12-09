@@ -26,16 +26,16 @@ export type SmartFieldType = 'text' | 'number' | 'age' | 'flag';
 
 export const SMART_FIELDS = {
   title: 'text', artist: 'text', albumArtist: 'text', album: 'text', genre: 'text', codec: 'text', path: 'text',
-  year: 'number', duration: 'number', playCount: 'number', bitDepth: 'number', sampleRate: 'number',
+  year: 'number', duration: 'number', playCount: 'number', bitDepth: 'number', sampleRate: 'number', bitrate: 'number',
   lastPlayed: 'age', added: 'age',
-  loved: 'flag', lossless: 'flag', hires: 'flag',
+  loved: 'flag', lossless: 'flag', hires: 'flag', inPlaylist: 'flag', neverPlayed: 'flag',
 } as const satisfies Record<string, SmartFieldType>;
 
 export type SmartField = keyof typeof SMART_FIELDS;
 
 export const SMART_OPS = {
-  text: ['contains', 'notContains', 'is', 'isNot', 'startsWith'],
-  number: ['is', 'isNot', 'gt', 'lt', 'between'],
+  text: ['contains', 'notContains', 'is', 'isNot', 'startsWith', 'isEmpty', 'isNotEmpty'],
+  number: ['is', 'isNot', 'gt', 'gte', 'lt', 'lte', 'between', 'isEmpty', 'isNotEmpty'],
   age: ['inLast', 'notInLast'],
   flag: ['true', 'false'],
 } as const satisfies Record<SmartFieldType, readonly string[]>;
@@ -89,7 +89,8 @@ export function sanitizeRule(raw: unknown): SmartRule {
     const type = fieldType(field);
     if (!(SMART_OPS[type] as readonly unknown[]).includes(op)) continue;
     const cond: SmartCondition = { field, op: op as SmartOp };
-    if (type === 'text') cond.value = typeof value === 'string' ? value : value == null ? '' : String(value);
+    if (op === 'isEmpty' || op === 'isNotEmpty') { /* no value needed */ }
+    else if (type === 'text') cond.value = typeof value === 'string' ? value : value == null ? '' : String(value);
     else if (type !== 'flag') { const v = num(value); if (v !== undefined) cond.value = v; const v2 = num(value2); if (op === 'between' && v2 !== undefined) cond.value2 = v2; }
     rule.conditions.push(cond);
   }
@@ -118,18 +119,20 @@ export function parseSmartRule(rule: string | null | undefined): SmartRule | nul
 
 export const serializeSmartRule = (rule: SmartRule): string => SMART_PREFIX + JSON.stringify(sanitizeRule(rule));
 
-/** A condition the evaluator can use (flags always; text needs text; numbers need a number, 'between' two). */
+/** A condition the evaluator can use (flags and empty checks always; text needs text; numbers need a number, 'between' two). */
 export function conditionReady(c: SmartCondition): boolean {
   const type = fieldType(c.field);
-  if (type === 'flag') return true;
+  if (type === 'flag' || c.op === 'isEmpty' || c.op === 'isNotEmpty') return true;
   if (type === 'text') return typeof c.value === 'string' && c.value.trim() !== '';
   if (num(c.value) === undefined) return false;
   return c.op !== 'between' || num(c.value2) !== undefined;
 }
 
-const STATS_FIELDS: ReadonlySet<string> = new Set(['playCount', 'lastPlayed']);
+const STATS_FIELDS: ReadonlySet<string> = new Set(['playCount', 'lastPlayed', 'neverPlayed']);
 /** Contents depend on play statistics (re-resolve on `statsVersion`). */
 export const smartUsesStats = (r: SmartRule): boolean => r.conditions.some((c) => STATS_FIELDS.has(c.field)) || (!!r.sort && STATS_FIELDS.has(r.sort.by));
+/** Contents depend on normal playlist membership (`inPlaylist`). */
+export const smartUsesPlaylists = (r: SmartRule): boolean => r.conditions.some((c) => c.field === 'inPlaylist');
 /** Contents depend on today's date (age conditions). */
 export const smartUsesClock = (r: SmartRule): boolean => r.conditions.some((c) => fieldType(c.field) === 'age');
 
@@ -156,22 +159,28 @@ function numberOf(t: Track, f: SmartField): number | null {
     case 'playCount': return t.playCount;
     case 'bitDepth': return t.bitDepth;
     case 'sampleRate': return t.sampleRate / 1000;
+    case 'bitrate': return t.bitrate;
     default: return null;
   }
 }
 
 type Test = (t: Track) => boolean;
 
-function compile(c: SmartCondition, now: number): Test {
+function compile(c: SmartCondition, now: number, inPlaylistIds?: ReadonlySet<TrackId>): Test {
   const type = fieldType(c.field);
   if (type === 'flag') {
     const want = c.op === 'true';
     if (c.field === 'loved') return (t) => t.loved === want;
     if (c.field === 'lossless') return (t) => t.lossless === want;
+    if (c.field === 'inPlaylist') return (t) => (inPlaylistIds?.has(t.id) ?? false) === want;
+    if (c.field === 'neverPlayed') return (t) => (t.playCount === 0 && t.lastPlayed == null) === want;
     return (t) => isHiRes(t) === want;
   }
   if (type === 'text') {
-    const f = c.field, q = String(c.value).trim().toLowerCase();
+    const f = c.field;
+    if (c.op === 'isEmpty') return (t) => textOf(t, f).trim() === '';
+    if (c.op === 'isNotEmpty') return (t) => textOf(t, f).trim() !== '';
+    const q = String(c.value).trim().toLowerCase();
     switch (c.op) {
       case 'contains': return (t) => textOf(t, f).toLowerCase().includes(q);
       case 'notContains': return (t) => !textOf(t, f).toLowerCase().includes(q);
@@ -180,18 +189,23 @@ function compile(c: SmartCondition, now: number): Test {
       default: return (t) => textOf(t, f).trim().toLowerCase().startsWith(q);
     }
   }
+  const f = c.field;
+  if (c.op === 'isEmpty') return (t) => numberOf(t, f) == null;
+  if (c.op === 'isNotEmpty') return (t) => numberOf(t, f) != null;
   const a = num(c.value)!;
   if (type === 'age') {
     const since = now - a * DAY, last = c.field === 'lastPlayed';
     const at = (t: Track) => (last ? t.lastPlayed : t.addedAt);
     return c.op === 'inLast' ? (t) => { const v = at(t); return v != null && v >= since; } : (t) => { const v = at(t); return v == null || v < since; };
   }
-  const f = c.field, EPS = 1e-9;
+  const EPS = 1e-9;
   switch (c.op) {
     case 'is': return (t) => { const v = numberOf(t, f); return v != null && Math.abs(v - a) < EPS; };
     case 'isNot': return (t) => { const v = numberOf(t, f); return v == null || Math.abs(v - a) >= EPS; };
     case 'gt': return (t) => { const v = numberOf(t, f); return v != null && v > a; };
+    case 'gte': return (t) => { const v = numberOf(t, f); return v != null && v >= a - EPS; };
     case 'lt': return (t) => { const v = numberOf(t, f); return v != null && v < a; };
+    case 'lte': return (t) => { const v = numberOf(t, f); return v != null && v <= a + EPS; };
     default: {
       const b = num(c.value2)!, lo = Math.min(a, b), hi = Math.max(a, b);
       return (t) => { const v = numberOf(t, f); return v != null && v >= lo && v <= hi; };
@@ -238,8 +252,14 @@ function sortTracks(list: Track[], sort: NonNullable<SmartRule['sort']>, seed: n
  * Track ids matching `rule`, out of `ids` (library order), sorted and limited.
  * `get` = id → Track (unknown ids are skipped). `now` is injectable for tests.
  */
-export function evaluateSmart(rule: SmartRule, ids: readonly TrackId[], get: (id: TrackId) => Track | undefined, now = Date.now()): TrackId[] {
-  const tests = rule.conditions.filter(conditionReady).map((c) => compile(c, now));
+export function evaluateSmart(
+  rule: SmartRule,
+  ids: readonly TrackId[],
+  get: (id: TrackId) => Track | undefined,
+  now = Date.now(),
+  inPlaylistIds?: ReadonlySet<TrackId>,
+): TrackId[] {
+  const tests = rule.conditions.filter(conditionReady).map((c) => compile(c, now, inPlaylistIds));
   const any = rule.match === 'any';
   let list: Track[] = [];
   for (const id of ids) {

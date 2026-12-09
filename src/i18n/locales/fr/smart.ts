@@ -6,7 +6,7 @@ export const smart = {
   name: 'Nom',
   namePlaceholder: 'Par exemple\u00A0: Jamais écoutés',
   templates: 'Modèles',
-  tpl: { unheard: 'Jamais écoutés\u00A0: 0 lecture', unheardName: 'Jamais écoutés', hires: 'Hi-Res', lovedYear: 'Favoris de cette année', recent: 'Écoutés récemment\u00A0: 30 derniers jours', recentName: 'Écoutés récemment' },
+  tpl: { forgotten: 'Oubliés : ≥2 écoutes, >180 jours', forgottenName: 'Oubliés', unheard: 'Jamais écoutés\u00A0: 0 lecture', unheardName: 'Jamais écoutés', hires: 'Hi-Res', lovedYear: 'Favoris de cette année', recent: 'Écoutés récemment\u00A0: 30 derniers jours', recentName: 'Écoutés récemment' },
   conditions: 'Conditions',
   matchLabel: 'Comment combiner les conditions',
   matchAll: 'Toutes les conditions',
@@ -26,7 +26,7 @@ export const smart = {
   limit: 'Limite',
   limitNone: 'aucune',
   limitUnit: 'Unité de la limite',
-  unit: { tracks: 'titres', minutes: 'minutes' },
+  unit: { minShort: 'min', khzShort: 'kHz', bitShort: 'bit', kbpsShort: 'kbps', tracks: 'titres', minutes: 'minutes' },
   value: {
     text: 'texte', number: 'nombre', from: 'de', to: 'à', and: 'et',
     upper: 'Borne supérieure', daysLabel: 'Jours', days: 'jours',
@@ -46,11 +46,13 @@ export const smart = {
     reloadTopic: 'playlist intelligente',
   },
   field: {
+    bitrate: 'Débit, kbps', inPlaylist: 'Dans une playlist', neverPlayed: 'Jamais écouté',
     title: 'Titre', artist: 'Artiste', albumArtist: 'Artiste de l’album', album: 'Album', genre: 'Genre', codec: 'Format', path: 'Chemin du fichier',
     year: 'Année', duration: 'Durée, min', playCount: 'Nombre de lectures', bitDepth: 'Profondeur de bits, bits', sampleRate: 'Fréquence d’échantillonnage, kHz',
     lastPlayed: 'Dernière lecture', added: 'Ajouté', loved: 'Favori', lossless: 'Sans perte', hires: 'Hi-Res',
   },
   op: {
+    isEmpty: 'est vide', isNotEmpty: 'n’est pas vide', gte: 'au moins (≥)', lte: 'au plus (≤)',
     contains: 'contient', notContains: 'ne contient pas', is: 'est', isNot: 'n’est pas', startsWith: 'commence par',
     gt: 'supérieur à', lt: 'inférieur à', between: 'entre', inLast: 'dans les derniers', notInLast: 'pas dans les derniers', true: 'oui', false: 'non',
   },

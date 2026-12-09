@@ -54,7 +54,7 @@ export const player = {
     bitPerfect: 'Bit-Perfect: keine Verarbeitung',
     notBitPerfect: 'Nicht Bit-Perfect: EQ / Korrektur / ReplayGain / Lautstärke oder der Mixer',
     noDevice: 'Kein Ausgabegerät gewählt',
-    foot: 'Klicken – Titeldetails',
+    foot: 'Klick — Eigenschaften · Rechtsklick — Ausgabe',
   },
   errorBar: {
     shared: 'Geteilter Modus',
@@ -89,6 +89,13 @@ export const player = {
     cancelled: 'Schlaftimer abgebrochen',
     started: 'Schlaftimer: Pause in {m} Min.',
     extended: 'Schlaftimer: {m} Min. mehr',
+    afterAlbum: 'Ende des aktuellen Albums',
+    albumShort: 'Album',
+    afterAlbumStarted: 'Sleep-Timer: Stopp nach aktuellem Album',
+    afterAlbumHint: 'Wiedergabe stoppt nach dem letzten Titel dieses Albums',
+    customMenu: 'Eigene Zeit…',
+    customTitle: 'Sleep-Timer (Minuten)',
+    customInvalid: 'Minuten zwischen 1 und 1440 eingeben',
   },
   timeMenu: {
     time: 'Zeit',
@@ -181,6 +188,9 @@ export const player = {
     goAlbum: 'Zum Album',
     properties: 'Eigenschaften',
     saveAsPlaylist: 'Warteschlange → Playlist …',
+    selectedTitle: 'Ausgewählt: {n}',
+    removeSelected: '{n} aus Warteschlange entfernen',
+    filterPlaceholder: 'Warteschlange filtern…',
     clear: 'Warteschlange leeren',
   },
   npfull: {

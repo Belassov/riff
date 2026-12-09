@@ -54,7 +54,7 @@ export const player = {
     bitPerfect: 'ビットパーフェクト：加工なし',
     notBitPerfect: 'ビットパーフェクトではありません：EQ / 補正 / ReplayGain / 音量、またはミキサーが有効です',
     noDevice: '出力デバイスが選択されていません',
-    foot: 'クリックで曲の詳細',
+    foot: 'クリック — プロパティ · 右クリック — 出力',
   },
   errorBar: {
     shared: '共有モード',
@@ -87,6 +87,13 @@ export const player = {
     cancelled: 'スリープタイマーを取り消しました',
     started: 'スリープタイマー：{m} 分後に一時停止します',
     extended: 'スリープタイマー：{m} 分延長しました',
+    afterAlbum: '現在のアルバム終了後',
+    albumShort: 'アルバム',
+    afterAlbumStarted: 'スリープタイマー：現在のアルバム終了後に停止',
+    afterAlbumHint: 'このアルバムの最後の曲の後に停止します',
+    customMenu: 'カスタム時間…',
+    customTitle: 'スリープタイマー（分）',
+    customInvalid: '1〜1440の数値を入力してください',
   },
   timeMenu: {
     time: '時間',
@@ -179,6 +186,9 @@ export const player = {
     goAlbum: 'アルバムへ移動',
     properties: 'プロパティ',
     saveAsPlaylist: '再生キュー → プレイリスト…',
+    selectedTitle: '選択中：{n} 曲',
+    removeSelected: '{n} 曲をキューから削除',
+    filterPlaceholder: 'キューを絞り込み…',
     clear: '再生キューをクリア',
   },
   npfull: {

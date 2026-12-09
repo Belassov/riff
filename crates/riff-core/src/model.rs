@@ -237,6 +237,8 @@ pub struct SleepTimer {
     /// Events only: the timer just ended by itself — `stopped` (paused the player) or
     /// `cancelled` (the volume was moved during the fade: «I'm awake»). `None` otherwise.
     pub ended: Option<SleepEnd>,
+    /// True when armed to stop at the end of the currently playing album instead of after N minutes.
+    pub after_album: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

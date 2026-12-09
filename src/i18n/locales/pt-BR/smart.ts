@@ -6,7 +6,7 @@ export const smart = {
   name: 'Nome',
   namePlaceholder: 'Por exemplo: Nunca ouvidas',
   templates: 'Modelos',
-  tpl: { unheard: 'Nunca ouvidas: 0 reproduções', unheardName: 'Nunca ouvidas', hires: 'Hi-Res', lovedYear: 'Favoritas deste ano', recent: 'Tocadas recentemente: últimos 30 dias', recentName: 'Tocadas recentemente' },
+  tpl: { forgotten: 'Esquecidas: ≥2 repr., há >180 dias', forgottenName: 'Esquecidas', unheard: 'Nunca ouvidas: 0 reproduções', unheardName: 'Nunca ouvidas', hires: 'Hi-Res', lovedYear: 'Favoritas deste ano', recent: 'Tocadas recentemente: últimos 30 dias', recentName: 'Tocadas recentemente' },
   conditions: 'Condições',
   matchLabel: 'Como combinar as condições',
   matchAll: 'Todas as condições',
@@ -26,7 +26,7 @@ export const smart = {
   limit: 'Limite',
   limitNone: 'sem limite',
   limitUnit: 'Unidade do limite',
-  unit: { tracks: 'faixas', minutes: 'minutos' },
+  unit: { minShort: 'min', khzShort: 'kHz', bitShort: 'bit', kbpsShort: 'kbps', tracks: 'faixas', minutes: 'minutos' },
   value: {
     text: 'texto', number: 'número', from: 'de', to: 'até', and: 'e',
     upper: 'Limite superior', daysLabel: 'Dias', days: 'dias',
@@ -46,11 +46,13 @@ export const smart = {
     reloadTopic: 'playlist inteligente',
   },
   field: {
+    bitrate: 'Taxa de bits, kbps', inPlaylist: 'Em uma playlist', neverPlayed: 'Nunca tocada',
     title: 'Título', artist: 'Artista', albumArtist: 'Artista do álbum', album: 'Álbum', genre: 'Gênero', codec: 'Formato', path: 'Caminho do arquivo',
     year: 'Ano', duration: 'Duração, min', playCount: 'Reproduções', bitDepth: 'Profundidade de bits, bits', sampleRate: 'Taxa de amostragem, kHz',
     lastPlayed: 'Última reprodução', added: 'Adicionada', loved: 'Favorita', lossless: 'Sem perdas', hires: 'Hi-Res',
   },
   op: {
+    isEmpty: 'está vazio', isNotEmpty: 'não está vazio', gte: 'pelo menos (≥)', lte: 'no máximo (≤)',
     contains: 'contém', notContains: 'não contém', is: 'é', isNot: 'não é', startsWith: 'começa com',
     gt: 'maior que', lt: 'menor que', between: 'entre', inLast: 'nos últimos', notInLast: 'não nos últimos', true: 'sim', false: 'não',
   },

@@ -56,6 +56,7 @@ export const backend: PartialMessages<typeof En> = {
     restoreFailed: 'No se pudo restaurar desde {path}: {error}',
     folderMissing: 'carpeta no encontrada: {path}',
   },
+  import: { dialogTitle: 'Importar listas de reproducción' },
   export: {
     dialogTitle: 'Exportar lista',
     filterName: 'Lista M3U8',

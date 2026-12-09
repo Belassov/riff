@@ -7,7 +7,7 @@ export const smart: PartialMessages<typeof En> = {
   name: 'Nombre',
   namePlaceholder: 'Por ejemplo: Sin escuchar',
   templates: 'Plantillas',
-  tpl: { unheard: 'Sin escuchar: 0 reproducciones', unheardName: 'Sin escuchar', hires: 'Hi-Res', lovedYear: 'Favoritas de este año', recent: 'Escuchado hace poco: 30 días', recentName: 'Escuchado hace poco' },
+  tpl: { forgotten: 'Olvidados: ≥2 repr., hace >180 días', forgottenName: 'Olvidados', unheard: 'Sin escuchar: 0 reproducciones', unheardName: 'Sin escuchar', hires: 'Hi-Res', lovedYear: 'Favoritas de este año', recent: 'Escuchado hace poco: 30 días', recentName: 'Escuchado hace poco' },
   conditions: 'Condiciones',
   matchLabel: 'Cómo combinar las condiciones',
   matchAll: 'Todas las condiciones',
@@ -27,7 +27,7 @@ export const smart: PartialMessages<typeof En> = {
   limit: 'Límite',
   limitNone: 'sin límite',
   limitUnit: 'Unidad del límite',
-  unit: { tracks: 'pistas', minutes: 'minutos' },
+  unit: { minShort: 'min', khzShort: 'kHz', bitShort: 'bit', kbpsShort: 'kbps', tracks: 'pistas', minutes: 'minutos' },
   value: {
     text: 'texto', number: 'número', from: 'desde', to: 'hasta', and: 'y',
     upper: 'Límite superior', daysLabel: 'Días', days: 'días',
@@ -47,11 +47,13 @@ export const smart: PartialMessages<typeof En> = {
     reloadTopic: 'lista inteligente',
   },
   field: {
+    bitrate: 'Tasa de bits, kbps', inPlaylist: 'En una lista', neverPlayed: 'Nunca reproducido',
     title: 'Título', artist: 'Artista', albumArtist: 'Artista del álbum', album: 'Álbum', genre: 'Género', codec: 'Formato', path: 'Ruta del archivo',
     year: 'Año', duration: 'Duración, min', playCount: 'Reproducciones', bitDepth: 'Profundidad de bits, bits', sampleRate: 'Frecuencia de muestreo, kHz',
     lastPlayed: 'Última reproducción', added: 'Añadida', loved: 'Favorita', lossless: 'Sin pérdida', hires: 'Hi-Res',
   },
   op: {
+    isEmpty: 'está vacío', isNotEmpty: 'no está vacío', gte: 'al menos (≥)', lte: 'como máximo (≤)',
     contains: 'contiene', notContains: 'no contiene', is: 'es', isNot: 'no es', startsWith: 'empieza por',
     gt: 'mayor que', lt: 'menor que', between: 'entre', inLast: 'en los últimos', notInLast: 'no en los últimos', true: 'sí', false: 'no',
   },

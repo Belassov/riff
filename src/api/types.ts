@@ -559,6 +559,8 @@ export interface SleepTimer {
   minutes: number | null;
   /** `sleep:state` events only: the timer just ended by itself — 'stopped' (paused) or 'cancelled' (volume moved during the fade). */
   ended: 'stopped' | 'cancelled' | null;
+  /** True when armed to stop cleanly at the end of the currently playing album. */
+  afterAlbum?: boolean;
 }
 
 /** Events pushed from backend → UI. */
@@ -586,6 +588,8 @@ export interface BackendEvents {
   'system:status': SystemStatus;
   /** The sleep timer changed (a command, the fade's «I'm awake», or it ended: `ended`). */
   'sleep:state': SleepTimer;
+  /** Windows audio endpoints changed (DAC/headphones plugged in, removed, or default switched). */
+  'audio:devices': null;
 }
 
 export type Unsubscribe = () => void;
@@ -706,6 +710,7 @@ export interface Backend {
   getSleepTimer(): Promise<SleepTimer>;
   sleepStart(minutes: number): Promise<SleepTimer>;
   sleepExtend(minutes: number): Promise<SleepTimer>;
+  sleepAfterAlbum(): Promise<SleepTimer>;
   sleepCancel(): Promise<SleepTimer>;
   /** Up to `n` library tracks that sound like the seeds (oldest → newest; spectrum + loudness + genre +
    *  year + shared playlists, artist-diverse, slightly random). Never returns the seeds or `exclude`. */
@@ -734,6 +739,8 @@ export interface Backend {
   /** Frameless always-on-top mini player (default 400×330 logical px, or `size`); off restores the window. */
   setMiniMode(on: boolean, size?: { width: number; height: number }): Promise<void>;
   pickFolder(): Promise<string | null>;
+  /** Native multi-file dialog for importing .m3u / .m3u8 playlists. Empty array = cancelled. */
+  pickPlaylistFiles(): Promise<string[]>;
   /** Native «Сохранить как» dialog (playlist export). null = cancelled. */
   pickSavePath(defaultName: string): Promise<string | null>;
 

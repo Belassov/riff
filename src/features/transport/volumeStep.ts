@@ -79,9 +79,10 @@ export function wheelSteps(w: WheelAcc, e: Pick<WheelEvent, 'deltaY' | 'deltaMod
 }
 
 const shared = wheelAcc();
-/** Apply a wheel event to the volume (shared accumulator: one wheel at a time). Returns the new value, or null
- *  when the event was too small to make a step yet. */
+/** Apply a wheel event to the volume (shared accumulator: one wheel at a time). Shift+wheel uses a fine ±1% step.
+ *  Returns the new value, or null when the event was too small to make a step yet. */
 export function wheelVolume(e: WheelEvent, step = 0.05): number | null {
   const n = wheelSteps(shared, e);
-  return n ? volumeBy(n * step) : null;
+  const s = e.shiftKey ? 0.01 : step;
+  return n ? volumeBy(n * s) : null;
 }

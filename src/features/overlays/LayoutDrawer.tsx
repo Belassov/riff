@@ -21,7 +21,15 @@ import { useColumnFit } from '@/features/playlist/columnFit';
 const PANELS: Array<[Exclude<keyof UiSettings['panels'], 'cover'>, Key]> = [
   ['sidebar', 'overlays.layout.panelSidebar'], ['right', 'overlays.layout.panelRight'], ['viz', 'overlays.layout.panelViz'],
 ];
-const COLUMNS: Array<[keyof UiSettings['columns'], Key]> = [['no', 'overlays.layout.colNo'], ['album', 'overlays.layout.colAlbum'], ['year', 'overlays.layout.colYear']];
+const COLUMNS: Array<[keyof UiSettings['columns'], Key]> = [
+  ['no', 'overlays.layout.colNo'],
+  ['loved', 'playlist.table.colLoved'],
+  ['album', 'overlays.layout.colAlbum'],
+  ['year', 'overlays.layout.colYear'],
+  ['format', 'playlist.table.colFormat'],
+  ['plays', 'playlist.table.colPlays'],
+  ['added', 'playlist.table.colAdded'],
+];
 /** Everything visual this drawer controls (+ panel and column widths) — what «По умолчанию» resets and its toast restores. */
 const LOOK = ['style', 'mode', 'density', 'panels', 'miniVariant', 'columns', 'customCovers', 'sidebarWidth', 'rightWidth', 'animations', 'wavePulse',
   'accentFromCover', 'colWidths', 'uiZoom', 'albumCardSize'] as const satisfies ReadonlyArray<keyof UiSettings>;
@@ -95,7 +103,7 @@ export function LayoutDrawer() {
             <span className="drawer-checks-l">{t('overlays.layout.columns')}</span>
             {COLUMNS.map(([k, l]) => (
               <button key={k} type="button" aria-pressed={s.columns[k]} className={s.columns[k] ? 'on' : ''}
-                aria-describedby={k !== 'no' && s.columns[k] && !fit[k] ? `drawer-hidden-${k}` : undefined}
+                aria-describedby={(k === 'album' || k === 'year') && s.columns[k] && !fit[k] ? `drawer-hidden-${k}` : undefined}
                 onClick={() => set({ columns: { ...s.columns, [k]: !s.columns[k] } })}>{t(l)}</button>
             ))}
           </div>

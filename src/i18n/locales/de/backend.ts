@@ -55,6 +55,7 @@ export const backend = {
     restoreFailed: 'Wiederherstellung aus {path} fehlgeschlagen: {error}',
     folderMissing: 'Ordner nicht gefunden: {path}',
   },
+  import: { dialogTitle: 'Wiedergabelisten importieren' },
   export: {
     dialogTitle: 'Playlist exportieren',
     filterName: 'M3U8-Playlist',

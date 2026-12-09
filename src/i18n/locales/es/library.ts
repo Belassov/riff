@@ -3,6 +3,13 @@ import type { library as En } from '../en/library';
 import { pl } from './pl';
 
 export const library: PartialMessages<typeof En> = {
+  modes: { albums: 'Álbumes', genres: 'Géneros', folders: 'Carpetas' },
+  genres: { count: '{n} géneros', sortTracks: 'Orden: pistas', sortName: 'Orden: A–Z', filterPlaceholder: 'Filtrar géneros', empty: 'Sin etiquetas de género en la biblioteca' },
+  folders: { filterPlaceholder: 'Filtrar carpeta' },
+  artistsSort: { name: 'A–Z', albums: 'Álbumes', plays: 'Repr.', tip: 'Orden de artistas: {by} — clic para cambiar' },
+  artistsFilter: 'Filtrar artistas',
+  playFound: 'Reproducir hallados',
+  playFoundTip: 'Reproducir álbumes mostrados · clic derecho: aleatorio / cola',
   artists: 'Artistas',
   allArtists: 'Todos los artistas',
   noArtist: 'Sin artista',
@@ -30,7 +37,7 @@ export const library: PartialMessages<typeof En> = {
     moreTitle: 'Más: reproducir a continuación, radio del artista, añadir a una lista',
   },
   menu: { goToArtist: 'Ir al artista', artistRadio: 'Radio del artista' },
-  sort: { label: 'Ordenar álbumes', button: 'Orden: {by}', artist: 'Artista', year: 'Año', added: 'Añadidos recientemente', plays: 'Más escuchados', title: 'Título' },
+  sort: { flipDir: 'Invertir orden', label: 'Ordenar álbumes', button: 'Orden: {by}', artist: 'Artista', year: 'Año', added: 'Añadidos recientemente', plays: 'Más escuchados', title: 'Título' },
   cards: { s: 'Pequeñas', m: 'Medianas', l: 'Grandes' },
   toast: { artistRadio: 'Radio del artista: {artist} · {tracks}', cards: 'Portadas de álbumes: {size}', sort: 'Álbumes: {by}' },
   empty: {

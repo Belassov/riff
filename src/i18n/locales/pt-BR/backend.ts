@@ -55,6 +55,7 @@ export const backend = {
     restoreFailed: 'Não foi possível restaurar de {path}: {error}',
     folderMissing: 'pasta não encontrada: {path}',
   },
+  import: { dialogTitle: 'Importar playlists' },
   export: {
     dialogTitle: 'Exportar playlist',
     filterName: 'Playlist M3U8',

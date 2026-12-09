@@ -7,7 +7,6 @@ import type { CrossfeedLevel, ShuffleMode } from '@/api/types';
 import type { Command } from '@/commands/registry';
 import type { IconName } from '@/components/Icon';
 import { getLang, inEnglish, lower, t } from '@/i18n';
-import { EQ_PRESETS } from '@/lib/eq';
 import { SearchIndex } from '@/lib/searchIndex';
 import { STYLES } from '@/lib/styles';
 import type { SortKey } from '@/lib/search';
@@ -15,9 +14,9 @@ import { ALBUM_SORTS, CARD_SIZES, setAlbumSort, setCardSize } from '@/features/l
 import { setCrossfeed, setShuffleMode } from '@/features/listening/actions';
 import { crossfeedLabel, shuffleModeLabel } from '@/features/listening/labels';
 import { sorter } from '@/features/playlist/trackList';
-import { cancelSleep, SLEEP_PRESETS, startSleep, useSleep } from '@/features/transport/sleep';
+import { cancelSleep, hasPlayingAlbum, promptCustomSleep, SLEEP_PRESETS, startSleep, startSleepAfterAlbum, useSleep } from '@/features/transport/sleep';
 import { patchAudio, useAudio } from '@/store/audio';
-import { ensureEqLoaded, presetLabel, useEq } from '@/store/eq';
+import { allEqPresetNames, ensureEqLoaded, presetLabel, useEq } from '@/store/eq';
 import { ensureHeadphonesLoaded, useHeadphones } from '@/store/headphones';
 import { MINI_VARIANTS, PANEL_COVERS, useSettings } from '@/store/settings';
 import { openOverlay, toast, useUi } from '@/store/ui';
@@ -83,7 +82,7 @@ export const PALETTE_PICKERS: readonly PalettePicker[] = [
     onOpen: () => { void ensureEqLoaded(); },
     options: () => {
       const eq = useEq.getState().eq;
-      return Object.keys(EQ_PRESETS).map((name) => ({
+      return allEqPresetNames().map((name) => ({
         key: name,
         label: presetLabel(name),
         active: eq.enabled && eq.preset === name,
@@ -103,10 +102,13 @@ export const PALETTE_PICKERS: readonly PalettePicker[] = [
     keywords: () => t('overlays.palette.picker.sleepKw'),
     english: () => inEnglish(() => `${t('overlays.palette.picker.sleep')} ${t('overlays.palette.picker.sleepKw')}`),
     options: () => {
-      const { endsAt, minutes } = useSleep.getState();
+      const { endsAt, minutes, afterAlbum } = useSleep.getState();
       const opts: PickerOption[] = [];
-      if (endsAt != null) {
+      if (endsAt != null || afterAlbum) {
         opts.push({ key: 'off', label: t('player.cmd.sleepOff'), run: () => cancelSleep() });
+      }
+      if (hasPlayingAlbum() || afterAlbum) {
+        opts.push({ key: 'album', label: t('player.sleep.afterAlbum'), active: afterAlbum, run: () => startSleepAfterAlbum() });
       }
       for (const m of SLEEP_PRESETS) {
         opts.push({
@@ -116,6 +118,7 @@ export const PALETTE_PICKERS: readonly PalettePicker[] = [
           run: () => startSleep(m),
         });
       }
+      opts.push({ key: 'custom', label: t('player.sleep.customMenu'), run: () => void promptCustomSleep() });
       return opts;
     },
   },

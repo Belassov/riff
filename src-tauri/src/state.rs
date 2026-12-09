@@ -286,6 +286,9 @@ impl AppState {
                         me.on_context_ending(token);
                     }
                 }
+                PlayerEvent::DevicesChanged => {
+                    let _ = app2.emit("audio:devices", ());
+                }
                 PlayerEvent::Error(e) => log::warn!("engine: {e}"),
             }
         });
@@ -333,6 +336,7 @@ impl AppState {
         };
         self.dirty.store(true, Ordering::Relaxed);
         crate::history::on_state(self, s); // listened-time tracking → `plays` rows
+        crate::sleep::on_state(self, s); // «stop after current album» tracker
         // SMTC = two cross-process calls: only when status / track / timeline really moved, not
         // for every volume tick or queue edit (this runs on the engine thread)
         #[cfg(windows)]

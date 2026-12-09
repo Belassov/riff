@@ -6,6 +6,7 @@ import { useLibrary } from '@/store/library';
 import { useSettings } from '@/store/settings';
 import { openAlbumEq, useUi } from '@/store/ui';
 import { ALBUM_SORTS, CARD_SIZES, setAlbumSort, setCardSize } from './albumSort';
+import { parentFolder } from './BrowseModes';
 import { enqueueArtist, playArtist, playArtistRadio, playShuffled } from './libActions';
 
 const inLibrary = () => useSettings.getState().view === 'library';
@@ -30,9 +31,24 @@ registerCommands([
   },
   {
     id: 'library.back', title: () => t('library.cmd.back'), group: 'library', keys: ['Backspace', 'Alt+ArrowLeft'],
-    enabled: () => { const l = useUi.getState().library; return inLibrary() && (l.albumId != null || l.artist != null); },
+    enabled: () => {
+      const l = useUi.getState().library;
+      if (!inLibrary()) return false;
+      if (l.mode === 'genres') return !!l.genre;
+      if (l.mode === 'folders') return !!l.folder && parentFolder(l.folder, useLibrary.getState().roots) !== null;
+      return l.albumId != null || l.artist != null;
+    },
     run: () => {
       const l = useUi.getState().library;
+      if (l.mode === 'genres') {
+        useUi.setState({ library: { mode: 'genres', artist: null, albumId: null, genre: null } });
+        return;
+      }
+      if (l.mode === 'folders') {
+        const up = parentFolder(l.folder ?? null, useLibrary.getState().roots);
+        useUi.setState({ library: { mode: 'folders', artist: null, albumId: null, folder: up } });
+        return;
+      }
       useUi.setState({ library: l.albumId != null ? { artist: l.artist, albumId: null } : { artist: null, albumId: null } });
     },
   },

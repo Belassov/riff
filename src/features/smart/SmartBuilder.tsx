@@ -13,11 +13,11 @@ import { CloseButton, OverlayFrame, Segment } from '@/features/overlays/shared';
 import { fmtNum, useT } from '@/i18n';
 import { formatTime, formatTotal, tracksWord } from '@/lib/format';
 import { useLibrary } from '@/store/library';
-import { usePlaylists } from '@/store/playlists';
+import { normalPlaylistTrackIds, usePlaylists } from '@/store/playlists';
 import { closeOverlay, toast } from '@/store/ui';
 import { openSmartBuilder, smartBuilderTarget } from './open';
 import {
-  conditionReady, emptyRule, evaluateSmart, parseSmartRule, serializeSmartRule, SMART_SORT_KEYS,
+  conditionReady, emptyRule, evaluateSmart, parseSmartRule, serializeSmartRule, SMART_SORT_KEYS, smartUsesPlaylists,
   type SmartCondition, type SmartField, type SmartOp, type SmartRule, type SmartSortKey,
 } from './evaluate';
 import { conditionFor, FIELD_LABEL, FIELD_ORDER, OP_LABEL, opsOf, SORT_LABEL, TEMPLATES, typeOf } from './rules';
@@ -41,6 +41,7 @@ export function SmartBuilder() {
   const [busy, setBusy] = useState(false);
   const version = useLibrary((s) => s.version);
   const statsVersion = useLibrary((s) => s.statsVersion);
+  const playlists = usePlaylists((s) => s.list);
 
   /** The rule as it would be saved (limit merged in; half-typed rows are ignored by the evaluator). */
   const effective = useMemo<SmartRule>(() => {
@@ -51,10 +52,11 @@ export function SmartBuilder() {
 
   const preview = useMemo(() => {
     const { allIds, tracks } = useLibrary.getState();
-    const ids = evaluateSmart(effective, allIds, (id) => tracks.get(id));
+    const inPl = smartUsesPlaylists(effective) ? normalPlaylistTrackIds(playlists) : undefined;
+    const ids = evaluateSmart(effective, allIds, (id) => tracks.get(id), Date.now(), inPl);
     let seconds = 0; for (const id of ids) seconds += tracks.get(id)?.duration ?? 0;
     return { count: ids.length, seconds, first: ids.slice(0, PREVIEW).map((id) => tracks.get(id)!) };
-  }, [effective, version, statsVersion]);
+  }, [effective, version, statsVersion, playlists]);
 
   const setCond = (i: number, c: SmartCondition) => setRule((r) => ({ ...r, conditions: r.conditions.map((x, k) => (k === i ? c : x)) }));
   const addCond = () => setRule((r) => ({ ...r, conditions: [...r.conditions, conditionFor(r.conditions[r.conditions.length - 1]?.field ?? 'artist')] }));
@@ -67,6 +69,7 @@ export function SmartBuilder() {
   const applyTemplate = (id: string) => {
     const tpl = TEMPLATES.find((x) => x.id === id); if (!tpl) return;
     const { limit, ...rest } = structuredClone(tpl.rule);
+    if (rest.sort?.by === 'random' && rest.seed === undefined) rest.seed = newSeed();
     setRule(rest); setLimitN(limit ? String(limit.n) : ''); if (limit) setLimitUnit(limit.unit);
     if (!name.trim() || TEMPLATES.some((x) => t(x.name) === name.trim())) setName(t(tpl.name));
   };
@@ -193,33 +196,38 @@ function Row({ c, onChange, onRemove }: { c: SmartCondition; onChange: (c: Smart
   const t = useT();
   const fieldOptions = FIELD_ORDER.map((f) => [f, t(FIELD_LABEL[f])] as [string, string]);
   const type = typeOf(c.field);
+  const noVal = type === 'flag' || c.op === 'isEmpty' || c.op === 'isNotEmpty';
+  const unitKey = c.field === 'duration' ? 'smart.unit.minShort' : c.field === 'sampleRate' ? 'smart.unit.khzShort' : c.field === 'bitDepth' ? 'smart.unit.bitShort' : c.field === 'bitrate' ? 'smart.unit.kbpsShort' : null;
   const text = (v: string | number | undefined) => (v === undefined ? '' : String(v));
   return (
-    <div className="sm-row">
+    <div className={noVal ? 'sm-row sm-row-noval' : 'sm-row'}>
       <Select label={t('smart.fieldLabel')} value={c.field} options={fieldOptions} onChange={(f) => onChange(conditionFor(f as SmartField, c))} />
       <Select label={t('smart.opLabel')} value={c.op} options={opsOf(c.field).map((o) => [o, t(OP_LABEL[o])] as [string, string])}
         onChange={(op) => onChange({ ...c, op: op as SmartOp })} />
-      <div className="sm-value">
-        {type === 'text' && <div className="field"><input value={text(c.value)} onChange={(e) => onChange({ ...c, value: e.target.value })} placeholder={TEXT_HINT[c.field] ?? t('smart.value.text')} aria-label={t('smart.valueLabel')} spellCheck={false} /></div>}
-        {type === 'number' && (
-          <>
-            <div className="field sm-num"><input value={text(c.value)} onChange={(e) => onChange({ ...c, value: e.target.value })} inputMode="decimal" placeholder={c.op === 'between' ? t('smart.value.from') : t('smart.value.number')} aria-label={t('smart.valueLabel')} /></div>
-            {c.op === 'between' && (
-              <>
-                <span className="sm-unit">{t('smart.value.and')}</span>
-                {/* value2 is typed text in the draft too (normalized on save) */}
-                <div className="field sm-num"><input value={text(c.value2)} onChange={(e) => onChange({ ...c, value2: e.target.value as unknown as number })} inputMode="decimal" placeholder={t('smart.value.to')} aria-label={t('smart.value.upper')} /></div>
-              </>
-            )}
-          </>
-        )}
-        {type === 'age' && (
-          <>
-            <div className="field sm-num"><input value={text(c.value)} onChange={(e) => onChange({ ...c, value: e.target.value })} inputMode="numeric" placeholder="30" aria-label={t('smart.value.daysLabel')} /></div>
-            <span className="sm-unit">{t('smart.value.days')}</span>
-          </>
-        )}
-      </div>
+      {!noVal && (
+        <div className="sm-value">
+          {type === 'text' && <div className="field"><input value={text(c.value)} onChange={(e) => onChange({ ...c, value: e.target.value })} placeholder={TEXT_HINT[c.field] ?? t('smart.value.text')} aria-label={t('smart.valueLabel')} spellCheck={false} /></div>}
+          {type === 'number' && (
+            <>
+              <div className="field sm-num"><input value={text(c.value)} onChange={(e) => onChange({ ...c, value: e.target.value })} inputMode="decimal" placeholder={c.op === 'between' ? t('smart.value.from') : t('smart.value.number')} aria-label={t('smart.valueLabel')} /></div>
+              {c.op === 'between' && (
+                <>
+                  <span className="sm-unit">{t('smart.value.and')}</span>
+                  {/* value2 is typed text in the draft too (normalized on save) */}
+                  <div className="field sm-num"><input value={text(c.value2)} onChange={(e) => onChange({ ...c, value2: e.target.value as unknown as number })} inputMode="decimal" placeholder={t('smart.value.to')} aria-label={t('smart.value.upper')} /></div>
+                </>
+              )}
+              {unitKey && <span className="sm-unit">{t(unitKey)}</span>}
+            </>
+          )}
+          {type === 'age' && (
+            <>
+              <div className="field sm-num"><input value={text(c.value)} onChange={(e) => onChange({ ...c, value: e.target.value })} inputMode="numeric" placeholder="30" aria-label={t('smart.value.daysLabel')} /></div>
+              <span className="sm-unit">{t('smart.value.days')}</span>
+            </>
+          )}
+        </div>
+      )}
       <button type="button" className="icon-btn sm-x" title={t('smart.removeCondition')} aria-label={t('smart.removeCondition')} onClick={onRemove}><Icon name="close" size={14} /></button>
     </div>
   );

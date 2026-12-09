@@ -55,6 +55,7 @@ export const backend: typeof En = {
     restoreFailed: 'Не удалось восстановить из {path}: {error}',
     folderMissing: 'папка не найдена: {path}',
   },
+  import: { dialogTitle: 'Импорт плейлистов' },
   export: {
     dialogTitle: 'Экспорт плейлиста',
     filterName: 'Плейлист M3U8',

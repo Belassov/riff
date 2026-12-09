@@ -52,9 +52,19 @@ export interface ModalRequest {
   resolve: (value: string | null) => void;
 }
 
+export type LibraryMode = 'albums' | 'genres' | 'folders';
+
+export interface LibraryNav {
+  mode?: LibraryMode;
+  artist: string | null;
+  albumId: AlbumId | null;
+  genre?: string | null;
+  folder?: string | null;
+}
+
 interface UiStore {
   activePlaylistId: PlaylistId;
-  library: { artist: string | null; albumId: AlbumId | null };
+  library: LibraryNav;
   overlay: Overlay;
   detailsTrackId: TrackId | null;
   /** Album shown by the 'albumEq' overlay (Авто-EQ альбома). */

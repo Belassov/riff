@@ -6,7 +6,7 @@ export const smart: typeof En = {
   name: 'Название',
   namePlaceholder: 'Например: Ещё не слушал',
   templates: 'Шаблоны',
-  tpl: { unheard: 'Ещё не слушал: 0 прослушиваний', unheardName: 'Ещё не слушал', hires: 'Hi-Res', lovedYear: 'Любимое за год', recent: 'Недавно слушал: 30 дней', recentName: 'Недавно слушал' },
+  tpl: { forgotten: 'Давно не слушал: ≥2 просл., >180 дн.', forgottenName: 'Давно не слушал', unheard: 'Ещё не слушал: 0 прослушиваний', unheardName: 'Ещё не слушал', hires: 'Hi-Res', lovedYear: 'Любимое за год', recent: 'Недавно слушал: 30 дней', recentName: 'Недавно слушал' },
   conditions: 'Условия',
   matchLabel: 'Как сочетать условия',
   matchAll: 'Все условия',
@@ -26,7 +26,7 @@ export const smart: typeof En = {
   limit: 'Лимит',
   limitNone: 'нет',
   limitUnit: 'Единица лимита',
-  unit: { tracks: 'треков', minutes: 'минут' },
+  unit: { minShort: 'мин', khzShort: 'кГц', bitShort: 'бит', kbpsShort: 'кбит/с', tracks: 'треков', minutes: 'минут' },
   value: {
     text: 'текст', number: 'число', from: 'от', to: 'до', and: 'и',
     upper: 'Верхняя граница', daysLabel: 'Дней', days: 'дней',
@@ -46,11 +46,13 @@ export const smart: typeof En = {
     reloadTopic: 'умный плейлист',
   },
   field: {
+    bitrate: 'Битрейт, кбит/с', inPlaylist: 'В плейлисте', neverPlayed: 'Ни разу не слушал',
     title: 'Название', artist: 'Исполнитель', albumArtist: 'Исполнитель альбома', album: 'Альбом', genre: 'Жанр', codec: 'Формат', path: 'Путь к файлу',
     year: 'Год', duration: 'Длительность, мин', playCount: 'Прослушиваний', bitDepth: 'Разрядность, бит', sampleRate: 'Частота, кГц',
     lastPlayed: 'Последнее прослушивание', added: 'Добавлен', loved: 'В любимых', lossless: 'Lossless', hires: 'Hi-Res',
   },
   op: {
+    isEmpty: 'пусто', isNotEmpty: 'не пусто', gte: 'не меньше (≥)', lte: 'не больше (≤)',
     contains: 'содержит', notContains: 'не содержит', is: 'равно', isNot: 'не равно', startsWith: 'начинается с',
     gt: 'больше', lt: 'меньше', between: 'между', inLast: 'за последние', notInLast: 'не за последние', true: 'да', false: 'нет',
   },

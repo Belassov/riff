@@ -6,7 +6,7 @@ export const smart: PartialMessages<typeof En> = {
   name: 'Назва',
   namePlaceholder: 'Наприклад: Непрослухані',
   templates: 'Шаблони',
-  tpl: { unheard: 'Непрослухані: 0 відтворень', unheardName: 'Непрослухані', hires: 'Hi-Res', lovedYear: 'Улюблені цього року', recent: 'Нещодавно слухав: 30 днів', recentName: 'Нещодавно слухав' },
+  tpl: { forgotten: 'Давно не слухав: ≥2 просл., >180 дн.', forgottenName: 'Давно не слухав', unheard: 'Непрослухані: 0 відтворень', unheardName: 'Непрослухані', hires: 'Hi-Res', lovedYear: 'Улюблені цього року', recent: 'Нещодавно слухав: 30 днів', recentName: 'Нещодавно слухав' },
   conditions: 'Умови',
   matchLabel: 'Як поєднувати умови',
   matchAll: 'Усі умови',
@@ -26,7 +26,7 @@ export const smart: PartialMessages<typeof En> = {
   limit: 'Ліміт',
   limitNone: 'без ліміту',
   limitUnit: 'Одиниця ліміту',
-  unit: { tracks: 'треків', minutes: 'хвилин' },
+  unit: { minShort: 'хв', khzShort: 'кГц', bitShort: 'біт', kbpsShort: 'кбіт/с', tracks: 'треків', minutes: 'хвилин' },
   value: {
     text: 'текст', number: 'число', from: 'від', to: 'до', and: 'і',
     upper: 'Верхня межа', daysLabel: 'Дні', days: 'днів',
@@ -46,11 +46,13 @@ export const smart: PartialMessages<typeof En> = {
     reloadTopic: 'розумний плейлист',
   },
   field: {
+    bitrate: 'Бітрейт, кбіт/с', inPlaylist: 'У плейлисті', neverPlayed: 'Жодного разу не слухав',
     title: 'Назва', artist: 'Виконавець', albumArtist: 'Виконавець альбому', album: 'Альбом', genre: 'Жанр', codec: 'Формат', path: 'Шлях до файлу',
     year: 'Рік', duration: 'Тривалість, хв', playCount: 'Кількість відтворень', bitDepth: 'Розрядність, біт', sampleRate: 'Частота дискретизації, кГц',
     lastPlayed: 'Востаннє відтворено', added: 'Додано', loved: 'Улюблені', lossless: 'Без втрат', hires: 'Hi-Res',
   },
   op: {
+    isEmpty: 'порожньо', isNotEmpty: 'не порожньо', gte: 'не менше (≥)', lte: 'не більше (≤)',
     contains: 'містить', notContains: 'не містить', is: 'дорівнює', isNot: 'не дорівнює', startsWith: 'починається з',
     gt: 'більше за', lt: 'менше за', between: 'між', inLast: 'за останні', notInLast: 'не за останні', true: 'так', false: 'ні',
   },

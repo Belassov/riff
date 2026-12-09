@@ -2,6 +2,13 @@
 import { p } from '../../types';
 
 export const library = {
+  modes: { albums: 'Albums', genres: 'Genres', folders: 'Dossiers' },
+  genres: { count: '{n} genres', sortTracks: 'Tri : pistes', sortName: 'Tri : A–Z', filterPlaceholder: 'Filtrer les genres', empty: 'Aucun tag de genre dans la bibliothèque' },
+  folders: { filterPlaceholder: 'Filtrer le dossier' },
+  artistsSort: { name: 'A–Z', albums: 'Albums', plays: 'Écoutes', tip: 'Ordre des artistes : {by} — cliquer pour changer' },
+  artistsFilter: 'Filtrer les artistes',
+  playFound: 'Lire les résultats',
+  playFoundTip: 'Lire tous les albums affichés · clic droit : aléatoire / file',
   artists: 'Artistes',
   allArtists: 'Tous les artistes',
   noArtist: 'Sans artiste',
@@ -29,7 +36,7 @@ export const library = {
     moreTitle: 'Plus\u00A0: lire ensuite, radio de l’artiste, ajouter à une playlist',
   },
   menu: { goToArtist: 'Aller à l’artiste', artistRadio: 'Radio de l’artiste' },
-  sort: { label: 'Trier les albums', button: 'Tri\u00A0: {by}', artist: 'Artiste', year: 'Année', added: 'Ajoutés récemment', plays: 'Les plus écoutés', title: 'Titre' },
+  sort: { flipDir: 'Inverser l’ordre de tri', label: 'Trier les albums', button: 'Tri\u00A0: {by}', artist: 'Artiste', year: 'Année', added: 'Ajoutés récemment', plays: 'Les plus écoutés', title: 'Titre' },
   cards: { s: 'Petites', m: 'Moyennes', l: 'Grandes' },
   toast: { artistRadio: 'Radio de l’artiste\u00A0: {artist}\u00A0· {tracks}', cards: 'Pochettes d’albums\u00A0: {size}', sort: 'Albums\u00A0: {by}' },
   empty: {

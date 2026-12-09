@@ -54,7 +54,7 @@ export const player: typeof En = {
     bitPerfect: 'Bit-perfect: без обработки',
     notBitPerfect: 'Не bit-perfect: EQ / коррекция / ReplayGain / громкость или микшер',
     noDevice: 'Устройство вывода не выбрано',
-    foot: 'Клик — сведения о треке',
+    foot: 'Клик — свойства трека · ПКМ — вывод звука',
   },
   errorBar: {
     shared: 'Общий режим',
@@ -93,6 +93,13 @@ export const player: typeof En = {
     cancelled: 'Таймер сна отменён',
     started: 'Таймер сна: пауза через {m} мин',
     extended: 'Таймер сна: ещё {m} мин',
+    afterAlbum: 'В конце текущего альбома',
+    albumShort: 'Альбом',
+    afterAlbumStarted: 'Таймер сна: стоп после текущего альбома',
+    afterAlbumHint: 'Воспроизведение остановится после последнего трека этого альбома',
+    customMenu: 'Своё время…',
+    customTitle: 'Таймер сна (минут)',
+    customInvalid: 'Введи число минут от 1 до 1440',
   },
   timeMenu: {
     time: 'Время',
@@ -190,6 +197,9 @@ export const player: typeof En = {
     goAlbum: 'Перейти к альбому',
     properties: 'Свойства',
     saveAsPlaylist: 'Очередь → плейлист…',
+    selectedTitle: 'Выбрано: {n}',
+    removeSelected: 'Убрать {n} из очереди',
+    filterPlaceholder: 'Фильтр очереди…',
     clear: 'Очистить очередь',
   },
   npfull: {

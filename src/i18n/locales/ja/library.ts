@@ -2,6 +2,13 @@
 import { p } from '../../types';
 
 export const library = {
+  modes: { albums: 'アルバム', genres: 'ジャンル', folders: 'フォルダ' },
+  genres: { count: '{n} ジャンル', sortTracks: '並び順：曲数', sortName: '並び順：名前', filterPlaceholder: 'ジャンルを絞り込み', empty: 'ライブラリにジャンルタグがありません' },
+  folders: { filterPlaceholder: 'フォルダ内を絞り込み' },
+  artistsSort: { name: '名前', albums: 'アルバム', plays: '再生数', tip: 'アーティスト順：{by} — クリックで切替' },
+  artistsFilter: 'アーティストを絞り込み',
+  playFound: '検索結果を再生',
+  playFoundTip: '表示中のアルバムを再生 · 右クリック：シャッフル / キュー',
   artists: 'アーティスト',
   allArtists: 'すべてのアーティスト',
   noArtist: 'アーティストなし',
@@ -29,7 +36,7 @@ export const library = {
     moreTitle: 'その他：次に再生、アーティストラジオ、プレイリストに追加',
   },
   menu: { goToArtist: 'アーティストを開く', artistRadio: 'アーティストラジオ' },
-  sort: { label: 'アルバムを並べ替え', button: '並べ替え：{by}', artist: 'アーティスト', year: '年', added: '最近追加した順', plays: 'よく聴く順', title: 'タイトル' },
+  sort: { flipDir: '並び順を反転', label: 'アルバムを並べ替え', button: '並べ替え：{by}', artist: 'アーティスト', year: '年', added: '最近追加した順', plays: 'よく聴く順', title: 'タイトル' },
   cards: { s: '小', m: '中', l: '大' },
   toast: { artistRadio: 'アーティストラジオ：{artist} · {tracks}', cards: 'ジャケットのサイズ：{size}', sort: 'アルバムの並べ替え：{by}' },
   empty: {

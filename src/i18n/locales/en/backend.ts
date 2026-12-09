@@ -65,6 +65,7 @@ export const backend = {
     folderMissing: 'folder not found: {path}',
   },
   // playlist export: the save dialog and the path checks (window.rs, paths_guard.rs)
+  import: { dialogTitle: 'Import playlists' },
   export: {
     dialogTitle: 'Export playlist',
     filterName: 'M3U8 playlist',

@@ -3,7 +3,8 @@
  * Both support native window dragging from passive areas, double-click to expand, and wheel volume.
  */
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { isTauri } from '@/api';
+import { api, isTauri } from '@/api';
+import { cycleRepeat } from '@/actions';
 import { runCommand } from '@/commands/registry';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
@@ -12,7 +13,8 @@ import { addTick } from '@/lib/canvas';
 import { artistTitle, formatBadge } from '@/lib/format';
 import { useLibrary } from '@/store/library';
 import { getPosition, usePlayer } from '@/store/player';
-import { useSettings } from '@/store/settings';
+import { MINI_VARIANTS, useSettings } from '@/store/settings';
+import { useUi, type MenuItem } from '@/store/ui';
 import { PlayControls } from '@/features/transport/Controls';
 import { TimeText } from '@/features/transport/TimeText';
 import { Waveform } from '@/features/transport/Waveform';
@@ -73,6 +75,27 @@ export function MiniPlayer() {
     if (isTauri) { e.preventDefault(); startWindowDrag(); }
   }, []);
 
+  const onContextMenu = useCallback((e: React.MouseEvent) => {
+    if ((e.target as Element).closest('button')) return;
+    e.preventDefault();
+    const ps = usePlayer.getState();
+    const curVar = useSettings.getState().miniVariant;
+    const items: MenuItem[] = [
+      ...MINI_VARIANTS.map((v): MenuItem => ({
+        label: t(`overlays.layout.miniVariant.${v}`),
+        mark: curVar === v ? '✓' : undefined,
+        run: () => useSettings.getState().set({ miniVariant: v }),
+      })),
+      { t: 'sep' },
+      { label: t('overlays.menu.shuffle'), mark: ps.shuffle ? '✓' : undefined, run: () => void api.setShuffle(!ps.shuffle) },
+      { label: t(ps.repeat === 'off' ? 'player.controls.repeatOff' : ps.repeat === 'all' ? 'player.controls.repeatAll' : 'player.controls.repeatOne'), run: () => void cycleRepeat() },
+      { label: t('player.timeMenu.stopAfter'), mark: ps.stopAfterCurrent ? '✓' : undefined, run: () => void api.setStopAfterCurrent(!ps.stopAfterCurrent) },
+      { t: 'sep' },
+      { label: t('player.mini.expand'), hint: 'Ctrl M', run: expand },
+    ];
+    useUi.setState({ menu: { kind: 'custom', x: e.clientX, y: e.clientY, title: t('overlays.layout.miniPlayer'), items } });
+  }, [t]);
+
   const volumeLabel = volShown == null ? null : t(muted ? 'player.volume.labelMuted' : 'player.mini.volume', { v: t('common.unit.percent', { v: String(volShown) }) });
   const artistLine = strip && volumeLabel ? volumeLabel : trk?.artist ?? t('player.mini.pick');
 
@@ -80,7 +103,7 @@ export function MiniPlayer() {
     <div className={`mini-stage ${isTauri ? 'tauri' : ''}`}>
       <div className="mini-wrap" style={isTauri ? undefined : { width: size.width }}>
         <div ref={cardRef} className={`mini-card surface${strip ? ' mini-strip' : ''}`} style={isTauri ? undefined : { height: size.height }}
-          onMouseDown={onMouseDown} title={t('player.mini.cardTip')}>
+          onMouseDown={onMouseDown} onContextMenu={onContextMenu} title={t('player.mini.cardTip')}>
           <button className="icon-btn mini-expand" title={t('player.mini.expandTip')} aria-label={t('player.mini.expand')} onClick={expand}>
             <Icon name="expand" size={15} />
           </button>
@@ -123,11 +146,14 @@ export function MiniPlayer() {
 
 const StripProgress = memo(function StripProgress() {
   const t = useT();
+  const wrapRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLProgressElement>(null);
+  const dragging = useRef(false);
   useEffect(() => {
     const bar = ref.current!;
     let stop: (() => void) | undefined;
     const draw = () => {
+      if (dragging.current) return;
       const { duration } = usePlayer.getState();
       // A thousand steps keep changes under half a pixel across the strip.
       const value = duration > 0 ? Math.round(1000 * getPosition() / duration) : 0;
@@ -143,7 +169,32 @@ const StripProgress = memo(function StripProgress() {
     const unsubscribe = usePlayer.subscribe(sync);
     return () => { unsubscribe(); stop?.(); };
   }, []);
-  return <progress className="mini-progress" ref={ref} value={0} max={1000} aria-label={t('player.mini.progress')} />;
+  const fracAt = (clientX: number) => {
+    const r = wrapRef.current!.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+  };
+  const seekAt = (clientX: number, commit: boolean) => {
+    const { duration } = usePlayer.getState();
+    if (duration <= 0) return;
+    const f = fracAt(clientX);
+    if (ref.current) ref.current.value = Math.round(1000 * f);
+    if (commit) void api.seek(f * duration);
+  };
+  return (
+    <div ref={wrapRef} className="mini-prog-wrap" data-no-drag role="slider" aria-label={t('player.mini.progress')}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || usePlayer.getState().duration <= 0) return;
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragging.current = true;
+        seekAt(e.clientX, false);
+      }}
+      onPointerMove={(e) => { if (dragging.current) seekAt(e.clientX, false); }}
+      onPointerUp={(e) => { if (!dragging.current) return; dragging.current = false; seekAt(e.clientX, true); }}
+      onLostPointerCapture={() => { dragging.current = false; }}>
+      <progress className="mini-progress" ref={ref} value={0} max={1000} aria-hidden />
+    </div>
+  );
 });
 
 const UpNext = memo(function UpNext() {

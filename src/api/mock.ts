@@ -481,6 +481,7 @@ export function createMockBackend(): Backend {
     setWindowChrome: ok,
     setMiniMode: ok,
     pickFolder: async () => 'E:\\music',
+    pickPlaylistFiles: async () => [],
     ...createMockSystem(emit),
     ...createMockRecovery(emit),
     ...createMockSleep(emit, {

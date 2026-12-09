@@ -55,7 +55,7 @@ export const player = {
     bitPerfect: 'Bit-perfect: no processing',
     notBitPerfect: 'Not bit-perfect: EQ / correction / ReplayGain / volume or the mixer',
     noDevice: 'No output device selected',
-    foot: 'Click — track details',
+    foot: 'Click — track details · right-click — output',
   },
   errorBar: {
     shared: 'Shared mode',
@@ -90,6 +90,13 @@ export const player = {
     cancelled: 'Sleep timer cancelled',
     started: 'Sleep timer: pause in {m} min',
     extended: 'Sleep timer: {m} min more',
+    afterAlbum: 'End of current album',
+    albumShort: 'Album',
+    afterAlbumStarted: 'Sleep timer: stop after current album',
+    afterAlbumHint: 'Playback stops cleanly after the last track of this album',
+    customMenu: 'Custom time…',
+    customTitle: 'Sleep timer (minutes)',
+    customInvalid: 'Enter a number of minutes from 1 to 1440',
   },
   timeMenu: {
     time: 'Time',
@@ -182,6 +189,9 @@ export const player = {
     goAlbum: 'Go to album',
     properties: 'Properties',
     saveAsPlaylist: 'Queue → playlist…',
+    selectedTitle: 'Selected: {n}',
+    removeSelected: 'Remove {n} from queue',
+    filterPlaceholder: 'Filter queue…',
     clear: 'Clear queue',
   },
   npfull: {

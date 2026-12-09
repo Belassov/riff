@@ -4,8 +4,8 @@
 import { useMemo } from 'react';
 import type { Album, Playlist, PlaylistId, Track, TrackId } from '@/api/types';
 import { useLibrary } from '@/store/library';
-import { resolvePlaylistIds } from '@/store/playlists';
-import { parseSmartRule, smartClockStamp, smartUsesStats } from '@/features/smart/evaluate';
+import { resolvePlaylistIds, usePlaylists } from '@/store/playlists';
+import { parseSmartRule, smartClockStamp, smartUsesPlaylists, smartUsesStats } from '@/features/smart/evaluate';
 import { t } from '@/i18n';
 import { formatBadge, formatTotal, tracksWord } from '@/lib/format';
 import { sameList } from './selection';
@@ -17,6 +17,9 @@ const cache = new Map<PlaylistId, { key: string; stamp: string; src: TrackId[] |
 const STATS_RULES = new Set(['most-played']);
 const smartOf = (p: Playlist) => (p.kind === 'auto' ? parseSmartRule(p.rule) : null);
 const usesStats = (p: Playlist) => { if (p.kind !== 'auto') return false; if (STATS_RULES.has(p.rule ?? '')) return true; const r = smartOf(p); return !!r && smartUsesStats(r); };
+const usesPlaylists = (p: Playlist) => { const r = smartOf(p); return !!r && smartUsesPlaylists(r); };
+let plStamp = 0;
+usePlaylists.subscribe((s, prev) => { if (s.list !== prev.list) plStamp++; });
 
 /**
  * Track ids of a playlist. Auto playlists are resolved from the library (cached per library version,
@@ -35,7 +38,9 @@ export function playlistIds(p: Playlist): TrackId[] {
   const key = `auto:${p.rule ?? ''}`;
   // smart rules with age conditions («за последние N дней») also re-resolve when the day changes
   const smart = smartOf(p);
-  const stamp = (usesStats(p) ? `${version}.${statsVersion}` : `${version}`) + (smart ? smartClockStamp(smart) : '');
+  const stamp = (usesStats(p) ? `${version}.${statsVersion}` : `${version}`)
+    + (smart ? smartClockStamp(smart) : '')
+    + (smart && smartUsesPlaylists(smart) ? `.p${plStamp}` : '');
   if (c && c.key === key && c.stamp === stamp) return c.ids;
   let ids = resolvePlaylistIds(p);
   if (c && c.key === key && sameList(c.ids, ids)) ids = c.ids;
@@ -46,7 +51,8 @@ export function playlistIds(p: Playlist): TrackId[] {
 export function usePlaylistIds(p: Playlist | undefined): TrackId[] {
   const version = useLibrary((s) => s.version);
   const stats = useLibrary((s) => (p && usesStats(p) ? s.statsVersion : 0));
-  return useMemo(() => (p ? playlistIds(p) : EMPTY), [p, version, stats]);
+  const plList = usePlaylists((s) => (p && usesPlaylists(p) ? s.list : null));
+  return useMemo(() => (p ? playlistIds(p) : EMPTY), [p, version, stats, plList]);
 }
 
 const metaCache = new WeakMap<TrackId[], { version: number; meta: ListMeta }>();

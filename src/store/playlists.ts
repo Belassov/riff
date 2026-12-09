@@ -9,7 +9,7 @@ import { api } from '@/api';
 import type { Playlist, PlaylistId, Track, TrackId } from '@/api/types';
 import { useLibrary } from './library';
 import { isHiRes } from '@/lib/format';
-import { evaluateSmart, parseSmartRule } from '@/features/smart/evaluate';
+import { evaluateSmart, parseSmartRule, smartUsesPlaylists } from '@/features/smart/evaluate';
 import { t, type Key } from '@/i18n';
 
 interface Edit { id: PlaylistId; before: TrackId[]; after: TrackId[]; label: string }
@@ -116,6 +116,13 @@ export function topBy(ids: TrackId[], score: (id: TrackId) => number, k: number)
   return pick.slice(0, k).map((i) => ids[i]);
 }
 
+/** Set of all track ids present in any normal (user) playlist, for smart `inPlaylist` conditions. */
+export function normalPlaylistTrackIds(list = usePlaylists.getState().list): Set<TrackId> {
+  const out = new Set<TrackId>();
+  for (const p of list) if (p.kind === 'normal') for (const id of p.trackIds) out.add(id);
+  return out;
+}
+
 /** Resolve the track ids of any playlist (auto playlists are computed from the library). */
 export function resolvePlaylistIds(p: Playlist): TrackId[] {
   if (p.kind === 'normal') return p.trackIds;
@@ -131,7 +138,8 @@ export function resolvePlaylistIds(p: Playlist): TrackId[] {
     default: {
       // user-defined smart playlist: `smart:<json>` (rule builder, src/features/smart)
       const rule = parseSmartRule(p.rule);
-      return rule ? evaluateSmart(rule, allIds, (id) => tracks.get(id)) : [];
+      if (!rule) return [];
+      return evaluateSmart(rule, allIds, (id) => tracks.get(id), Date.now(), smartUsesPlaylists(rule) ? normalPlaylistTrackIds() : undefined);
     }
   }
 }

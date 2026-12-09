@@ -20,9 +20,11 @@ export const CARD_SIZES: Array<[CardSize, Key]> = [['s', 'library.cards.s'], ['m
 /** Target card width (cover) in px per size — far enough apart that neighbouring sizes rarely share a column count. */
 export const CARD_TARGET: Record<CardSize, number> = { s: 130, m: 180, l: 250 };
 
-/** `sort` (unknown values = library order) applied to `albums`; returns `albums` itself for the library order. */
-export function sortAlbums(albums: Album[], sort: AlbumSort, track: (id: TrackId) => Track | undefined): Album[] {
-  if (sort !== 'year' && sort !== 'added' && sort !== 'plays' && sort !== 'title') return albums;
+/** `sort` (unknown values = library order) applied to `albums`; `reverse` flips direction. */
+export function sortAlbums(albums: Album[], sort: AlbumSort, track: (id: TrackId) => Track | undefined, reverse = false): Album[] {
+  if (sort !== 'year' && sort !== 'added' && sort !== 'plays' && sort !== 'title') {
+    return reverse ? [...albums].reverse() : albums;
+  }
   const key = new Map<Album, number | string>();
   for (const a of albums) {
     if (sort === 'year') key.set(a, a.year ?? -Infinity);
@@ -34,7 +36,7 @@ export function sortAlbums(albums: Album[], sort: AlbumSort, track: (id: TrackId
     }
   }
   const idx = new Map(albums.map((a, i) => [a, i]));
-  const asc = sort === 'title';
+  const asc = sort === 'title' ? !reverse : reverse;
   return [...albums].sort((a, b) => {
     const ka = key.get(a)!, kb = key.get(b)!;
     const c = typeof ka === 'string' ? (ka as string).localeCompare(kb as string) : (ka as number) - (kb as number);

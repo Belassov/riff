@@ -45,7 +45,7 @@ function hasLocalTrack(tracks: ReadonlyMap<TrackId, unknown>): boolean {
 /** The first table of the session may reveal the restored track (see the mount effect). */
 let bootReveal = true;
 
-export interface TableCols { no: boolean; album: boolean; year: boolean }
+export interface TableCols { no: boolean; album: boolean; year: boolean; loved?: boolean; format?: boolean; plays?: boolean; added?: boolean }
 
 /** User-dragged widths (px) of the resizable text columns; absent = the default fr share. */
 export type ResizableCol = 'artist' | 'title';
@@ -62,8 +62,8 @@ const COL_GAP = 14;
 export function gridTemplate(c: TableCols, w: ColWidths = {}): string {
   const wa = w.artist && w.artist > 0 ? Math.round(w.artist) : 0, wt = c.album && w.title && w.title > 0 ? Math.round(w.title) : 0;
   // Everything that is not a text column: fixed columns + all column gaps.
-  const count = 5 + (c.no ? 1 : 0) + (c.album ? 1 : 0) + (c.year ? 1 : 0);
-  const fixed = (c.no ? 36 : 0) + (c.year ? 48 : 0) + 52 + 26 + 26 + (count - 1) * COL_GAP;
+  const count = 5 + (c.no ? 1 : 0) + (c.loved ? 1 : 0) + (c.album ? 1 : 0) + (c.year ? 1 : 0) + (c.format ? 1 : 0) + (c.plays ? 1 : 0) + (c.added ? 1 : 0);
+  const fixed = (c.no ? 36 : 0) + (c.loved ? 26 : 0) + (c.year ? 48 : 0) + (c.format ? 90 : 0) + (c.plays ? 42 : 0) + (c.added ? 72 : 0) + 52 + 26 + 26 + (count - 1) * COL_GAP;
   const texts = c.album ? 3 : 2;
   /** `width`, but never more than the text area minus `reserve` px for the other text columns. */
   const cap = (width: number, reserve: number) => `max(${COL_MIN}px,min(${width}px,calc(100% - ${fixed + reserve}px)))`;
@@ -71,7 +71,18 @@ export function gridTemplate(c: TableCols, w: ColWidths = {}): string {
   const artist = wa ? cap(wa, (texts - 1) * COL_MIN) : flex('1fr');
   const title = wt ? cap(wt, COL_MIN + (wa || COL_MIN)) : flex(c.album ? '1.3fr' : '1fr');
   const album = flex('1fr');
-  return [c.no && '36px', artist, title, c.album && album, c.year && '48px', '52px', '26px', '26px'].filter(Boolean).join(' ');
+  return [
+    c.no && '36px',
+    c.loved && '26px',
+    artist,
+    title,
+    c.album && album,
+    c.year && '48px',
+    c.format && '90px',
+    c.plays && '42px',
+    c.added && '72px',
+    '52px', '26px', '26px',
+  ].filter(Boolean).join(' ');
 }
 
 interface Props {
@@ -82,7 +93,7 @@ interface Props {
   ids: TrackId[];
   order: number[];
   sort: SortState;
-  onSort: (k: SortKey) => void;
+  onSort: (k: SortKey, shift?: boolean) => void;
   cols: TableCols;
   /** Row height in CSS px (device-pixel snapped, see lib/theme.ts). */
   rowH: number;
@@ -421,10 +432,14 @@ export const TrackTable = memo(function TrackTable(p: Props) {
       onDoubleClick={handlers.onDoubleClick} onContextMenu={handlers.onContextMenu}>
       <div className="tt-head" role="row" aria-rowindex={1} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openColumnsMenu(e.clientX, e.clientY); }}>
         {p.cols.no && <HeadCell k="pos" label={t('playlist.table.colNo')} sort={p.sort} onSort={p.onSort} />}
+        {p.cols.loved && <HeadCell k="loved" label="♥" sort={p.sort} onSort={p.onSort} />}
         <HeadCell k="artist" label={t('playlist.table.colArtist')} sort={p.sort} onSort={p.onSort} resize={<ColResizer col="artist" cols={p.cols} scrollRef={scrollRef} />} />
         <HeadCell k="title" label={t('playlist.table.colTitle')} sort={p.sort} onSort={p.onSort} resize={p.cols.album ? <ColResizer col="title" cols={p.cols} scrollRef={scrollRef} /> : undefined} />
         {p.cols.album && <HeadCell k="album" label={t('playlist.table.colAlbum')} sort={p.sort} onSort={p.onSort} />}
         {p.cols.year && <HeadCell k="year" label={t('playlist.table.colYear')} right sort={p.sort} onSort={p.onSort} />}
+        {p.cols.format && <HeadCell k="format" label={t('playlist.table.colFormat')} sort={p.sort} onSort={p.onSort} />}
+        {p.cols.plays && <HeadCell k="plays" label={t('playlist.table.colPlays')} right sort={p.sort} onSort={p.onSort} />}
+        {p.cols.added && <HeadCell k="added" label={t('playlist.table.colAdded')} right sort={p.sort} onSort={p.onSort} />}
         <HeadCell k="dur" label={t('playlist.table.colTime')} right sort={p.sort} onSort={p.onSort} />
         <span aria-hidden /><span aria-hidden />
       </div>
@@ -463,7 +478,8 @@ export const TrackTable = memo(function TrackTable(p: Props) {
             const k = order[it.index];
             return (
               <PlaylistRow key={it.key} i={it.index} k={k} id={ids[k]} top={it.start - headH} sel={sel}
-                showNo={p.cols.no} showAlbum={p.cols.album} showYear={p.cols.year}
+                showNo={p.cols.no} showLoved={p.cols.loved} showAlbum={p.cols.album} showYear={p.cols.year}
+                showFormat={p.cols.format} showPlays={p.cols.plays} showAdded={p.cols.added}
                 src={p.playlistId} dup={dups ? dups.occ[k] : 0} dupN={dups ? dups.cnt[k] : 1} hit={p.hits ? p.hits.has(k) : false}
                 mq={whyQ} hidden={whyQ ? p.hiddenCols : 0} />
             );
@@ -485,24 +501,30 @@ function openColumnsMenu(x: number, y: number) {
   const name = (k: 'album' | 'year', label: string) => (c[k] && !fit[k] ? `${label} — ${t('playlist.table.autoHidden')}` : label);
   useUi.setState({ menu: { kind: 'custom', x, y, title: t('playlist.table.columnsMenu'), items: [
     { label: t('playlist.table.colNo'), mark: c.no ? '✓' : undefined, run: flip('no') },
+    { label: t('playlist.table.colLoved'), mark: c.loved ? '✓' : undefined, run: flip('loved') },
     { label: name('album', t('playlist.table.colAlbum')), mark: c.album ? '✓' : undefined, run: flip('album') },
     { label: name('year', t('playlist.table.colYear')), mark: c.year ? '✓' : undefined, run: flip('year') },
+    { label: t('playlist.table.colFormat'), mark: c.format ? '✓' : undefined, run: flip('format') },
+    { label: t('playlist.table.colPlays'), mark: c.plays ? '✓' : undefined, run: flip('plays') },
+    { label: t('playlist.table.colAdded'), mark: c.added ? '✓' : undefined, run: flip('added') },
     { t: 'sep' },
     { label: t('playlist.table.resetWidths'), disabled: !Object.keys(st.colWidths).length, run: () => useSettings.getState().set({ colWidths: {} }) },
   ] } });
 }
 
-function HeadCell({ k, label, right, sort, onSort, resize }: { k: SortKey; label: string; right?: boolean; sort: SortState; onSort: (k: SortKey) => void; resize?: ReactNode }) {
+function HeadCell({ k, label, right, sort, onSort, resize }: { k: SortKey; label: string; right?: boolean; sort: SortState; onSort: (k: SortKey, shift?: boolean) => void; resize?: ReactNode }) {
   const t = useT();
   const on = sort.key === k;
+  const sub = !on && sort.then?.key === k;
+  const dir = on ? sort.dir : sub ? sort.then!.dir : 0;
   const ariaSort = on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none';
   const text = k === 'artist' || k === 'title' || k === 'album';
   const btn = (
     // The grid child carries the columnheader role: the wrapper for text columns, the button itself otherwise.
-    <button className={'tt-h' + (on ? ' on' : '') + (right ? ' r' : '')} onClick={() => onSort(k)} tabIndex={-1}
+    <button className={'tt-h' + (on ? ' on' : sub ? ' on sub' : '') + (right ? ' r' : '')} onClick={(e) => onSort(k, e.shiftKey)} tabIndex={-1}
       role={text ? undefined : 'columnheader'} aria-sort={text ? undefined : ariaSort}
-      title={on ? (sort.dir === 1 ? t('playlist.table.sortAsc') : t('playlist.table.sortDesc')) : t('playlist.table.sortBy')}>
-      <span className="tt-hl">{label}</span>{on && <span className="tt-arrow" aria-hidden>{sort.dir === 1 ? '↑' : '↓'}</span>}
+      title={on ? (sort.dir === 1 ? t('playlist.table.sortAsc') : t('playlist.table.sortDesc')) : t('playlist.table.sortByShift')}>
+      <span className="tt-hl">{label}</span>{(on || sub) && <span className="tt-arrow" aria-hidden>{dir === 1 ? '↑' : '↓'}{sub ? '²' : ''}</span>}
     </button>
   );
   // Text columns get a wrapper so the resize handle can sit in the column gap, outside the (clipped) button.

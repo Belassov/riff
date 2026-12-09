@@ -104,6 +104,7 @@ export function createTauriBackend(): Backend {
     getSleepTimer: () => call('get_sleep_timer'),
     sleepStart: (minutes) => call('sleep_start', { minutes }),
     sleepExtend: (minutes) => call('sleep_extend', { minutes }),
+    sleepAfterAlbum: () => call('sleep_after_album'),
     sleepCancel: () => call('sleep_cancel'),
     similarTracks: (seedIds, n, exclude = []) => call('similar_tracks', { seedIds, n, exclude }),
 
@@ -120,6 +121,7 @@ export function createTauriBackend(): Backend {
     setWindowChrome: (c) => call('set_window_chrome', { chrome: c }),
     setMiniMode: (on, size) => call('set_mini_mode', { on, width: size?.width ?? null, height: size?.height ?? null }),
     pickFolder: () => call('pick_folder'),
+    pickPlaylistFiles: () => call('pick_playlist_files'),
     pickSavePath: (defaultName) => call('pick_save_path', { defaultName }),
 
     getStartupError: () => call('get_startup_error'),

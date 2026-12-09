@@ -6,7 +6,7 @@ export const smart = {
   name: 'Name',
   namePlaceholder: 'Zum Beispiel: Ungehört',
   templates: 'Vorlagen',
-  tpl: { unheard: 'Ungehört: 0 Wiedergaben', unheardName: 'Ungehört', hires: 'Hi-Res', lovedYear: 'Favoriten dieses Jahres', recent: 'Zuletzt gespielt: letzte 30 Tage', recentName: 'Zuletzt gespielt' },
+  tpl: { forgotten: 'Vergessen: ≥2× gespielt, >180 Tage her', forgottenName: 'Vergessen', unheard: 'Ungehört: 0 Wiedergaben', unheardName: 'Ungehört', hires: 'Hi-Res', lovedYear: 'Favoriten dieses Jahres', recent: 'Zuletzt gespielt: letzte 30 Tage', recentName: 'Zuletzt gespielt' },
   conditions: 'Bedingungen',
   matchLabel: 'Wie die Bedingungen verknüpft werden',
   matchAll: 'Alle Bedingungen',
@@ -26,7 +26,7 @@ export const smart = {
   limit: 'Limit',
   limitNone: 'keins',
   limitUnit: 'Einheit des Limits',
-  unit: { tracks: 'Titel', minutes: 'Minuten' },
+  unit: { minShort: 'Min', khzShort: 'kHz', bitShort: 'Bit', kbpsShort: 'kbps', tracks: 'Titel', minutes: 'Minuten' },
   value: {
     text: 'Text', number: 'Zahl', from: 'von', to: 'bis', and: 'und',
     upper: 'Obergrenze', daysLabel: 'Tage', days: 'Tage',
@@ -46,11 +46,13 @@ export const smart = {
     reloadTopic: 'smarte Playlist',
   },
   field: {
+    bitrate: 'Bitrate, kbps', inPlaylist: 'In einer Liste', neverPlayed: 'Nie gespielt',
     title: 'Titel', artist: 'Interpret', albumArtist: 'Albuminterpret', album: 'Album', genre: 'Genre', codec: 'Format', path: 'Dateipfad',
     year: 'Jahr', duration: 'Dauer, Min.', playCount: 'Wiedergaben', bitDepth: 'Bittiefe, Bit', sampleRate: 'Abtastrate, kHz',
     lastPlayed: 'Zuletzt gespielt', added: 'Hinzugefügt', loved: 'Favorit', lossless: 'Verlustfrei', hires: 'Hi-Res',
   },
   op: {
+    isEmpty: 'ist leer', isNotEmpty: 'ist nicht leer', gte: 'mindestens (≥)', lte: 'höchstens (≤)',
     contains: 'enthält', notContains: 'enthält nicht', is: 'ist', isNot: 'ist nicht', startsWith: 'beginnt mit',
     gt: 'größer als', lt: 'kleiner als', between: 'zwischen', inLast: 'in den letzten', notInLast: 'nicht in den letzten', true: 'ja', false: 'nein',
   },

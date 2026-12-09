@@ -183,17 +183,23 @@ function playlistEntries(req: MenuRequest): { title: string; entries: Entry[] } 
     { t: 'item', label: t('overlays.menu.playNext'), run: () => void A.playNext(resolvePlaylistIds(p)), disabled: !n },
     { t: 'item', label: t('overlays.menu.enqueue'), run: () => void A.enqueue(resolvePlaylistIds(p)), disabled: !n },
   ];
+  const customEq = Object.keys(useSettings.getState().customEqPresets);
   const eqPresetEntry: Entry = {
     t: 'item', label: t('overlays.menu.eqPreset'), hint: p.eqPreset, sub: [
       { t: 'item', label: t('overlays.menu.noPreset'), mark: !p.eqPreset ? '✓' : undefined, run: () => void bindEq(p, null) },
       { t: 'sep' },
       ...Object.keys(EQ_PRESETS).map((k) => ({ t: 'item', label: k, mark: p.eqPreset === k ? '✓' : undefined, run: () => void bindEq(p, k) }) as Entry),
+      ...(customEq.length ? [{ t: 'sep' as const }, ...customEq.map((k) => ({ t: 'item', label: k, mark: p.eqPreset === k ? '✓' : undefined, run: () => void bindEq(p, k) }) as Entry)] : []),
     ],
   };
   if (p.kind === 'normal') {
+    const hasDups = new Set(p.trackIds).size < p.trackIds.length;
+    const hasSort = !!useSettings.getState().sorts[p.id]?.key;
     entries.push(
       { t: 'item', label: t('common.action.rename'), hint: 'F2', run: () => void A.renamePlaylist(p.id) },
       { t: 'item', label: t('sidebar.menu.duplicate'), run: () => void PA.duplicatePlaylist(p.id) },
+      ...(hasDups ? [{ t: 'item', label: t('sidebar.menu.dedupe'), run: () => void PA.dedupePlaylist(p.id) } as Entry] : []),
+      ...(hasSort ? [{ t: 'item', label: t('sidebar.menu.commitSort'), run: () => void PA.commitPlaylistSort(p.id) } as Entry] : []),
       eqPresetEntry,
       { t: 'item', label: t('overlays.menu.export'), run: () => void exportPlaylist(p) },
       { t: 'sep' },
