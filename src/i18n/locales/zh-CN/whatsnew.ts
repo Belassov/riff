@@ -11,6 +11,17 @@ export const whatsnew: PartialMessages<typeof En> = {
     open: 'Riff 的新功能',
     openKw: '更新 更改 更新日志 新闻 版本 发行说明 update changes changelog news version release notes',
   },
+  v050: {
+    date: "2026年12月10日",
+    items: {
+      browse: { title: "曲库支持流派与文件夹", text: "支持按专辑、流派和文件夹浏览，可反转排序、筛选艺人并直接播放筛选结果。" },
+      tableTools: { title: "更强大的曲目列表", text: "筛选支持 is:loved、is:hires、codec: 和 year:，新增格式/播放次数/添加时间列，按住 Shift 点击列头可设次级排序。" },
+      outputSwitch: { title: "音频输出实时切换", text: "插拔 DAC 或耳机时自动刷新设备列表；右键底部格式标签即可快速切换设备和共享/独占模式。" },
+      palettePickers: { title: "Ctrl+K 两步选择器", text: "主题、均衡器预设、输出设备、排序与睡眠定时均已整理为 Ctrl+K 内的二级列表。" },
+      customEq: { title: "自定义 EQ 预设与专辑结束停止", text: "可保存与删除自定义均衡器预设；睡眠定时新增“当前专辑结束后”和自定义时长。" },
+      queueMini: { title: "队列、迷你模式与导入", text: "队列支持多选和筛选，迷你条支持拖动进度与右键菜单，支持 Windows 媒体控件拖动进度及导入 .m3u/.m3u8。" },
+    },
+  },
   v042: {
     date: "2026年11月29日",
     items: {

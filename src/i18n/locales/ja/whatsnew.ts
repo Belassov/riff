@@ -8,6 +8,17 @@ export const whatsnew = {
     open: 'Riff の新機能',
     openKw: '更新 変更点 ニュース バージョン リリースノート update changes changelog news version release notes',
   },
+  v050: {
+    date: "2026年12月10日",
+    items: {
+      browse: { title: "ジャンルとフォルダ表示", text: "アルバム・ジャンル・フォルダの切り替え、並び順の反転、アーティスト絞り込み、検索結果の再生に対応。" },
+      tableTools: { title: "トラック一覧を強化", text: "is:loved・is:hires・codec:・year: の絞り込み、形式/再生回数/追加日の列、Shift+クリックでの第2ソートを追加。" },
+      outputSwitch: { title: "出力デバイスの即時切替", text: "DACやヘッドホンの接続でデバイス一覧を自動更新。形式バッジを右クリックして出力先やモードをすぐ切り替えられます。" },
+      palettePickers: { title: "Ctrl+K の2段階ピッカー", text: "テーマ、EQプリセット、出力デバイス、並び替え、スリープタイマーを Ctrl+K 内のすっきりしたピッカーに整理。" },
+      customEq: { title: "カスタムEQとアルバム終了タイマー", text: "独自のEQプリセットを保存・削除でき、スリープタイマーは現在のアルバム終了後や自由な時間指定に対応。" },
+      queueMini: { title: "キュー・ミニプレイヤー・読み込み", text: "キューの複数選択と絞り込み、ミニバーでのシークと右クリックメニュー、Windowsメディア操作からのシーク、.m3u/.m3u8 読み込みに対応。" },
+    },
+  },
   v042: {
     date: "2026年11月29日",
     items: {

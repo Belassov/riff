@@ -10,6 +10,17 @@ export const whatsnew: PartialMessages<typeof En> = {
     open: 'Novedades de Riff',
     openKw: 'actualización cambios registro de cambios noticias versión notas de la versión update changes changelog news version release notes',
   },
+  v050: {
+    date: "10 de diciembre de 2026",
+    items: {
+      browse: { title: "Géneros y carpetas en la biblioteca", text: "Explora por Álbumes, Géneros o Carpetas, invierte el orden, filtra artistas y reproduce lo encontrado." },
+      tableTools: { title: "Tabla de pistas más potente", text: "Filtra con is:loved, is:hires, codec: o year:, muestra columnas de Formato/Reproducciones/Añadido y usa Shift+clic para orden secundario." },
+      outputSwitch: { title: "Cambio de salida en vivo", text: "La lista de dispositivos se actualiza sola al conectar un DAC o auriculares; clic derecho en la insignia de formato cambia dispositivo o modo." },
+      palettePickers: { title: "Selectores en dos pasos en Ctrl+K", text: "Temas, presets de EQ, salidas de audio, orden y temporizador ahora están organizados en selectores limpios." },
+      customEq: { title: "EQ propio y temporizador por álbum", text: "Guarda tus propios presets de EQ y detén la reproducción al terminar el álbum actual o tras un tiempo personalizado." },
+      queueMini: { title: "Cola, minireproductor e importación", text: "Selección múltiple y búsqueda en la cola, barra deslizable en el modo tira, salto desde controles de Windows e importación .m3u/.m3u8." },
+    },
+  },
   v042: {
     date: "29 de noviembre de 2026",
     items: {

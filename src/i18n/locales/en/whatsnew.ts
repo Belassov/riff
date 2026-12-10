@@ -8,6 +8,17 @@ export const whatsnew = {
     open: "What's new in Riff",
     openKw: 'update changes changelog news version release notes',
   },
+  v050: {
+    date: "December 10, 2026",
+    items: {
+      browse: { title: "Genres & Folders in Library", text: "Browse by Albums, Genres, or Folders, flip sort order, filter artists, and play filtered results." },
+      tableTools: { title: "Smarter track tables", text: "Filter with is:loved, is:hires, codec: or year:, show Format/Plays/Added columns, and Shift+Click for secondary sort." },
+      outputSwitch: { title: "Live audio output switch", text: "The device list refreshes when you plug in a DAC or headphones; right-click the format badge to switch device or mode." },
+      palettePickers: { title: "Two-step Ctrl+K pickers", text: "Themes, EQ presets, audio devices, sorting, and sleep timer live in clean pickers inside Ctrl+K." },
+      customEq: { title: "Custom EQ & album sleep", text: "Save your own EQ presets and stop playback at the end of the current album or after any custom time." },
+      queueMini: { title: "Queue, mini player & imports", text: "Multi-select and filter the queue, scrub the mini strip, seek from Windows media controls, and import .m3u/.m3u8." },
+    },
+  },
   v042: {
     date: "November 29, 2026",
     items: {

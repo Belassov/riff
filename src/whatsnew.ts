@@ -28,6 +28,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.5.0',
+    key: 'v050',
+    items: [
+      { id: 'browse', command: 'view.library' },
+      { id: 'tableTools', command: 'view.layout' },
+      { id: 'outputSwitch', command: 'view.settingsSound' },
+      { id: 'palettePickers', command: 'view.palette' },
+      { id: 'customEq', command: 'view.eq' },
+      { id: 'queueMini', command: 'view.rightQueue' },
+    ],
+  },
+  {
     version: '0.4.2',
     key: 'v042',
     items: [

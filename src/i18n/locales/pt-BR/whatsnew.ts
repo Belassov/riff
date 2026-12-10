@@ -8,6 +8,17 @@ export const whatsnew = {
     open: 'Novidades do Riff',
     openKw: 'atualização mudanças changelog notícias versão notas da versão update news release notes',
   },
+  v050: {
+    date: "10 de dezembro de 2026",
+    items: {
+      browse: { title: "Gêneros e pastas na biblioteca", text: "Navegue por Álbuns, Gêneros ou Pastas, inverta a ordenação, filtre artistas e toque os resultados filtrados." },
+      tableTools: { title: "Tabela de faixas mais completa", text: "Filtre com is:loved, is:hires, codec: ou year:, ative colunas de Formato/Reproduções/Adicionado e use Shift+clique para ordenação secundária." },
+      outputSwitch: { title: "Troca de saída em tempo real", text: "A lista de dispositivos atualiza sozinha ao conectar um DAC ou fone; clique direito no selo de formato troca o dispositivo ou modo." },
+      palettePickers: { title: "Seletores em dois passos no Ctrl+K", text: "Temas, presets de EQ, saídas de áudio, ordenação e temporizador agora ficam em seletores limpos no Ctrl+K." },
+      customEq: { title: "EQ personalizado e fim do álbum", text: "Salve seus próprios presets de EQ e pare a reprodução ao final do álbum atual ou após um tempo personalizado." },
+      queueMini: { title: "Fila, mini player e importação", text: "Seleção múltipla e busca na fila, barra clicável no modo faixa, busca nos controles do Windows e importação de .m3u/.m3u8." },
+    },
+  },
   v042: {
     date: "29 de novembro de 2026",
     items: {
